@@ -1,0 +1,378 @@
+(* ==================================================================== *)
+(* Projected multisignature schemes (paper: Section 2, Appendix B.4).    *)
+(*                                                                      *)
+(* A multisignature scheme                                              *)
+(*   MS = (Setup, Gen, Check, Msp, Sig, Ver, AKey, ASig, AVer)          *)
+(* extended with a deterministic projection Proj.  All algorithms may   *)
+(* query the component random oracle RO (declared oracle model, App.    *)
+(* B.2).  Msp and Proj are oracle-free in every realization of the      *)
+(* paper (Schnorr, List-Schnorr, BLS-PoP, List-BLS), so we model them   *)
+(* as operators.                                                        *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap.
+
+(* -------------------------------------------------------------------- *)
+(* Types                                                                *)
+type pp.     (* public parameters                                       *)
+type sk.     (* secret keys                                             *)
+type pk.     (* verification keys                                       *)
+type msg.    (* messages                                                *)
+type sig.    (* individual signatures                                   *)
+type apk.    (* aggregate keys                                          *)
+type asig.   (* aggregate signatures                                    *)
+type proj.   (* signature projections (D_Proj)                          *)
+
+(* Random-oracle interface shared by all components (App. B.2).         *)
+type in_t, out_t.
+
+(* -------------------------------------------------------------------- *)
+(* Oracle-free deterministic algorithms                                 *)
+
+(* MS.Msp: membership in the message space.                             *)
+op msp : pp -> msg -> bool.
+
+(* MS.Proj: signature projection; None models the failure symbol.       *)
+op proj : pp -> sig -> proj option.
+
+(* -------------------------------------------------------------------- *)
+(* Oracles                                                              *)
+module type Oracle_i = {
+  proc init() : unit
+  proc get(x : in_t) : out_t
+}.
+
+module type Oracle = {
+  proc get(x : in_t) : out_t
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Scheme syntax.  Aggregation takes nonempty ordered lists, which keep *)
+(* order and multiplicity.  Check, Ver, AKey, ASig, AVer are expected  *)
+(* to be deterministic for fixed parameters and oracle; this is a       *)
+(* hypothesis of the theorems, not part of the syntax.                  *)
+module type Scheme (RO : Oracle) = {
+  proc setup() : pp
+  proc gen(pp : pp) : sk * pk
+  proc check(pp : pp, vk : pk) : bool
+  proc sig(pp : pp, sk : sk, m : msg) : sig
+  proc ver(pp : pp, vk : pk, m : msg, s : sig) : bool
+  proc akey(pp : pp, vks : pk list) : apk option
+  proc asig(pp : pp, l : (pk * sig) list) : asig option
+  proc aver(pp : pp, avk : apk, m : msg, t : asig) : bool
+}.
+
+(* Aggregate verification of a nonempty ordered list (App. B.4,        *)
+(* "Aggregation inside a proof relation"): AKey and ASig on the same    *)
+(* list, then AVer.  Failure of either aggregation call rejects.        *)
+module ListVer (S : Scheme) (RO : Oracle) = {
+  proc run(pp : pp, m : msg, l : (pk * sig) list) : bool = {
+    var avk, tau, b;
+
+    b <- false;
+    avk <@ S(RO).akey(pp, map fst l);
+    tau <@ S(RO).asig(pp, l);
+    if (avk <> None /\ tau <> None) {
+      b <@ S(RO).aver(pp, oget avk, m, oget tau);
+    }
+    return b;
+  }
+}.
+
+(* ==================================================================== *)
+(* Game MS(lambda): common state and oracles GEN, CORRUPT, SIGN.        *)
+(*                                                                      *)
+(* Handles are integers.  Convention: an oracle call whose check fails *)
+(* returns None and leaves the state unchanged.  Every check of an      *)
+(* oracle is publicly decidable, so this is equivalent to the paper's   *)
+(* "a failed check ends the run with output zero" up to an adversary    *)
+(* that avoids failing queries.                                         *)
+(* ==================================================================== *)
+module type GOracles = {
+  proc gen(i : int) : pk
+  proc corrupt(i : int) : sk option
+  proc sign(i : int, m : msg) : sig option
+}.
+
+module MSO (S : Scheme) (RO : Oracle) = {
+  var pp   : pp
+  var sk   : (int, sk) fmap
+  var vk   : (int, pk) fmap
+  var hon  : int fset                (* H                              *)
+  var cor  : int fset                (* C                              *)
+  var sgnd : (msg, int fset) fmap    (* I[m]: handles that signed m    *)
+  var sigs : (int * msg, sig list) fmap  (* Sigs[i, m]                 *)
+
+  proc init() : unit = {
+    sk   <- empty;
+    vk   <- empty;
+    hon  <- fset0;
+    cor  <- fset0;
+    sgnd <- empty;
+    sigs <- empty;
+    pp   <@ S(RO).setup();
+  }
+
+  proc gen(i : int) : pk = {
+    var k;
+
+    if (! (i \in hon) /\ ! (i \in cor)) {
+      k <@ S(RO).gen(pp);
+      sk.[i] <- k.`1;
+      vk.[i] <- k.`2;
+      hon    <- hon `|` fset1 i;
+    }
+    return oget vk.[i];
+  }
+
+  proc corrupt(i : int) : sk option = {
+    cor <- cor `|` fset1 i;
+    hon <- hon `\` fset1 i;
+    return sk.[i];
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var s, r;
+
+    r <- None;
+    if (i \in hon /\ msp pp m) {
+      s <@ S(RO).sig(pp, oget sk.[i], m);
+      sgnd.[m]    <- odflt fset0 sgnd.[m] `|` fset1 i;
+      sigs.[(i,m)] <- odflt [] sigs.[(i,m)] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+(* Handles that signed m.                                               *)
+op signed_on (I : (msg, int fset) fmap) (m : msg) = odflt fset0 I.[m].
+
+(* -------------------------------------------------------------------- *)
+(* Adversary classes, by the shape of their final output.               *)
+module type Adv_HM (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg
+}.
+
+module type Adv_HMS (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg * sig
+}.
+
+module type Adv_HMP (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg * proj
+}.
+
+module type Adv_AggCorr (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : msg * pk list * sig list
+}.
+
+module type Adv_AvkCorr (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : pk list
+}.
+
+module type Adv_Batch (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : msg * (pk * sig) list
+}.
+
+module type Adv_AggUF (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : msg * pk list * asig
+}.
+
+module type Adv_ProjUnique (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : pk * msg * sig * sig
+}.
+
+(* ==================================================================== *)
+(* Finalizers.  Each game is "F o MS" for one finalizer F.              *)
+(* ==================================================================== *)
+
+(* SIG-CORR (Definition B.2, individual correctness).                   *)
+module SigCorr (S : Scheme) (RO : Oracle_i) (A : Adv_HM) = {
+  proc main() : bool = {
+    var i, m, s, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (i, m) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (i \in MSO.hon /\ msp MSO.pp m) {
+      s <@ S(RO).sig(MSO.pp, oget MSO.sk.[i], m);
+      b <@ S(RO).ver(MSO.pp, oget MSO.vk.[i], m, s);
+      b <- !b;
+    }
+    return b;
+  }
+}.
+
+(* AGG-CORR (Definition B.2, aggregate correctness).                    *)
+module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
+  proc main() : bool = {
+    var m, vks, ss, ok, b, i;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (m, vks, ss) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (msp MSO.pp m /\ 1 <= size vks /\ size ss = size vks) {
+      ok <- true;
+      i  <- 0;
+      while (i < size vks) {
+        b  <@ S(RO).ver(MSO.pp, nth witness vks i, m, nth witness ss i);
+        ok <- ok /\ b;
+        i  <- i + 1;
+      }
+      b <- false;
+      if (ok) {
+        b <@ ListVer(S, RO).run(MSO.pp, m, zip vks ss);
+        b <- !b;
+      }
+    }
+    return b;
+  }
+}.
+
+(* AVK-CORR (Definition B.3, MS aggregate-key correctness).             *)
+module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
+  proc main() : bool = {
+    var vks, ok, b, i, avk;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    vks <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (1 <= size vks) {
+      ok <- true;
+      i  <- 0;
+      while (i < size vks) {
+        b  <@ S(RO).check(MSO.pp, nth witness vks i);
+        ok <- ok /\ b;
+        i  <- i + 1;
+      }
+      b <- false;
+      if (ok) {
+        avk <@ S(RO).akey(MSO.pp, vks);
+        b   <- avk = None;
+      }
+    }
+    return b;
+  }
+}.
+
+(* BATCH (Definition B.4, batch-verification soundness).  The aggregate *)
+(* verification of the finalizer is the designated test.                *)
+module Batch (S : Scheme) (RO : Oracle_i) (A : Adv_Batch) = {
+  proc main() : bool = {
+    var m, l, bad, b, i;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (m, l) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (msp MSO.pp m /\ l <> []) {
+      bad <- false;
+      i   <- 0;
+      while (i < size l) {
+        b   <@ S(RO).ver(MSO.pp, (nth witness l i).`1, m, (nth witness l i).`2);
+        bad <- bad \/ !b;
+        i   <- i + 1;
+      }
+      b <@ ListVer(S, RO).run(MSO.pp, m, l);
+      b <- b /\ bad;
+    }
+    return b;
+  }
+}.
+
+(* INDV-UF (Definition B.5, individual unforgeability).                 *)
+module IndvUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var i, m, s, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (i, m, s) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (i \in MSO.hon /\ msp MSO.pp m /\ ! (i \in signed_on MSO.sgnd m)) {
+      b <@ S(RO).ver(MSO.pp, oget MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+
+(* PROJ-UF (Definition B.6, projection unforgeability).                 *)
+module ProjUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var i, m, s, sf, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (i, m, s) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    sf <- proj MSO.pp s;
+    if (i \in MSO.hon /\ msp MSO.pp m /\
+        all (fun s' => proj MSO.pp s' <> sf) (odflt [] MSO.sigs.[(i, m)])) {
+      b <@ S(RO).ver(MSO.pp, oget MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+
+(* AGG-UF (Definition B.7, aggregate unforgeability).  Some listed key *)
+(* is the stored key of an honest handle that never signed m.           *)
+module AggUF (S : Scheme) (RO : Oracle_i) (A : Adv_AggUF) = {
+  proc main() : bool = {
+    var m, vks, t, avk, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (m, vks, t) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (msp MSO.pp m /\ 1 <= size vks /\
+        (exists i, i \in MSO.hon /\ ! (i \in signed_on MSO.sgnd m) /\
+                   MSO.vk.[i] <> None /\ (oget MSO.vk.[i]) \in vks)) {
+      avk <@ S(RO).akey(MSO.pp, vks);
+      if (avk <> None) {
+        b <@ S(RO).aver(MSO.pp, oget avk, m, t);
+      }
+    }
+    return b;
+  }
+}.
+
+(* PROJ-UNIQUE (Definition B.8, projection uniqueness).                 *)
+module ProjUnique (S : Scheme) (RO : Oracle_i) (A : Adv_ProjUnique) = {
+  proc main() : bool = {
+    var vk, m, s0, s1, b0, b1, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (vk, m, s0, s1) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (msp MSO.pp m) {
+      b0 <@ S(RO).ver(MSO.pp, vk, m, s0);
+      b1 <@ S(RO).ver(MSO.pp, vk, m, s1);
+      b  <- b0 /\ b1 /\ proj MSO.pp s0 <> proj MSO.pp s1;
+    }
+    return b;
+  }
+}.
+
+(* PROJ-PRED (Definition B.9, projection unpredictability).             *)
+module ProjPred (S : Scheme) (RO : Oracle_i) (A : Adv_HMP) = {
+  proc main() : bool = {
+    var i, m, sf, s, b;
+
+    b <- false;
+    RO.init();
+    MSO(S, RO).init();
+    (i, m, sf) <@ A(RO, MSO(S, RO)).run(MSO.pp);
+    if (i \in MSO.hon /\ msp MSO.pp m /\ ! (i \in signed_on MSO.sgnd m)) {
+      s <@ S(RO).sig(MSO.pp, oget MSO.sk.[i], m);
+      b <- proj MSO.pp s = Some sf;
+    }
+    return b;
+  }
+}.
+
+(* Projection canonicity (Definition D.4) is relative to a function val *)
+(* of the random oracles; it is only used by the random-oracle lottery  *)
+(* bound (Theorem D.1) and is defined with the ROM instantiation.       *)

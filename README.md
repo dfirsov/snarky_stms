@@ -20,13 +20,47 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 
 ## Layout
 
-- `papers/` — the manuscript.
-- `proof/`  — EasyCrypt sources.
+| File | Paper | Contents |
+|------|-------|----------|
+| `proof/MultiSig.eca` | §2, App. B.4 | projected MS syntax; Game MS with SIG-CORR, AGG-CORR, AVK-CORR, BATCH, INDV-UF, PROJ-UF, AGG-UF, PROJ-UNIQUE, PROJ-PRED |
+| `proof/HashScheme.eca` | App. B.3 | keyed hashing scheme; collision resistance |
+| `proof/VectorCommitment.eca` | App. B.6 | abstract static VC; correctness, position binding |
+| `proof/ProofSystem.eca` | App. B.7 | relation schemes, proof systems; completeness; straight-line extraction from the H_PS trace |
+| `proof/STMSDef.eca` | §3, App. C.2 | generic STMS syntax; adaptive game with α-UF-CMA, β-AGG-CORR, AVK-CORR, AVK-CR |
+| `proof/STMSConstruction.eca` | §4, App. C.1, B.5, D.1 | `STMS[MS, Hash, VC, PS]`, relation `RS_STMS`, RandExt, UnGrind, commitment binding |
+
+## Modeling decisions
+
+- **Oracles.** All components share one random oracle `in_t -> out_t` with
+  domain separation (App. B.2). The proof-system oracle `H_PS` is the slice
+  selected by `ps_dom`; `PS.Traced` records exactly that slice for the extractor.
+  The adversary gets the whole oracle. Splitting into independent oracles for
+  the ROM proofs is left to the instantiation (`SplitRO`).
+- **Vector commitment** stays abstract and standard-model: setup is a
+  distribution, `commit`/`vopen`/`verify` are operators (commitment and openings
+  deterministic). Hence STMS `AKey`/`ACheck` are operators too.
+- `MS.Msp`, `MS.Proj`, the encodings `<·>_T`, `<·>_B`, `<·>_L` and `φ` are
+  operators; all other component algorithms are procedures over the oracle.
+  Determinism of verifiers, aggregation and the relation is a theorem
+  hypothesis, not part of the syntax.
+- **Concrete security**: `n`, `t`, `Nmax`, `M`, `α`, `β`, `φ` are theory
+  constants; there is no asymptotic layer.
+- **Game conventions**: an oracle query whose (public) check fails returns
+  `None` and changes nothing; "SetW once, first" is enforced by a two-stage
+  adversary whose first stage only queries the random oracle. Guessing games
+  count a failed final check as `b' = 0`.
+- The construction is the **two-signature** variant of §4 (topic signature for
+  eligibility, full-message signature for the body).
+- Positions are one-based, as in the paper.
+
+Not yet defined (needed only for the ROM bounds): projection canonicity
+(Def. D.4), commitment fixing (Def. D.3, the rewinding argument of Lemma D.3),
+and the ROM/Schnorr instantiations.
 
 ## Checking
 
 ```
-easycrypt compile -p proof/<File>.ec
+make check
 ```
 
 Developed against EasyCrypt `r2026.09`.

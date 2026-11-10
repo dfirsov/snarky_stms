@@ -1,0 +1,49 @@
+(* ==================================================================== *)
+(* Hashing schemes (paper: Appendix B.3).                               *)
+(*                                                                      *)
+(* Hash = (Gen, Eval).  Gen outputs a public key; Eval is deterministic *)
+(* and total on the domain.  The domain D and range R are types here;   *)
+(* "inputs outside D yield bottom" is enforced by typing.  Eval may     *)
+(* query the component random oracle; the random-oracle instantiation  *)
+(* Hash_RO.Eval(hk, z) = H_eval(<hk, z>) is given with the ROM part.     *)
+(* ==================================================================== *)
+require import AllCore.
+
+type hk.            (* hash keys                                        *)
+type dom.           (* domain D                                         *)
+type rng.           (* range R                                          *)
+
+type in_t, out_t.   (* component random oracle                          *)
+
+module type Oracle_i = {
+  proc init() : unit
+  proc get(x : in_t) : out_t
+}.
+
+module type Oracle = {
+  proc get(x : in_t) : out_t
+}.
+
+module type Scheme (RO : Oracle) = {
+  proc gen() : hk
+  proc eval(k : hk, x : dom) : rng
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Collision resistance (Definition B.1).                               *)
+module type Adv_CR (RO : Oracle) = {
+  proc find(k : hk) : dom * dom
+}.
+
+module CR (H : Scheme) (RO : Oracle_i) (A : Adv_CR) = {
+  proc main() : bool = {
+    var k, x, x', y, y';
+
+    RO.init();
+    k       <@ H(RO).gen();
+    (x, x') <@ A(RO).find(k);
+    y       <@ H(RO).eval(k, x);
+    y'      <@ H(RO).eval(k, x');
+    return x <> x' /\ y = y';
+  }
+}.

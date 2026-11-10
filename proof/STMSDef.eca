@@ -1,0 +1,370 @@
+(* ==================================================================== *)
+(* Stake-based threshold multisignatures: syntax and adaptive games     *)
+(* (paper: Section 3, Appendix C.2).                                    *)
+(*                                                                      *)
+(* STMS = (Setup, KGen, vkCheck, Msp, AKey, ACheck, Sig, ASig, AVer).   *)
+(* Registry positions are one-based, i in [1..N].  A registry is an     *)
+(* ordered key list whose entries may be bottom (None) and a stake      *)
+(* vector of the same length.                                           *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap.
+
+(* -------------------------------------------------------------------- *)
+(* Types                                                                *)
+type pp.      (* public parameters                                      *)
+type sk.      (* secret keys                                            *)
+type vk.      (* verification keys                                      *)
+type avk.     (* aggregate verification keys                            *)
+type topic.   (* message topics (decide lottery eligibility)            *)
+type body.    (* message bodies (the certified statement)               *)
+type share.   (* individual signatures (shares)                         *)
+type cert.    (* certificates, i.e. aggregate signatures                *)
+
+type msg = topic * body.
+
+(* A signing response: (claimed verification key, share or bottom).     *)
+type row = (vk * share option) list.
+
+(* A response family: rows labelled by registry position.  Missing      *)
+(* labels mean empty rows.                                              *)
+type family = (int, row) fmap.
+
+type in_t, out_t.   (* shared component random oracle                   *)
+
+(* -------------------------------------------------------------------- *)
+(* Parameters: n lotteries, t required distinct winning indices,        *)
+(* registry capacity Nmax, unforgeability budget alpha, correctness     *)
+(* participation beta.                                                  *)
+op n    : int.
+op t    : int.
+op nmax : int.
+
+axiom ge1_t     : 1 <= t.
+axiom t_le_n    : t <= n.
+axiom ge1_nmax  : 1 <= nmax.
+
+op alpha : real.
+op beta_ : real.
+
+axiom alpha_bounds : 0%r <= alpha < 1%r.
+axiom beta_bounds  : 0%r < beta_ <= 1%r.
+
+(* Msp(pp, m): deterministic message-space membership.                  *)
+op msp : pp -> msg -> bool.
+
+(* m \in M_avk: admissible messages for an aggregate verification key.  *)
+op mdom : pp -> avk -> msg -> bool.
+
+axiom mdom_msp pp avk m : mdom pp avk m => msp pp m.
+
+(* -------------------------------------------------------------------- *)
+(* Oracles                                                              *)
+module type Oracle_i = {
+  proc init() : unit
+  proc get(x : in_t) : out_t
+}.
+
+module type Oracle = {
+  proc get(x : in_t) : out_t
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Scheme syntax (Section 3.1).                                         *)
+module type Scheme (RO : Oracle) = {
+  proc setup() : pp
+  proc kgen(pp : pp) : sk * vk
+  proc vkcheck(pp : pp, k : vk) : bool
+  proc akey(pp : pp, vks : vk option list, ws : int list) : avk option
+  proc acheck(pp : pp, vks : vk option list, ws : int list, a : avk) : bool
+  (* Sig(vk, w, i, sk, j, m): sign m for lottery index j at position i  *)
+  proc sig(pp : pp, vks : vk option list, ws : int list,
+           i : int, s : sk, j : int, m : msg) : share option
+  proc asig(pp : pp, a : avk, m : msg, sigma : family) : cert option
+  proc aver(pp : pp, a : avk, m : msg, tau : cert, w : int) : bool
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Helpers                                                              *)
+
+(* One-based access to a key list with bottom entries.                  *)
+op nth1 (l : 'a option list) (i : int) = nth None l (i - 1).
+
+(* Stake w(S) of a set of positions.                                    *)
+op stake (ws : int list) (s : int fset) =
+  sumz (map (fun i => nth 0 ws (i - 1)) (elems s)).
+
+(* Positions of the submitted registry whose key differs from the       *)
+(* generated one (substituted keys, including bottom in place of a      *)
+(* generated key).                                                      *)
+op substituted (keys : (int, vk) fmap) (vks : vk option list) (nn : int) =
+  oflist (filter (fun i => nth1 vks i <> keys.[i]) (range 1 (nn + 1))).
+
+(* Signers of a topic under a registry: I[top, vk].                     *)
+op signers (I : (topic * vk option list, int fset) fmap) top vks =
+  odflt fset0 I.[(top, vks)].
+
+(* ==================================================================== *)
+(* Game STMS(lambda, n, t, Nmax): initialization and query oracles.     *)
+(*                                                                      *)
+(* SetW is called once, first: the adversary is two-staged, and its     *)
+(* first stage only fixes the stake vector (with random-oracle access). *)
+(* Convention: an oracle query whose check fails returns None and       *)
+(* leaves the state unchanged (all checks are publicly decidable).      *)
+(* ==================================================================== *)
+module type GOracles = {
+  proc gen(i : int) : vk option
+  proc corrupt(i : int) : sk option
+  proc sign(i : int, m : msg, vks : vk option list) : row option
+}.
+
+module STMSO (S : Scheme) (RO : Oracle) = {
+  var pp   : pp
+  var ws   : int list                 (* w                              *)
+  var nn   : int                      (* N                              *)
+  var ww   : int                      (* W                              *)
+  var sk   : (int, sk) fmap
+  var vk   : (int, vk) fmap
+  var hon  : int fset                 (* H                              *)
+  var cor  : int fset                 (* C                              *)
+  var sgnd : (topic * vk option list, int fset) fmap   (* I[top, vk]   *)
+
+  proc init() : unit = {
+    ws   <- [];
+    nn   <- 0;
+    ww   <- 0;
+    sk   <- empty;
+    vk   <- empty;
+    hon  <- fset0;
+    cor  <- fset0;
+    sgnd <- empty;
+    pp   <@ S(RO).setup();
+  }
+
+  (* SetW(w), once and first.                                            *)
+  proc setw(w : int list) : bool = {
+    var ok;
+
+    ok <- size w <= nmax /\ 0 < sumz w /\ all (fun x => 0 <= x) w;
+    if (ok) {
+      ws <- w;
+      nn <- size w;
+      ww <- sumz w;
+    }
+    return ok;
+  }
+
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= nn) {
+      if (! (i \in hon) /\ ! (i \in cor)) {
+        k <@ S(RO).kgen(pp);
+        sk.[i] <- k.`1;
+        vk.[i] <- k.`2;
+        hon    <- hon `|` fset1 i;
+      }
+      r <- vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <- None;
+    if (1 <= i <= nn) {
+      cor <- cor `|` fset1 i;
+      hon <- hon `\` fset1 i;
+      r   <- sk.[i];
+    }
+    return r;
+  }
+
+  (* Sign(i, m, vks): attempt all n lottery indices under the named      *)
+  (* registry, return one complete response (including bottom shares),   *)
+  (* and record i under (m.top, vks), even if every share loses.         *)
+  proc sign(i : int, m : msg, vks : vk option list) : row option = {
+    var j, s, rw, r;
+
+    r <- None;
+    if (i \in hon /\ nth1 vks i = vk.[i] /\ msp pp m) {
+      rw <- [];
+      j  <- 1;
+      while (j <= n) {
+        s  <@ S(RO).sig(pp, vks, ws, i, oget sk.[i], j, m);
+        rw <- rw ++ [(oget vk.[i], s)];
+        j  <- j + 1;
+      }
+      sgnd.[(m.`1, vks)] <- signers sgnd m.`1 vks `|` fset1 i;
+      r <- Some rw;
+    }
+    return r;
+  }
+
+  (* Terminal signing for the correctness finalizer: fresh coins, no     *)
+  (* update of I, not visible to the adversary.                          *)
+  proc sign_row(i : int, m : msg, vks : vk option list) : row = {
+    var j, s, rw;
+
+    rw <- [];
+    j  <- 1;
+    while (j <= n) {
+      s  <@ S(RO).sig(pp, vks, ws, i, oget sk.[i], j, m);
+      rw <- rw ++ [(oget vk.[i], s)];
+      j  <- j + 1;
+    }
+    return rw;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Adversary classes.  The first stage fixes the stakes and may only    *)
+(* query the random oracle.                                             *)
+module type Adv_UF (RO : Oracle) (O : GOracles) = {
+  proc setw(pp : pp) : int list { RO.get }
+  proc forge() : vk option list * avk * msg * cert
+}.
+
+module type Adv_AggCorr (RO : Oracle) (O : GOracles) = {
+  proc setw(pp : pp) : int list { RO.get }
+  proc find() : vk option list * avk * msg * int fset * family
+}.
+
+module type Adv_AvkCorr (RO : Oracle) (O : GOracles) = {
+  proc setw(pp : pp) : int list { RO.get }
+  proc find() : vk option list
+}.
+
+(* ==================================================================== *)
+(* Finalizers.                                                          *)
+(* ==================================================================== *)
+
+(* alpha-UF-CMA (Definition 3.2).  The counted set U consists of the    *)
+(* corrupted positions, the positions holding a substituted key, and    *)
+(* the positions that signed the final topic under the final registry.  *)
+module UF (S : Scheme) (RO : Oracle_i) (A : Adv_UF) = {
+  proc main() : bool = {
+    var w, ok, vks, a, m, tau, u, b;
+
+    b <- false;
+    RO.init();
+    STMSO(S, RO).init();
+    w  <@ A(RO, STMSO(S, RO)).setw(STMSO.pp);
+    ok <@ STMSO(S, RO).setw(w);
+    if (ok) {
+      (vks, a, m, tau) <@ A(RO, STMSO(S, RO)).forge();
+      u <- STMSO.cor `|` substituted STMSO.vk vks STMSO.nn
+                     `|` signers STMSO.sgnd m.`1 vks;
+      if (size vks = STMSO.nn /\
+          (stake STMSO.ws u)%r <= alpha * STMSO.ww%r /\
+          msp STMSO.pp m) {
+        ok <@ S(RO).acheck(STMSO.pp, vks, STMSO.ws, a);
+        if (ok) {
+          b <@ S(RO).aver(STMSO.pp, a, m, tau, STMSO.ww);
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* AVK-CORR (Definition C.1, aggregate-key correctness).  One entry     *)
+(* accepted by vkCheck suffices.                                        *)
+module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
+  proc main() : bool = {
+    var w, ok, vks, i, c, a, b;
+
+    b <- false;
+    RO.init();
+    STMSO(S, RO).init();
+    w  <@ A(RO, STMSO(S, RO)).setw(STMSO.pp);
+    ok <@ STMSO(S, RO).setw(w);
+    if (ok) {
+      vks <@ A(RO, STMSO(S, RO)).find();
+      if (size vks = STMSO.nn) {
+        ok <- false;
+        i  <- 1;
+        while (i <= STMSO.nn) {
+          if (nth1 vks i <> None) {
+            c  <@ S(RO).vkcheck(STMSO.pp, oget (nth1 vks i));
+            ok <- ok \/ c;
+          }
+          i <- i + 1;
+        }
+        if (ok) {
+          a <@ S(RO).akey(STMSO.pp, vks, STMSO.ws);
+          b <- true;
+          if (a <> None) {
+            c <@ S(RO).acheck(STMSO.pp, vks, STMSO.ws, oget a);
+            b <- !c;
+          }
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* beta-AGG-CORR (Definition 3.1, aggregate-signature correctness).     *)
+(* T: unexposed honest participants, i.e. positions of P in H that      *)
+(* appear in the final registry with the generated key and have not     *)
+(* signed the final topic under the final registry.  Their rows are     *)
+(* replaced by fresh complete responses before aggregation.             *)
+module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
+  proc main() : bool = {
+    var w, ok, vks, a, m, p, sigma, tt, l, i, rw, tau, b;
+
+    b <- false;
+    RO.init();
+    STMSO(S, RO).init();
+    w  <@ A(RO, STMSO(S, RO)).setw(STMSO.pp);
+    ok <@ STMSO(S, RO).setw(w);
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(RO, STMSO(S, RO)).find();
+      if (size vks = STMSO.nn) {
+        ok <@ S(RO).acheck(STMSO.pp, vks, STMSO.ws, a);
+        tt <- filter (fun i => i \in STMSO.hon /\ nth1 vks i = STMSO.vk.[i] /\
+                               ! (i \in signers STMSO.sgnd m.`1 vks)) p;
+        if (ok /\ mdom STMSO.pp a m /\
+            beta_ * STMSO.ww%r <= (stake STMSO.ws tt)%r) {
+          l <- elems tt;
+          while (l <> []) {
+            i  <- head witness l;
+            rw <@ STMSO(S, RO).sign_row(i, m, vks);
+            sigma.[i] <- rw;
+            l  <- behead l;
+          }
+          tau <@ S(RO).asig(STMSO.pp, a, m, sigma);
+          b <- true;
+          if (tau <> None) {
+            ok <@ S(RO).aver(STMSO.pp, a, m, oget tau, STMSO.ww);
+            b  <- !ok;
+          }
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* AVK-CR (Definition C.2, aggregate-key collision resistance): a       *)
+(* public game, without stateful oracles.                               *)
+module type Adv_AvkCR (RO : Oracle) = {
+  proc find(pp : pp) : avk * vk option list * int list
+                           * vk option list * int list
+}.
+
+module AvkCR (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCR) = {
+  proc main() : bool = {
+    var pp, a, vks, ws, vks', ws', c, c';
+
+    RO.init();
+    pp <@ S(RO).setup();
+    (a, vks, ws, vks', ws') <@ A(RO).find(pp);
+    c  <@ S(RO).acheck(pp, vks, ws, a);
+    c' <@ S(RO).acheck(pp, vks', ws', a);
+    return c /\ c' /\ (vks, ws) <> (vks', ws');
+  }
+}.

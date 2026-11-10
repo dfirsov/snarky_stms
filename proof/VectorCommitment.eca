@@ -1,0 +1,88 @@
+(* ==================================================================== *)
+(* Static vector commitments (paper: Section 2, Appendix B.6).          *)
+(*                                                                      *)
+(* VC = (Setup, Commit, Open, Verify) for vectors of length at most     *)
+(* Nmax.  We keep the vector commitment abstract and in the standard    *)
+(* model: setup is a distribution, and Commit, Open, Verify are         *)
+(* operators.  This fixes:                                              *)
+(*  - Commit deterministic, as the construction requires (Section 4.2,  *)
+(*    Lemma D.1); the paper also allows randomized auxiliary data, we  *)
+(*    take it deterministic as in the Merkle realization;               *)
+(*  - Open deterministic (as for Merkle trees);                         *)
+(*  - no random-oracle access (Merkle in the ROM, Corollary D.2, is out *)
+(*    of scope).                                                        *)
+(* Positions are one-based, I in [1..N].                                *)
+(* ==================================================================== *)
+require import AllCore List Distr.
+
+type pp.        (* public parameters (records Nmax)                     *)
+type entry.     (* entry domain Y                                       *)
+type com.       (* commitments                                          *)
+type aux.       (* auxiliary opening information                        *)
+type opening.   (* openings p_I                                         *)
+
+(* Capacity Nmax.                                                       *)
+op nmax : int.
+axiom ge1_nmax : 1 <= nmax.
+
+(* VC.Setup(1^lambda, Nmax).                                            *)
+op [lossless] dsetup : pp distr.
+
+(* VC.Commit(pp, y): None on failure (e.g. length outside [1..Nmax]).   *)
+op commit : pp -> entry list -> (com * aux) option.
+
+(* VC.Open(pp, C, aux, I).                                              *)
+op vopen : pp -> com -> aux -> int -> opening option.
+
+(* VC.Verify(pp, C, I, y_I, p_I).                                       *)
+op verify : pp -> com -> int -> entry -> opening -> bool.
+
+(* -------------------------------------------------------------------- *)
+(* Correctness (Definition B.11).                                       *)
+module type Adv_Corr = {
+  proc find(pp : pp) : entry list * int
+}.
+
+module Corr (A : Adv_Corr) = {
+  proc main() : bool = {
+    var pp, y, i, b, c, p;
+
+    b  <- false;
+    pp <$ dsetup;
+    (y, i) <@ A.find(pp);
+    if (1 <= size y <= nmax /\ 1 <= i <= size y) {
+      c <- commit pp y;
+      b <- true;
+      if (c <> None) {
+        p <- vopen pp (oget c).`1 (oget c).`2 i;
+        if (p <> None) {
+          b <- ! verify pp (oget c).`1 i (nth witness y (i - 1)) (oget p);
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* Perfect correctness, as a property of the operators.                 *)
+pred perfectly_correct =
+  forall pp y i, pp \in dsetup => 1 <= size y <= nmax => 1 <= i <= size y =>
+    exists c a p, commit pp y = Some (c, a) /\ vopen pp c a i = Some p /\
+                  verify pp c i (nth witness y (i - 1)) p.
+
+(* -------------------------------------------------------------------- *)
+(* Position binding (Definition B.12).  The commitment may be chosen by *)
+(* the adversary.                                                       *)
+module type Adv_Binding = {
+  proc find(pp : pp) : com * int * entry * opening * entry * opening
+}.
+
+module Binding (A : Adv_Binding) = {
+  proc main() : bool = {
+    var pp, c, i, y, p, y', p';
+
+    pp <$ dsetup;
+    (c, i, y, p, y', p') <@ A.find(pp);
+    return verify pp c i y p /\ verify pp c i y' p' /\ y <> y';
+  }
+}.

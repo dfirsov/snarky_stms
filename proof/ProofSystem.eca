@@ -1,0 +1,142 @@
+(* ==================================================================== *)
+(* Relation schemes and proof systems (paper: Section 2, Appendix B.7). *)
+(*                                                                      *)
+(* A relation scheme RS = (Setup, Eval); a proof system                 *)
+(* PS = (Setup, Prove, Verify) for RS.  Knowledge soundness is the      *)
+(* straight-line notion of Definition B.14: one augmented setup and one *)
+(* extractor are fixed before the adversary; the extractor gets the     *)
+(* trapdoor, the statement, the proof, and the trace of the queries to  *)
+(* the proof-system oracle H_PS, and never runs the adversary.          *)
+(*                                                                      *)
+(* Oracle model.  All components share one random oracle with domain    *)
+(* separation (App. B.2).  The proof-system oracle H_PS is the part of  *)
+(* that oracle selected by the predicate ps_dom; the trace records      *)
+(* exactly the queries in that part, from every party.  The adversary   *)
+(* keeps access to the whole oracle.                                    *)
+(* ==================================================================== *)
+require import AllCore List.
+
+type rpp.     (* relation parameters pp_R                               *)
+type stm.     (* statements x                                           *)
+type wit.     (* witnesses z                                            *)
+type ppps.    (* proof-system parameters                                *)
+type prf.     (* proofs                                                 *)
+type td.      (* extraction trapdoor                                    *)
+
+type in_t, out_t.          (* shared component random oracle            *)
+op ps_dom : in_t -> bool.  (* queries that belong to H_PS               *)
+
+module type Oracle_i = {
+  proc init() : unit
+  proc get(x : in_t) : out_t
+}.
+
+module type Oracle = {
+  proc get(x : in_t) : out_t
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Relation schemes.  RelationRO is a relation scheme parameterized by  *)
+(* the oracle; Relation is one with its oracle fixed.  Eval is          *)
+(* deterministic for a fixed oracle (hypothesis of the theorems).       *)
+module type Relation = {
+  proc setup() : rpp
+  proc eval(p : rpp, x : stm, z : wit) : bool
+}.
+
+module type RelationRO (RO : Oracle) = {
+  include Relation
+}.
+
+(* Proof systems for a relation scheme.                                 *)
+module type PS (R : Relation) (RO : Oracle) = {
+  proc setup(p : rpp) : ppps
+  proc prove(pp : ppps, x : stm, z : wit) : prf
+  proc verify(pp : ppps, x : stm, pi : prf) : bool
+}.
+
+(* Augmented setup and straight-line extractor (Definition B.14).       *)
+(* setup_plus must output pp with the distribution of PS.setup, jointly *)
+(* with the random oracle (hypothesis of the theorems).                 *)
+module type Extractor (RO : Oracle) = {
+  proc setup_plus(p : rpp) : ppps * td
+  proc extract(t : td, pp : ppps, x : stm, pi : prf,
+               tr : (in_t * out_t) list) : wit option
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Traced oracle: records the H_PS queries of every party, in order.    *)
+module Traced (RO : Oracle) = {
+  var tr : (in_t * out_t) list
+
+  proc init() : unit = {
+    tr <- [];
+  }
+
+  proc get(x : in_t) : out_t = {
+    var y;
+
+    y <@ RO.get(x);
+    if (ps_dom x) {
+      tr <- tr ++ [(x, y)];
+    }
+    return y;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Completeness (Definition B.13), with respect to the honest setup.    *)
+module type Adv_Complete (RO : Oracle) = {
+  proc find(p : rpp, pp : ppps) : stm * wit
+}.
+
+module Complete (R : RelationRO) (P : PS) (RO : Oracle_i) (A : Adv_Complete) = {
+  proc main() : bool = {
+    var p, pp, x, z, ok, pi, b;
+
+    b  <- false;
+    RO.init();
+    p  <@ R(RO).setup();
+    pp <@ P(R(RO), RO).setup(p);
+    (x, z) <@ A(RO).find(p, pp);
+    ok <@ R(RO).eval(p, x, z);
+    if (ok) {
+      pi <@ P(R(RO), RO).prove(pp, x, z);
+      b  <@ P(R(RO), RO).verify(pp, x, pi);
+      b  <- !b;
+    }
+    return b;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Knowledge soundness (Definition B.14).  Every party, including the   *)
+(* relation and the verifier run by the finalizer, queries the traced   *)
+(* oracle.                                                              *)
+module type Adv_Extract (RO : Oracle) = {
+  proc find(p : rpp, pp : ppps) : stm * prf
+}.
+
+module Extract (R : RelationRO) (P : PS) (X : Extractor)
+               (RO : Oracle_i) (A : Adv_Extract) = {
+  proc main() : bool = {
+    var p, pp, t, x, pi, acc, z, ok, b;
+
+    b <- false;
+    RO.init();
+    Traced(RO).init();
+    p       <@ R(Traced(RO)).setup();
+    (pp, t) <@ X(Traced(RO)).setup_plus(p);
+    (x, pi) <@ A(Traced(RO)).find(p, pp);
+    acc     <@ P(R(Traced(RO)), Traced(RO)).verify(pp, x, pi);
+    if (acc) {
+      z <@ X(Traced(RO)).extract(t, pp, x, pi, Traced.tr);
+      b <- true;
+      if (z <> None) {
+        ok <@ R(Traced(RO)).eval(p, x, oget z);
+        b  <- !ok;
+      }
+    }
+    return b;
+  }
+}.

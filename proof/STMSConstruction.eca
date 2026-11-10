@@ -1,0 +1,681 @@
+(* ==================================================================== *)
+(* The modular construction STMS[MS, Hash, VC, PS] (paper: Section 4,   *)
+(* Appendix C.1), its proof relation RS_STMS (Section 4.3), and the two *)
+(* lottery hypotheses of Theorem C.1: hash randomness (Definition B.10) *)
+(* and lottery grinding resistance (Definition D.1), together with      *)
+(* commitment binding (Definition D.2).                                 *)
+(*                                                                      *)
+(* This is the two-signature construction of Section 4: each share     *)
+(* carries a topic signature, which decides lottery eligibility, and a  *)
+(* full-message signature, which binds the body.                        *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap Distr DBool DInterval.
+require MultiSig HashScheme VectorCommitment ProofSystem STMSDef.
+
+(* ==================================================================== *)
+(* Parameters                                                           *)
+(* ==================================================================== *)
+
+(* Multisignature types.                                                *)
+type ms_pp, sk, vk, ms_msg, sig, ms_apk, ms_asig, sproj.
+
+(* Lottery hash: keys and lottery-input domain D_h; range V = [0, M).   *)
+type hk, lin.
+
+(* Vector commitment types.                                             *)
+type vc_pp, com, aux, opening.
+
+(* Proof-system types.                                                  *)
+type ps_pp, prf, td.
+
+(* The component random oracle shared by all components (App. B.2) and *)
+(* the part of it that belongs to the proof system.                     *)
+type in_t, out_t.
+op ps_dom : in_t -> bool.
+
+(* Application topic tags u and message bodies.                         *)
+type utag, body.
+
+(* Lottery parameters: n lotteries, t shares, capacity Nmax.            *)
+op n    : int.
+op t    : int.
+op nmax : int.
+
+axiom ge1_t    : 1 <= t.
+axiom t_le_n   : t <= n.
+axiom ge1_nmax : 1 <= nmax.
+
+(* Hash range size M (1/M negligible) and stake function phi.           *)
+op M : int.
+axiom ge2_M : 2 <= M.
+
+op phi : real -> real.
+
+(* Security-game parameters.                                            *)
+op alpha : real.
+op beta_ : real.
+
+axiom alpha_bounds : 0%r <= alpha < 1%r.
+axiom beta_bounds  : 0%r < beta_ <= 1%r.
+
+(* ==================================================================== *)
+(* Derived types                                                        *)
+(* ==================================================================== *)
+
+(* Aggregate verification key avk = (C, N, W).                          *)
+type avk = com * int * int.
+
+(* Topic m.top = (avk, u) and message m = (m.top, m.body).              *)
+type topic = avk * utag.
+type msg   = topic * body.
+
+(* Registry entry (vk_I, w_I, theta_I); key positions may be bottom.    *)
+type entry = vk option * int * int.
+
+(* Relation parameters pp = (ppMS, hk, ppVC); full STMS parameters add  *)
+(* ppPS.                                                                *)
+type rpp = ms_pp * hk * vc_pp.
+
+(* Share gamma = (I, j, vk_I, w_I, theta_I, p_I, sigma_top, sigma).     *)
+type share = {
+  s_pos  : int;       (* registry position I                            *)
+  s_idx  : int;       (* lottery index j                                *)
+  s_vk   : vk;        (* registry key vk_I                              *)
+  s_w    : int;       (* stake w_I                                      *)
+  s_th   : int;       (* threshold theta_I                              *)
+  s_open : opening;   (* registry opening p_I                           *)
+  s_stop : sig;       (* topic signature                                *)
+  s_sig  : sig;       (* full-message signature                         *)
+}.
+
+(* ==================================================================== *)
+(* Components                                                           *)
+(* ==================================================================== *)
+clone MultiSig as MS with
+  type pp    <- ms_pp,
+  type sk    <- sk,
+  type pk    <- vk,
+  type msg   <- ms_msg,
+  type sig   <- sig,
+  type apk   <- ms_apk,
+  type asig  <- ms_asig,
+  type proj  <- sproj,
+  type in_t  <- in_t,
+  type out_t <- out_t.
+
+clone HashScheme as LH with
+  type hk    <- hk,
+  type dom   <- lin,
+  type rng   <- int,
+  type in_t  <- in_t,
+  type out_t <- out_t.
+
+clone VectorCommitment as VC with
+  type pp      <- vc_pp,
+  type entry   <- entry,
+  type com     <- com,
+  type aux     <- aux,
+  type opening <- opening,
+  op   nmax    <- nmax
+proof ge1_nmax by exact: ge1_nmax.
+
+clone ProofSystem as PS with
+  type rpp   <- rpp,
+  type stm   <- avk * msg,
+  type wit   <- share list,
+  type ppps  <- ps_pp,
+  type prf   <- prf,
+  type td    <- td,
+  type in_t  <- in_t,
+  type out_t <- out_t,
+  op   ps_dom <- ps_dom.
+
+(* ==================================================================== *)
+(* Encodings and conventions (Appendix C.1)                             *)
+(* ==================================================================== *)
+
+(* Tagged MS messages: <x>_T for topics and <m>_B for full messages.    *)
+op enc_top  : topic -> ms_msg.
+op enc_full : msg -> ms_msg.
+
+axiom enc_top_inj  : injective enc_top.
+axiom enc_full_inj : injective enc_full.
+axiom enc_top_full (x : topic) (m : msg) : enc_top x <> enc_full m.
+
+(* Lottery encoding <vk, x^, j, z>_L into D_h; fails (None) on an index *)
+(* outside [1..n] and on other invalid inputs.                          *)
+op enc_lot : vk -> ms_msg -> int -> sproj -> lin option.
+
+axiom enc_lot_idx k x j z : enc_lot k x j z <> None => 1 <= j <= n.
+axiom enc_lot_inj k x j z k' x' j' z' :
+  enc_lot k x j z <> None =>
+  enc_lot k x j z = enc_lot k' x' j' z' =>
+  (k, x, j, z) = (k', x', j', z').
+
+(* Application message space: field types and size bounds, without     *)
+(* comparing the embedded key with a registry.                          *)
+op app_msp : msg -> bool.
+
+(* m \in M_avk: accepted by Msp, with embedded key equal to avk.        *)
+op mdom (a : avk) (m : msg) = app_msp m /\ m.`1.`1 = a.
+
+(* Messages of the construction are admissible MS messages once tagged. *)
+axiom app_msp_ms (pms : ms_pp) (m : msg) :
+  app_msp m => MS.msp pms (enc_top m.`1) /\ MS.msp pms (enc_full m).
+
+(* ==================================================================== *)
+(* Registry, thresholds, and the aggregate verification key             *)
+(* ==================================================================== *)
+
+(* theta = floor(M * phi(w / W)).                                       *)
+op theta (w ww : int) : int = floor (M%r * phi (w%r / ww%r)).
+
+(* Total stake and well-formed stake vectors.                           *)
+op wtotal (ws : int list) = sumz ws.
+
+op valid_stakes (vks : vk option list) (ws : int list) =
+  size ws = size vks /\ 0 < wtotal ws /\ all (fun x => 0 <= x) ws.
+
+(* The committed registry R = [(vk_I, w_I, theta_I)]_{I=1}^N.           *)
+op registry (vks : vk option list) (ws : int list) : entry list =
+  map (fun (p : vk option * int) => (p.`1, p.`2, theta p.`2 (wtotal ws)))
+      (zip vks ws).
+
+(* VC.Commit on the registry (C, aux), when the stakes are valid.       *)
+op reg_commit (pvc : vc_pp) (vks : vk option list) (ws : int list) =
+  if valid_stakes vks ws then VC.commit pvc (registry vks ws) else None.
+
+(* STMS.AKey (Section 4.2, lines 26-31).                                *)
+op akey (pvc : vc_pp) (vks : vk option list) (ws : int list) : avk option =
+  omap (fun (ca : com * aux) => (ca.`1, size vks, wtotal ws))
+       (reg_commit pvc vks ws).
+
+(* STMS.ACheck (lines 32-33).                                           *)
+op acheck (pvc : vc_pp) vks ws (a : avk) = akey pvc vks ws = Some a.
+
+(* Strictly increasing lottery indices.                                 *)
+op idx_sorted (z : share list) = sorted (fun g1 g2 => g1.`s_idx < g2.`s_idx) z.
+
+(* Candidate shares of a response family, distinct, ordered by lottery *)
+(* index; the tie order is the fixed enumeration order of the family.  *)
+op candidates (sigma : (int, (vk * share option) list) fmap) : share list =
+  sort (fun (g1 g2 : share) => g1.`s_idx <= g2.`s_idx)
+       (undup (flatten (map (fun (rw : (vk * share option) list) =>
+                                pmap (fun (p : vk * share option) => p.`2) rw)
+                            (elems (frng sigma))))).
+
+(* ==================================================================== *)
+(* The generic STMS syntax and games (Section 3), for this construction *)
+(* ==================================================================== *)
+clone STMSDef as STMS with
+  type pp    <- rpp * ps_pp,
+  type sk    <- sk,
+  type vk    <- vk,
+  type avk   <- avk,
+  type topic <- topic,
+  type body  <- body,
+  type share <- share,
+  type cert  <- prf,
+  type in_t  <- in_t,
+  type out_t <- out_t,
+  op   n     <- n,
+  op   t     <- t,
+  op   nmax  <- nmax,
+  op   alpha <- alpha,
+  op   beta_ <- beta_,
+  op   msp   <- (fun (_ : rpp * ps_pp) (m : msg) => app_msp m),
+  op   mdom  <- (fun (_ : rpp * ps_pp) (a : avk) (m : msg) => mdom a m)
+proof *.
+realize ge1_t        by exact: ge1_t.
+realize t_le_n       by exact: t_le_n.
+realize ge1_nmax     by exact: ge1_nmax.
+realize alpha_bounds by exact: alpha_bounds.
+realize beta_bounds  by exact: beta_bounds.
+realize mdom_msp     by move=> _ a m @/mdom.
+
+(* ==================================================================== *)
+(* The relation scheme RS_STMS (Section 4.3)                            *)
+(* ==================================================================== *)
+module RS (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
+  (* RS_STMS.Setup: lines 2-4 of STMS.Setup.                            *)
+  proc setup() : rpp = {
+    var pms, pvc, k;
+
+    pms <@ MSc(RO).setup();
+    pvc <$ VC.dsetup;
+    k   <@ H(RO).gen();
+    return (pms, k, pvc);
+  }
+
+  (* Eligible(pp, avk, m, gamma): registry opening and lottery win.     *)
+  proc eligible(p : rpp, a : avk, m : msg, g : share) : bool = {
+    var zf, l, v, b;
+
+    b <- false;
+    if (g.`s_pos <= a.`2 /\
+        VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_w, g.`s_th) g.`s_open) {
+      zf <- MS.proj p.`1 g.`s_stop;
+      if (zf <> None) {
+        l <- enc_lot g.`s_vk (enc_top m.`1) g.`s_idx (oget zf);
+        if (l <> None) {
+          v <@ H(RO).eval(p.`2, oget l);
+          b <- v < g.`s_th;
+        }
+      }
+    }
+    return b;
+  }
+
+  (* RS_STMS.Eval(pp, (avk, m), [gamma_1 .. gamma_t]).                  *)
+  proc eval(p : rpp, x : avk * msg, z : share list) : bool = {
+    var a, m, akms, ttop, tbod, i, e, b;
+
+    (a, m) <- x;
+    b <- false;
+    if (mdom a m /\ size z = t /\ idx_sorted z) {
+      akms <@ MSc(RO).akey(p.`1, map (fun g => g.`s_vk) z);
+      ttop <@ MSc(RO).asig(p.`1, map (fun g => (g.`s_vk, g.`s_stop)) z);
+      if (akms <> None /\ ttop <> None) {
+        b <@ MSc(RO).aver(p.`1, oget akms, enc_top m.`1, oget ttop);
+        i <- 0;
+        while (b /\ i < t) {
+          e <@ eligible(p, a, m, nth witness z i);
+          b <- e;
+          i <- i + 1;
+        }
+        if (b) {
+          tbod <@ MSc(RO).asig(p.`1, map (fun g => (g.`s_vk, g.`s_sig)) z);
+          b <- false;
+          if (tbod <> None) {
+            b <@ MSc(RO).aver(p.`1, oget akms, enc_full m, oget tbod);
+          }
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* ==================================================================== *)
+(* The scheme STMS[MS, Hash, VC, PS] (Section 4.2)                      *)
+(* ==================================================================== *)
+module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
+  proc setup() : rpp * ps_pp = {
+    var p, q;
+
+    p <@ RS(MSc, H, RO).setup();
+    q <@ P(RS(MSc, H, RO), RO).setup(p);
+    return (p, q);
+  }
+
+  proc kgen(pp : rpp * ps_pp) : sk * vk = {
+    var k;
+
+    k <@ MSc(RO).gen(pp.`1.`1);
+    return k;
+  }
+
+  proc vkcheck(pp : rpp * ps_pp, k : vk) : bool = {
+    var b;
+
+    b <@ MSc(RO).check(pp.`1.`1, k);
+    return b;
+  }
+
+  proc akey(pp : rpp * ps_pp, vks : vk option list, ws : int list) : avk option = {
+    return akey pp.`1.`3 vks ws;
+  }
+
+  proc acheck(pp : rpp * ps_pp, vks : vk option list, ws : int list, a : avk) : bool = {
+    return acheck pp.`1.`3 vks ws a;
+  }
+
+  (* Sig(pp, vk, w, I, sk, j, m), lines 12-25.                          *)
+  proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
+           i : int, s : sk, j : int, m : msg) : share option = {
+    var pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, p, sb, r;
+
+    (pms, k, pvc) <- pp.`1;
+    r  <- None;
+    ca <- reg_commit pvc vks ws;
+    if (ca <> None /\ 1 <= i <= size vks /\ STMS.nth1 vks i <> None) {
+      a <- ((oget ca).`1, size vks, wtotal ws);
+      if (mdom a m) {
+        vki  <- oget (STMS.nth1 vks i);
+        wi   <- nth 0 ws (i - 1);
+        thi  <- theta wi (wtotal ws);
+        stop <@ MSc(RO).sig(pms, s, enc_top m.`1);
+        zf   <- MS.proj pms stop;
+        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        if (l <> None) {
+          v <@ H(RO).eval(k, oget l);
+          if (v < thi) {
+            p <- VC.vopen pvc (oget ca).`1 (oget ca).`2 i;
+            if (p <> None) {
+              sb <@ MSc(RO).sig(pms, s, enc_full m);
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+                            s_open = oget p; s_stop = stop; s_sig = sb |};
+            }
+          }
+        }
+      }
+    }
+    return r;
+  }
+
+  (* ASig(pp, avk, m, Sigma), lines 34-43.                              *)
+  proc asig(pp : rpp * ps_pp, a : avk, m : msg,
+            sigma : (int, (vk * share option) list) fmap) : prf option = {
+    var cands, sel, js, g, e, b1, b2, pi, r;
+
+    r <- None;
+    if (mdom a m) {
+      cands <- candidates sigma;
+      sel   <- [];
+      js    <- fset0;
+      while (cands <> [] /\ size sel < t) {
+        g     <- head witness cands;
+        cands <- behead cands;
+        if (! (g.`s_idx \in js)) {
+          e <@ RS(MSc, H, RO).eligible(pp.`1, a, m, g);
+          if (e) {
+            b1 <@ MSc(RO).ver(pp.`1.`1, g.`s_vk, enc_top m.`1, g.`s_stop);
+            if (b1) {
+              b2 <@ MSc(RO).ver(pp.`1.`1, g.`s_vk, enc_full m, g.`s_sig);
+              if (b2) {
+                sel <- sel ++ [g];
+                js  <- js `|` fset1 g.`s_idx;
+              }
+            }
+          }
+        }
+      }
+      if (size sel = t) {
+        pi <@ P(RS(MSc, H, RO), RO).prove(pp.`2, (a, m), sel);
+        r  <- Some pi;
+      }
+    }
+    return r;
+  }
+
+  (* AVer(pp, avk, m, tau, W_in), lines 44-46.                          *)
+  proc aver(pp : rpp * ps_pp, a : avk, m : msg, tau : prf, w : int) : bool = {
+    var b;
+
+    b <- false;
+    if (w = a.`3 /\ mdom a m) {
+      b <@ P(RS(MSc, H, RO), RO).verify(pp.`2, (a, m), tau);
+    }
+    return b;
+  }
+}.
+
+(* ==================================================================== *)
+(* Hash randomness for signature projections (Definition B.10), with    *)
+(* the topic-signature projection and the lottery encoding of the       *)
+(* construction, and full-signature reveals.                            *)
+(*                                                                      *)
+(* Guessing-game convention (App. B.1): when the final check fails the  *)
+(* run counts as b' = 0.                                                *)
+(* ==================================================================== *)
+module type REOracles = {
+  proc reveal(m : ms_msg) : sig option
+  proc challenge(m : ms_msg, j : int) : int option
+}.
+
+module type Adv_RandExt (RO : MS.Oracle) (O : REOracles) = {
+  proc guess(k : hk, pms : ms_pp, v : vk) : bool
+}.
+
+module REO (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
+  var b     : bool
+  var hk    : hk
+  var pms   : ms_pp
+  var sk    : sk
+  var vk    : vk
+  var q     : ms_msg fset          (* revealed messages Q               *)
+  var jj    : int fset             (* challenged indices J              *)
+  var mstar : ms_msg option        (* target message m*                 *)
+  var zstar : sproj option         (* projection of the target          *)
+
+  proc reveal(m : ms_msg) : sig option = {
+    var s, r;
+
+    r <- None;
+    if (MS.msp pms m) {
+      q <- q `|` fset1 m;
+      s <@ MSc(RO).sig(pms, sk, m);
+      r <- Some s;
+    }
+    return r;
+  }
+
+  proc challenge(m : ms_msg, j : int) : int option = {
+    var s, l, v, r;
+
+    r <- None;
+    if (MS.msp pms m /\ 1 <= j <= n /\ ! (j \in jj)) {
+      if (mstar = None) {
+        mstar <- Some m;
+        s     <@ MSc(RO).sig(pms, sk, m);
+        zstar <- MS.proj pms s;
+      }
+      if (mstar = Some m) {
+        jj <- jj `|` fset1 j;
+        l  <- if zstar = None then None else enc_lot vk m j (oget zstar);
+        if (l <> None) {
+          v <@ H(RO).eval(hk, oget l);
+          if (b) {
+            v <$ [0 .. M - 1];
+          }
+          r <- Some v;
+        }
+      }
+    }
+    return r;
+  }
+}.
+
+module RandExt (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_RandExt) = {
+  proc main() : bool = {
+    var k, b';
+
+    REO.b     <$ {0,1};
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    RO.init();
+    REO.hk    <@ H(RO).gen();
+    REO.pms   <@ MSc(RO).setup();
+    k         <@ MSc(RO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(RO, REO(MSc, H, RO)).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.mstar <> None /\ oget REO.mstar \in REO.q
+           then !REO.b else b' = REO.b;
+  }
+}.
+
+(* ==================================================================== *)
+(* Lottery grinding resistance (Definition D.1) for the lottery         *)
+(* Lot = (Hash, Com, MS) with Com.Setup = VC.Setup and                  *)
+(* Com(ppVC, VK, w) = STMS.AKey(VK, w), as in Theorem C.1(iii).         *)
+(* ==================================================================== *)
+module type UGOracles = {
+  proc gen(i : int) : vk option
+  proc corrupt(i : int) : sk option
+  proc reveal(i : int, x : ms_msg) : sig option
+}.
+
+(* The first stage fixes the weights (SetW, once, first).  The final    *)
+(* output is a tag u, a key list VK, and t slots (j_a, i_a, omega_a).   *)
+module type Adv_UnGrind (RO : MS.Oracle) (O : UGOracles) = {
+  proc setw(pms : ms_pp, pvc : vc_pp, k : hk) : int list { RO.get }
+  proc forge() : utag * vk option list * (int * int * sig) list
+}.
+
+module UGO (MSc : MS.Scheme) (RO : MS.Oracle) = {
+  var pms  : ms_pp
+  var pvc  : vc_pp
+  var hk   : hk
+  var ws   : int list
+  var nn   : int
+  var ww   : int
+  var sk   : (int, sk) fmap
+  var vk   : (int, vk) fmap
+  var hon  : int fset
+  var cor  : int fset
+  var rvld : (ms_msg, int fset) fmap   (* I[x]: positions revealed on x *)
+
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= nn) {
+      if (! (i \in hon) /\ ! (i \in cor)) {
+        k <@ MSc(RO).gen(pms);
+        sk.[i] <- k.`1;
+        vk.[i] <- k.`2;
+        hon    <- hon `|` fset1 i;
+      }
+      r <- vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <- None;
+    if (1 <= i <= nn) {
+      cor <- cor `|` fset1 i;
+      hon <- hon `\` fset1 i;
+      r   <- sk.[i];
+    }
+    return r;
+  }
+
+  proc reveal(i : int, x : ms_msg) : sig option = {
+    var s, r;
+
+    r <- None;
+    if (i \in hon /\ MS.msp pms x) {
+      rvld.[x] <- odflt fset0 rvld.[x] `|` fset1 i;
+      s <@ MSc(RO).sig(pms, oget sk.[i], x);
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+(* Slot a wins at index j_a when its key verifies omega_a on the context *)
+(* and the hashed projection is below floor(M phi(w[i_a] / W)).          *)
+module UnGrind (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_UnGrind) = {
+  proc main() : bool = {
+    var w, u, vks, sl, c, x, cu, k, j, i, om, ok, zf, l, v, b;
+
+    b <- false;
+    RO.init();
+    UGO.pms  <@ MSc(RO).setup();
+    UGO.pvc  <$ VC.dsetup;
+    UGO.hk   <@ H(RO).gen();
+    UGO.ws   <- [];
+    UGO.nn   <- 0;
+    UGO.ww   <- 0;
+    UGO.sk   <- empty;
+    UGO.vk   <- empty;
+    UGO.hon  <- fset0;
+    UGO.cor  <- fset0;
+    UGO.rvld <- empty;
+    w <@ A(RO, UGO(MSc, RO)).setw(UGO.pms, UGO.pvc, UGO.hk);
+    if (0 < wtotal w /\ all (fun x => 0 <= x) w) {
+      UGO.ws <- w;
+      UGO.nn <- size w;
+      UGO.ww <- wtotal w;
+      (u, vks, sl) <@ A(RO, UGO(MSc, RO)).forge();
+      c <- akey UGO.pvc vks UGO.ws;
+      if (size vks = UGO.nn /\ c <> None) {
+        x  <- enc_top (oget c, u);
+        cu <- UGO.cor `|` STMS.substituted UGO.vk vks UGO.nn
+                      `|` odflt fset0 UGO.rvld.[x];
+        if ((STMS.stake UGO.ws cu)%r <= alpha * UGO.ww%r /\ size sl = t /\
+            sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl /\
+            all (fun (s : int * int * sig) => 1 <= s.`1 <= n) sl) {
+          b <- true;
+          k <- 0;
+          while (b /\ k < t) {
+            (j, i, om) <- nth witness sl k;
+            b <- false;
+            if (i \in cu /\ STMS.nth1 vks i <> None) {
+              ok <@ MSc(RO).ver(UGO.pms, oget (STMS.nth1 vks i), x, om);
+              zf <- MS.proj UGO.pms om;
+              l  <- if zf = None then None
+                    else enc_lot (oget (STMS.nth1 vks i)) x j (oget zf);
+              if (ok /\ l <> None) {
+                v <@ H(RO).eval(UGO.hk, oget l);
+                b <- v < theta (nth 0 UGO.ws (i - 1)) UGO.ww;
+              }
+            }
+            k <- k + 1;
+          }
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+(* ==================================================================== *)
+(* Commitment binding (Definition D.2) for Com = STMS.AKey.             *)
+(* ==================================================================== *)
+module type Adv_ComBinding = {
+  proc find(pvc : vc_pp) : vk option list * int list * vk option list * int list
+}.
+
+module ComBinding (A : Adv_ComBinding) = {
+  proc main() : bool = {
+    var pvc, vks, ws, vks', ws', c, c';
+
+    pvc <$ VC.dsetup;
+    (vks, ws, vks', ws') <@ A.find(pvc);
+    c  <- akey pvc vks ws;
+    c' <- akey pvc vks' ws';
+    return c <> None /\ c = c' /\ (vks, ws) <> (vks', ws');
+  }
+}.
+
+(* ==================================================================== *)
+(* Sanity: every game of Theorem C.1 is well formed on the construction *)
+(* (functor applications are only type-checked when used).              *)
+(* ==================================================================== *)
+section Sanity.
+declare module MSc <: MS.Scheme.
+declare module H   <: LH.Scheme.
+declare module P   <: PS.PS.
+declare module X   <: PS.Extractor.
+declare module RO  <: STMS.Oracle_i.
+
+declare module Auf  <: STMS.Adv_UF.
+declare module Acor <: STMS.Adv_AggCorr.
+declare module Aak  <: STMS.Adv_AvkCorr.
+declare module Acr  <: STMS.Adv_AvkCR.
+declare module Ac   <: PS.Adv_Complete.
+declare module Ax   <: PS.Adv_Extract.
+declare module Abt  <: MS.Adv_Batch.
+declare module Auf2 <: MS.Adv_AggUF.
+declare module Are  <: Adv_RandExt.
+declare module Aug  <: Adv_UnGrind.
+
+local lemma games_wf &m :
+     Pr[STMS.UF     (STMSc(MSc, H, P), RO, Auf ).main() @ &m : res] = Pr[STMS.UF     (STMSc(MSc, H, P), RO, Auf ).main() @ &m : res]
+  /\ Pr[STMS.AggCorr(STMSc(MSc, H, P), RO, Acor).main() @ &m : res] = Pr[STMS.AggCorr(STMSc(MSc, H, P), RO, Acor).main() @ &m : res]
+  /\ Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, Aak ).main() @ &m : res] = Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, Aak ).main() @ &m : res]
+  /\ Pr[STMS.AvkCR  (STMSc(MSc, H, P), RO, Acr ).main() @ &m : res] = Pr[STMS.AvkCR  (STMSc(MSc, H, P), RO, Acr ).main() @ &m : res]
+  /\ Pr[PS.Complete(RS(MSc, H), P, RO, Ac).main() @ &m : res] = Pr[PS.Complete(RS(MSc, H), P, RO, Ac).main() @ &m : res]
+  /\ Pr[PS.Extract(RS(MSc, H), P, X, RO, Ax).main() @ &m : res] = Pr[PS.Extract(RS(MSc, H), P, X, RO, Ax).main() @ &m : res]
+  /\ Pr[MS.Batch(MSc, RO, Abt).main() @ &m : res] = Pr[MS.Batch(MSc, RO, Abt).main() @ &m : res]
+  /\ Pr[MS.AggUF(MSc, RO, Auf2).main() @ &m : res] = Pr[MS.AggUF(MSc, RO, Auf2).main() @ &m : res]
+  /\ Pr[RandExt(MSc, H, RO, Are).main() @ &m : res] = Pr[RandExt(MSc, H, RO, Are).main() @ &m : res]
+  /\ Pr[UnGrind(MSc, H, RO, Aug).main() @ &m : res] = Pr[UnGrind(MSc, H, RO, Aug).main() @ &m : res].
+proof. by []. qed.
+end section Sanity.
