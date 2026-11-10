@@ -13,7 +13,8 @@
 (* oracle" is stated as: the procedure computes an operator of h and    *)
 (* its input, terminates, and leaves its module state unchanged.        *)
 (* ==================================================================== *)
-require import AllCore List FSet FMap Distr DBool.
+require import AllCore List FSet FMap Distr DBool StdBigop.
+import Bigint.
 require STMSAvk.
 clone include STMSAvk.
 
@@ -583,21 +584,372 @@ have heq := hcreg (m.`1, vks') hin _; 1: by rewrite /= hak' hm1 ha.
 by apply hnsg; move: heq hi' => /= ->.
 qed.
 
+(* -------------------------------------------------------------------- *)
+(* Facts for B_lot (lottery grinding).                                  *)
+
+(* Stake is monotone, since all stakes are nonnegative.                 *)
+lemma stake_mono ws (S T : int fset) :
+  all (fun x => 0 <= x) ws => S \subset T =>
+  STMS.stake ws S <= STMS.stake ws T.
+proof.
+move=> hws hST.
+pose f := fun i => nth 0 ws (i - 1).
+have hf : forall i, 0 <= f i.
+- move=> i; rewrite /f; case: (0 <= i - 1 < size ws) => hi.
+  + by move/allP: hws => /(_ (nth 0 ws (i - 1)) (mem_nth 0 ws (i - 1) hi)).
+  by rewrite nth_out.
+have hT : perm_eq (elems T) (elems S ++ elems (T `\` S)).
+- apply uniq_perm_eq; 1: exact uniq_elems.
+  + rewrite cat_uniq !uniq_elems /=; apply/hasPn => x; rewrite -!memE in_fsetD.
+    by move=> [_ ->].
+  by move=> x; rewrite mem_cat -!memE in_fsetD; smt().
+rewrite /STMS.stake -/f !sumzE (BIA.eq_big_perm _ _ _ _ (perm_eq_map f _ _ hT)).
+rewrite map_cat BIA.big_cat -!sumzE.
+have : 0 <= sumz (map f (elems (T `\` S))).
+- by apply sumz_ge0; apply/allP => y /mapP [i [_ ->]]; exact hf.
+smt().
+qed.
+
+lemma path_map (e : 'b -> 'b -> bool) (f : 'a -> 'b) x s :
+  path e (f x) (map f s) = path (fun a b => e (f a) (f b)) x s.
+proof. by elim: s x => //= y s ih x; rewrite ih. qed.
+
+lemma sorted_map (e : 'b -> 'b -> bool) (f : 'a -> 'b) s :
+  sorted e (map f s) = sorted (fun a b => e (f a) (f b)) s.
+proof. by case: s => //= x s; rewrite path_map. qed.
+
+(* Every logged STMS signer of a topic under a registry with that       *)
+(* aggregate key revealed the encoded topic.                            *)
+op rv_down (pvc : vc_pp) (ws : int list) (sg : (topic * vk option list, int fset) fmap)
+           (rv : (ms_msg, int fset) fmap) =
+  forall i tp vks, i \in STMS.signers sg tp vks => akey pvc vks ws = Some tp.`1 =>
+    i \in MS.signed_on rv (enc_top tp).
+
+(* The slots submitted by B_lot.                                        *)
+op slots (z : share list) = map (fun g => (g.`s_idx, g.`s_pos, g.`s_stop)) z.
+
+(* The final case of the analysis: a winning run whose extracted        *)
+(* witness has all its shares at counted positions wins UnGrind for     *)
+(* B_lot.                                                               *)
+lemma counted_win h (p : rpp) vks a m zo cu sg ws nn ww ext creg copen ind cnt
+                  (vkm : (int, vk) fmap) (cor : int fset)
+                  (rv : (ms_msg, int fset) fmap) :
+  sim_post h p vks a m zo cu sg ws nn ww ext creg copen ind cnt =>
+  cu = cor `|` STMS.substituted vkm vks nn `|` STMS.signers sg m.`1 vks =>
+  (STMS.stake ws cu)%r <= alpha * ww%r =>
+  all (fun x => 0 <= x) ws =>
+  sg_inv p.`3 ws sg rv => rv_down p.`3 ws sg rv =>
+  ext => creg => copen => ind => cnt =>
+  let x   = enc_top m.`1 in
+  let cuU = cor `|` STMS.substituted vkm vks nn `|` MS.signed_on rv x in
+  let sl  = slots (odflt [] zo) in
+     akey p.`3 vks ws = Some a
+  /\ x = enc_top (a, m.`1.`2)
+  /\ ww = wtotal ws
+  /\ (STMS.stake ws cuU)%r <= alpha * ww%r
+  /\ size sl = t
+  /\ sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl
+  /\ all (fun (s : int * int * sig) => 1 <= s.`1 <= n) sl
+  /\ (forall k, 0 <= k < t =>
+        let s = nth witness sl k in
+        let k0 = oget (STMS.nth1 vks s.`2) in
+           s.`2 \in cuU /\ STMS.nth1 vks s.`2 <> None
+        /\ ver_f h p.`1 k0 x s.`3
+        /\ MS.proj p.`1 s.`3 <> None
+        /\ enc_lot k0 x s.`1 (oget (MS.proj p.`1 s.`3)) <> None
+        /\ eval_f h p.`2 (oget (enc_lot k0 x s.`1 (oget (MS.proj p.`1 s.`3))))
+           < theta (nth 0 ws (s.`2 - 1)) ww).
+proof.
+rewrite /sim_post => -[#] hsz _ hac hww hmd -> -> -> -> -> hcu hst hws hsg hdown.
+pose z := odflt [] zo; move=> [_ hrs] hcreg hco hind hcnt /=.
+move: (hrs); rewrite /rs_eval_f /= => -[#] _ hszt hsort _ _ _ hall _ _.
+move: hac (hcreg); rewrite /acheck /akey /reg_commit.
+case: (valid_stakes vks ws) => hvs //.
+case _: (VC.commit p.`3 (registry vks ws)) => // ca hca /= ha _.
+have hvsz : size ws = size vks by move: hvs; rewrite /valid_stakes.
+have hm1 : m.`1.`1 = a by move: hmd; rewrite /mdom.
+have hakey : akey p.`3 vks ws = Some a by rewrite /akey /reg_commit hvs hca /= ha.
+have hwt : ww = wtotal ws by rewrite hww -ha.
+(* The reveal log on the final topic is inside the STMS signer set.    *)
+have hrv : forall i, i \in MS.signed_on rv (enc_top m.`1) =>
+                     i \in STMS.signers sg m.`1 vks.
+- move=> i /hsg [vks' [hi' hak']].
+  have hin : (m.`1, vks') \in sg.
+  + by move: hi'; rewrite /STMS.signers domE; case: (sg.[m.`1, vks']) => //=; rewrite in_fset0.
+  have heq := hcreg (m.`1, vks') hin _; 1: by rewrite /= hak' hm1.
+  by move: heq hi' => /= ->.
+split; 1: done.
+split; 1: by rewrite -hm1; case: (m.`1).
+split; 1: done.
+split.
+- have hsub : STMS.stake ws (cor `|` STMS.substituted vkm vks nn
+                                `|` MS.signed_on rv (enc_top m.`1))
+              <= STMS.stake ws cu.
+  + apply stake_mono => //; rewrite hcu => i; rewrite !in_fsetU; smt().
+  smt(le_fromint).
+split; 1: by rewrite /slots size_map.
+split; 1: by rewrite /slots sorted_map.
+split.
+- apply/allP => s0 /mapP [g [hg ->]] /=.
+  move/allP: hall => /(_ g hg); rewrite /elig_f /lot_in => -[#] _ _ _ hl _.
+  exact: (enc_lot_idx _ _ _ _ hl).
+move=> k hk.
+have hkz : 0 <= k < size z by rewrite hszt.
+rewrite /slots (nth_map witness) //=.
+pose g := nth witness z k.
+have hg : g \in z by apply mem_nth.
+move/allP: hall => /(_ g hg); rewrite /elig_f /lot_in => -[#] hpos hver hpr hl hev.
+have [hp1 _] := VC.verify_pos _ _ _ _ _ hver.
+have hpa : g.`s_pos <= size vks by move: hpos; rewrite -ha.
+move/allP: hco => /(_ g hg); rewrite /= registry_nth // 1:/# => -[#] hvk hw hth.
+have hvk1 : STMS.nth1 vks g.`s_pos = Some g.`s_vk by rewrite /STMS.nth1 -hvk.
+move/allP: hind => /(_ g hg) /= [hvt _].
+rewrite hvk1 /= hvt hpr hl /= hwt -hth hev /=.
+move/allP: hcnt => /(_ g hg) /=; rewrite hcu !in_fsetU => -[[hc | hs] | hsg'].
+- by left; left.
+- by left; right.
+right; apply (hdown g.`s_pos m.`1 vks hsg'); by rewrite hakey hm1.
+qed.
+
+(* The UnGrind finalizer accepts (u, vks, sl).                          *)
+op ug_slot h (pms : ms_pp) (hk : hk) (ws : int list) (ww : int) (cu : int fset)
+           (x : ms_msg) (vks : vk option list) (s : int * int * sig) =
+  let k0 = oget (STMS.nth1 vks s.`2) in
+     s.`2 \in cu /\ STMS.nth1 vks s.`2 <> None
+  /\ ver_f h pms k0 x s.`3
+  /\ MS.proj pms s.`3 <> None
+  /\ enc_lot k0 x s.`1 (oget (MS.proj pms s.`3)) <> None
+  /\ eval_f h hk (oget (enc_lot k0 x s.`1 (oget (MS.proj pms s.`3))))
+     < theta (nth 0 ws (s.`2 - 1)) ww.
+
+op ug_ok h (pms : ms_pp) (hk : hk) (pvc : vc_pp) (ws : int list) (ww nn : int)
+         (cor : int fset) (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap)
+         (u : utag) (vks : vk option list) (sl : (int * int * sig) list) =
+  let c  = akey pvc vks ws in
+  let x  = enc_top (oget c, u) in
+  let cu = cor `|` STMS.substituted vkm vks nn `|` odflt fset0 rv.[x] in
+     size vks = nn /\ c <> None
+  /\ (STMS.stake ws cu)%r <= alpha * ww%r
+  /\ size sl = t
+  /\ sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl
+  /\ all (fun (s : int * int * sig) => 1 <= s.`1 <= n) sl
+  /\ (forall k, 0 <= k < t => ug_slot h pms hk ws ww cu x vks (nth witness sl k)).
+
+lemma ug_ok_slot h pms hk pvc ws ww nn cor vkm (rv : (ms_msg, int fset) fmap) u vks sl :
+  ug_ok h pms hk pvc ws ww nn cor vkm rv u vks sl =>
+  forall k, 0 <= k < t =>
+    ug_slot h pms hk ws ww
+      (cor `|` STMS.substituted vkm vks nn
+           `|` odflt fset0 rv.[enc_top (oget (akey pvc vks ws), u)])
+      (enc_top (oget (akey pvc vks ws), u)) vks (nth witness sl k).
+proof. by rewrite /ug_ok /= => -[#] _ _ _ _ _ _ h1 k1 hk1; apply h1. qed.
+
+lemma counted_ug h (p : rpp) vks a m zo cu sg ws nn ww ext creg copen ind cnt
+                  (vkm : (int, vk) fmap) (cor : int fset)
+                  (rv : (ms_msg, int fset) fmap) :
+  sim_post h p vks a m zo cu sg ws nn ww ext creg copen ind cnt =>
+  cu = cor `|` STMS.substituted vkm vks nn `|` STMS.signers sg m.`1 vks =>
+  (STMS.stake ws cu)%r <= alpha * ww%r =>
+  all (fun x => 0 <= x) ws =>
+  sg_inv p.`3 ws sg rv => rv_down p.`3 ws sg rv =>
+  ext => creg => copen => ind => cnt =>
+  ug_ok h p.`1 p.`2 p.`3 ws ww nn cor vkm rv m.`1.`2 vks (slots (odflt [] zo)).
+proof.
+move=> hpost hcu hst hws hsg hrd he hc hco hi hcn.
+have := counted_win h p vks a m zo cu sg ws nn ww ext creg copen ind cnt vkm cor rv
+          hpost hcu hst hws hsg hrd he hc hco hi hcn.
+move: hpost => [hsz _] /= [#] hak hx _ hst' hsl hso hall hk.
+rewrite /ug_ok /= hak /= -hx hsz /=.
+move: hst' hk; rewrite /MS.signed_on => hst' hk.
+by do! split => //; move=> k hk'; have := hk k hk'; rewrite /ug_slot.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* B_lot: plays UnGrind.  STMS signing is simulated with REVEAL; key    *)
+(* generation and corruption are forwarded.  The first stage runs the   *)
+(* augmented PS setup and the SetW stage of A (with the capacity check  *)
+(* of the STMS game); the second runs the forgery stage, verification,  *)
+(* and extraction, and submits the topic tag, the registry, and the     *)
+(* slots (j_a, I_a, sigma_top,a) of the extracted shares.               *)
+module GV2 = {
+  var q : ps_pp
+}.
+
+module SigU (H : LH.Scheme) (UO : UGOracles) = {
+  proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
+           i : int, j : int, m : msg) : share option = {
+    var pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, p, sb, r, o;
+
+    (pms, k, pvc) <- pp.`1;
+    r  <- None;
+    ca <- reg_commit pvc vks ws;
+    if (ca <> None /\ 1 <= i <= size vks /\ STMS.nth1 vks i <> None) {
+      a <- ((oget ca).`1, size vks, wtotal ws);
+      if (mdom a m) {
+        vki  <- oget (STMS.nth1 vks i);
+        wi   <- nth 0 ws (i - 1);
+        thi  <- theta wi (wtotal ws);
+        o    <@ UO.reveal(i, enc_top m.`1);
+        stop <- oget o;
+        zf   <- MS.proj pms stop;
+        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        if (l <> None) {
+          v <@ H(PS.Traced(FO)).eval(k, oget l);
+          if (v < thi) {
+            p <- VC.vopen pvc (oget ca).`1 (oget ca).`2 i;
+            if (p <> None) {
+              o  <@ UO.reveal(i, enc_full m);
+              sb <- oget o;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+                            s_open = oget p; s_stop = stop; s_sig = sb |};
+            }
+          }
+        }
+      }
+    }
+    return r;
+  }
+}.
+
+module FwdU (H : LH.Scheme) (UO : UGOracles) = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        k <@ UO.gen(i);
+        STMS.STMSO.vk.[i] <- oget k;
+        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      STMS.STMSO.cor <- STMS.STMSO.cor `|` fset1 i;
+      STMS.STMSO.hon <- STMS.STMSO.hon `\` fset1 i;
+      r <@ UO.corrupt(i);
+    }
+    return r;
+  }
+
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var j, s, rw, r;
+
+    r <- None;
+    if (i \in STMS.STMSO.hon /\ STMS.nth1 vks i = STMS.STMSO.vk.[i] /\ app_msp m) {
+      rw <- [];
+      j  <- 1;
+      while (j <= n) {
+        s  <@ SigU(H, UO).sig(STMS.STMSO.pp, vks, STMS.STMSO.ws, i, j, m);
+        rw <- rw ++ [(oget STMS.STMSO.vk.[i], s)];
+        j  <- j + 1;
+      }
+      STMS.STMSO.sgnd.[(m.`1, vks)] <-
+        STMS.signers STMS.STMSO.sgnd m.`1 vks `|` fset1 i;
+      r <- Some rw;
+    }
+    return r;
+  }
+}.
+
+module Blot (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
+            (A : STMS.Adv_UF) (O : MS.Oracle) (UO : UGOracles) = {
+  proc setw(pms : ms_pp, pvc : vc_pp, k : hk) : int list = {
+    var w, ok;
+
+    PS.Traced(FO).init();
+    GV.win   <- false;
+    GV.ext   <- false;
+    GV.creg  <- false;
+    GV.copen <- false;
+    GV.ind   <- false;
+    GV.cnt   <- false;
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    GV.p <- (pms, k, pvc);
+    (GV2.q, GV.td) <@ X(PS.Traced(FO)).setup_plus(GV.p);
+    STMS.STMSO.pp <- (GV.p, GV2.q);
+    w  <@ A(PS.Traced(FO), FwdU(H, UO)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).setw(w);
+    return if ok then w else [];
+  }
+
+  proc forge() : utag * vk option list * (int * int * sig) list = {
+    var z;
+
+    (GV.vks, GV.a, GV.m, GV.tau) <@ A(PS.Traced(FO), FwdU(H, UO)).forge();
+    GV.cu <- STMS.STMSO.cor `|` STMS.substituted STMS.STMSO.vk GV.vks STMS.STMSO.nn
+                            `|` STMS.signers STMS.STMSO.sgnd GV.m.`1 GV.vks;
+    if (size GV.vks = STMS.STMSO.nn /\
+        (STMS.stake STMS.STMSO.ws GV.cu)%r <= alpha * STMS.STMSO.ww%r /\
+        app_msp GV.m /\ acheck GV.p.`3 GV.vks STMS.STMSO.ws GV.a /\
+        STMS.STMSO.ww = GV.a.`3 /\ mdom GV.a GV.m) {
+      GV.win <@ P(RS(MSc, H, PS.Traced(FO)), PS.Traced(FO)).verify(GV2.q, (GV.a, GV.m), GV.tau);
+      if (GV.win) {
+        GV.zo    <@ X(PS.Traced(FO)).extract(GV.td, GV2.q, (GV.a, GV.m), GV.tau, PS.Traced.tr);
+        z        <- odflt [] GV.zo;
+        GV.ext   <- GV.zo <> None /\ rs_eval_f FO.h GV.p (GV.a, GV.m) z;
+        GV.creg  <- cons_reg GV.p.`3 STMS.STMSO.sgnd STMS.STMSO.ws GV.a GV.vks;
+        GV.copen <- cons_open GV.vks STMS.STMSO.ws z;
+        GV.ind   <- ind_f FO.h GV.p.`1 GV.m z;
+        GV.cnt   <- all (fun g => g.`s_pos \in GV.cu) z;
+      }
+    }
+    return (GV.m.`1.`2, GV.vks, slots (odflt [] GV.zo));
+  }
+}.
+
+(* Monotonicity of the reveal log.                                      *)
+lemma signed_on_grow (rv : (ms_msg, int fset) fmap) x j i y :
+  i \in MS.signed_on rv y =>
+  i \in MS.signed_on rv.[x <- MS.signed_on rv x `|` fset1 j] y.
+proof. by rewrite /MS.signed_on get_setE; case: (y = x) => [-> | _] //=; rewrite in_fsetU => ->. qed.
+
+lemma rv_down_empty pvc ws (rv : (ms_msg, int fset) fmap) : rv_down pvc ws empty rv.
+proof. by move=> i tp vks; rewrite /STMS.signers emptyE /= in_fset0. qed.
+
+lemma rv_down_grow pvc ws sg (rv : (ms_msg, int fset) fmap) x j :
+  rv_down pvc ws sg rv => rv_down pvc ws sg rv.[x <- MS.signed_on rv x `|` fset1 j].
+proof. by move=> h i tp vks hi hak; apply/signed_on_grow/(h i tp vks hi hak). qed.
+
+lemma rv_down_add pvc ws sg rv i (tp : topic) vks :
+  rv_down pvc ws sg rv =>
+  (akey pvc vks ws = Some tp.`1 => i \in MS.signed_on rv (enc_top tp)) =>
+  rv_down pvc ws sg.[(tp, vks) <- STMS.signers sg tp vks `|` fset1 i] rv.
+proof.
+move=> h hi i' tp' vks'; rewrite /STMS.signers get_setE.
+case: ((tp', vks') = (tp, vks)) => [[->> ->>] | hne] /=; last by exact: h.
+by rewrite in_fsetU in_fset1 => -[/h | ->].
+qed.
+
 (* ==================================================================== *)
 (* Analysis                                                             *)
 (* ==================================================================== *)
 section UF.
 
 declare module MSc <: MS.Scheme
-  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV}.
 declare module H <: LH.Scheme
-  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -MSc}.
 declare module P <: PS.PS
-  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -MSc, -H}.
 declare module X <: PS.Extractor
-  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H, -P}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -MSc, -H, -P}.
 declare module A <: STMS.Adv_UF
-  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H, -P, -X}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -MSc, -H, -P, -X}.
 
 (* -------------------------------------------------------------------- *)
 (* Step 0: hypotheses on the components.                                *)
@@ -645,6 +997,11 @@ declare axiom gen_tr :
   equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
          ={arg, glob MSc, glob FO, PS.Traced.tr}
          ==> ={res, glob MSc, glob FO, PS.Traced.tr}].
+
+declare axiom hgen_tr :
+  equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+         ={glob H, glob FO, PS.Traced.tr}
+         ==> ={res, glob H, glob FO, PS.Traced.tr}].
 
 declare axiom msig_tr :
   equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
@@ -1678,6 +2035,481 @@ have := G1_aggUF &m.
 have : Pr[G1.main() @ &m : ((((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ GV.ind) /\ !GV.cnt]
        <= Pr[G1.main() @ &m : (((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ !GV.cnt].
 - by rewrite Pr[mu_sub] => /#.
+smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Hop G5': shares at counted positions, by UnGrind.                    *)
+
+(* STMS.Sig with the MS signing calls forwarded to i0 \in MS.signed_on UGO.rvld{2} (enc_top tp0)EAL.  The topic   *)
+(* is revealed whenever the registry has the topic's aggregate key.     *)
+local lemma SigU_eq i0 tp0 vks0 pvc0 ws0 :
+  equiv [STMSc(MSc, H, P, PS.Traced(FO)).sig ~ SigU(H, UGO(MSc, FO)).sig :
+         ={pp, vks, ws, i, j, m, glob MSc, glob H, glob FO, PS.Traced.tr}
+         /\ i{2} = i0 /\ m{2}.`1 = tp0 /\ vks{2} = vks0
+         /\ pp{2}.`1.`3 = pvc0 /\ ws{2} = ws0
+         /\ s{1} = oget UGO.sk{2}.[i0] /\ i0 \in UGO.hon{2}
+         /\ UGO.pms{2} = pp{2}.`1.`1
+         /\ app_msp m{2} /\ STMS.nth1 vks0 i0 <> None
+         /\ sg_pend pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2} i0 tp0 vks0
+         /\ rv_down pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2}
+         ==> ={res, glob MSc, glob H, glob FO, PS.Traced.tr}
+         /\ sg_pend pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2} i0 tp0 vks0
+         /\ rv_down pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2}
+         /\ (akey pvc0 vks0 ws0 = Some tp0.`1 => i0 \in MS.signed_on UGO.rvld{2} (enc_top tp0))].
+proof.
+proc; inline{2} UGO(MSc, FO).reveal.
+sp; if; [by move=> /# | | by auto => />; smt(nth_out)].
+sp; if; [smt() | | by auto => />; smt()].
+seq 3 3 : (={vki, wi, thi, a, ca, pms, k, pvc, pp, vks, ws, i, j, m, r,
+              glob MSc, glob H, glob FO, PS.Traced.tr}
+            /\ i{2} = i0 /\ m{2}.`1 = tp0 /\ vks{2} = vks0 /\ pvc{2} = pvc0 /\ ws{2} = ws0
+            /\ s{1} = oget UGO.sk{2}.[i0] /\ i0 \in UGO.hon{2}
+            /\ UGO.pms{2} = pms{2}
+            /\ sg_pend pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2} i0 tp0 vks0
+            /\ rv_down pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ ca{2} = reg_commit pvc{2} vks{2} ws{2} /\ ca{2} <> None
+            /\ a{2} = ((oget ca{2}).`1, size vks{2}, wtotal ws{2}) /\ mdom a{2} m{2}); 1: by auto => /> /#.
+seq 1 6 : (={vki, wi, thi, a, ca, pms, k, pvc, pp, vks, ws, i, j, m, r,
+              glob MSc, glob H, glob FO, PS.Traced.tr}
+            /\ i{2} = i0 /\ m{2}.`1 = tp0 /\ vks{2} = vks0 /\ pvc{2} = pvc0 /\ ws{2} = ws0
+            /\ s{1} = oget UGO.sk{2}.[i0] /\ i0 \in UGO.hon{2}
+            /\ UGO.pms{2} = pms{2}
+            /\ sg_pend pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2} i0 tp0 vks0
+            /\ rv_down pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ ca{2} = reg_commit pvc{2} vks{2} ws{2} /\ ca{2} <> None
+            /\ a{2} = ((oget ca{2}).`1, size vks{2}, wtotal ws{2}) /\ mdom a{2} m{2} /\ ={stop} /\ i0 \in MS.signed_on UGO.rvld{2} (enc_top tp0)).
+- rcondt{2} 4.
+  + by move=> &1; auto => />; smt(app_msp_ms).
+  wp; call msig_tr; auto => /> &2 _ hpend hrd hca _ hm1.
+  split; 1: (apply sg_pend_top => //; by rewrite /akey hm1; case: (reg_commit pvc0 vks0 ws0) hca).
+  split; 1: by apply rv_down_grow.
+  by rewrite /MS.signed_on; smt(get_setE in_fsetU in_fset1).
+sp; if; [smt() | | by auto].
+seq 1 1 : (={vki, wi, thi, a, ca, pms, k, pvc, pp, vks, ws, i, j, m, r,
+              glob MSc, glob H, glob FO, PS.Traced.tr}
+            /\ i{2} = i0 /\ m{2}.`1 = tp0 /\ vks{2} = vks0 /\ pvc{2} = pvc0 /\ ws{2} = ws0
+            /\ s{1} = oget UGO.sk{2}.[i0] /\ i0 \in UGO.hon{2}
+            /\ UGO.pms{2} = pms{2}
+            /\ sg_pend pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2} i0 tp0 vks0
+            /\ rv_down pvc0 ws0 STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ ca{2} = reg_commit pvc{2} vks{2} ws{2} /\ ca{2} <> None
+            /\ a{2} = ((oget ca{2}).`1, size vks{2}, wtotal ws{2}) /\ mdom a{2} m{2} /\ ={stop, zf, l, v} /\ i0 \in MS.signed_on UGO.rvld{2} (enc_top tp0)).
+- by call (: ={glob FO, PS.Traced.tr}); [sim | auto].
+if; [smt() | | by auto => /#].
+sp; if; [smt() | | by auto => /#].
+rcondt{2} 4.
+- by move=> &1; auto => />; smt(app_msp_ms).
+wp; call msig_tr; auto => />.
+move=> &2 _ hp hrd _ _ _ hrev _ _.
+split; 1: by apply (sg_pend_full _ _ _ _ _ _ _ _ _ hp).
+by split; [apply rv_down_grow | move=> _; apply signed_on_grow].
+qed.
+
+(* The STMS oracles and B_lot's forwarding oracles agree.               *)
+local lemma gen_u :
+  equiv [STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).gen
+         ~ FwdU(H, UGO(MSc, FO)).gen : ={i} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None)) ==> ={res} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None))].
+proof.
+proc; inline{1} STMSc(MSc, H, P, PS.Traced(FO)).kgen; inline{2} UGO(MSc, FO).gen.
+sp; if => //.
+if => //; last by auto.
+rcondt{2} 3; 1: by auto => /> /#.
+rcondt{2} 3; 1: by auto => /> /#.
+wp; call gen_tr; auto => /> &1 _ _ hdom hhon _ _ _ _ r.
+rewrite !get_set_sameE /=; split => i1; rewrite get_setE ?in_fsetU ?in_fset1; smt().
+qed.
+
+local lemma corrupt_u :
+  equiv [STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).corrupt
+         ~ FwdU(H, UGO(MSc, FO)).corrupt : ={i} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None)) ==> ={res} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None))].
+proof.
+proc; inline{2} UGO(MSc, FO).corrupt.
+by auto => />; smt(in_fsetU in_fsetD in_fset1).
+qed.
+
+local lemma sign_u :
+  equiv [STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).sign
+         ~ FwdU(H, UGO(MSc, FO)).sign : ={i, m, vks} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None)) ==> ={res} /\ (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None))].
+proof.
+proc; sp; if => //.
+wp; while (={i, m, vks, j, rw, glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws,
+              STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon,
+              STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None)
+            /\ i{2} \in STMS.STMSO.hon{2} /\ app_msp m{2}
+            /\ STMS.nth1 vks{2} i{2} = STMS.STMSO.vk{2}.[i{2}]
+            /\ 1 <= j{2}
+            /\ sg_pend STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2} i{2} m{2}.`1 vks{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (1 < j{2} => akey STMS.STMSO.pp{2}.`1.`3 vks{2} STMS.STMSO.ws{2}
+                              = Some m{2}.`1.`1 =>
+                i{2} \in MS.signed_on UGO.rvld{2} (enc_top m{2}.`1))).
+- wp; exlim i{2}, m{2}, vks{2}, STMS.STMSO.pp{2}, STMS.STMSO.ws{2}
+       => i0 m0 vks0 pp0 ws0.
+  call (SigU_eq i0 m0.`1 vks0 pp0.`1.`3 ws0).
+  by auto => /> /#.
+auto => /> &1 hsg hrd hdom hhon hi hnth happ.
+split; 1: by apply sg_inv_pend.
+move=> rv j hj _ hj1 hp hrd2 hdone.
+split; 1: by apply sg_pend_inv.
+by apply rv_down_add => // hak; apply hdone => //; smt(ge1_t t_le_n).
+qed.
+
+local lemma G1_ungrind &m :
+  Pr[G1.main() @ &m : ((((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ GV.ind) /\ GV.cnt]
+  <= Pr[UnGrind(MSc, H, FO, Blot(MSc, H, P, X, A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO}
+           ==> _) => //; proc.
+inline{1} FO.init PS.Traced(FO).init RS(MSc, H, PS.Traced(FO)).setup
+          Sim(MSc, H, P, X, A, STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO))).run.
+inline{2} FO.init Blot(MSc, H, P, X, A, FO, UGO(MSc, FO)).setw
+          Blot(MSc, H, P, X, A, FO, UGO(MSc, FO)).forge PS.Traced(FO).init.
+swap{2} 17 -14.
+seq 2 3 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO,
+             glob FO, PS.Traced.tr} /\ !b{2}).
+- by auto.
+seq 3 3 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO,
+             glob FO, PS.Traced.tr} /\ !b{2}
+           /\ pms{1} = UGO.pms{2} /\ pvc{1} = UGO.pvc{2} /\ k{1} = UGO.hk{2}).
+- call hgen_tr; rnd; call setup_tr; auto.
+seq 17 26 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob FO, PS.Traced.tr,
+               STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+               STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd}
+             /\ !b{2} /\ !GV.win{1}
+             /\ STMS.STMSO.sk{1} = UGO.sk{2}
+             /\ UGO.vk{2} = empty /\ STMS.STMSO.vk{2} = empty
+             /\ UGO.hon{2} = fset0 /\ STMS.STMSO.hon{2} = fset0
+             /\ UGO.cor{2} = fset0 /\ STMS.STMSO.cor{2} = fset0
+             /\ UGO.rvld{2} = empty /\ STMS.STMSO.sgnd{2} = empty
+             /\ GV.p{2} = (UGO.pms{2}, UGO.hk{2}, UGO.pvc{2})).
+- by auto.
+seq 4 4 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob FO, PS.Traced.tr,
+             STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+             STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+           /\ !b{2} /\ !GV.win{1}
+           /\ STMS.STMSO.sk{1} = UGO.sk{2}
+           /\ UGO.vk{2} = empty /\ STMS.STMSO.vk{2} = empty
+           /\ UGO.hon{2} = fset0 /\ STMS.STMSO.hon{2} = fset0
+           /\ UGO.cor{2} = fset0 /\ STMS.STMSO.cor{2} = fset0
+           /\ UGO.rvld{2} = empty /\ STMS.STMSO.sgnd{2} = empty
+           /\ GV.p{2} = (UGO.pms{2}, UGO.hk{2}, UGO.pvc{2})
+           /\ q{1} = GV2.q{2} /\ STMS.STMSO.pp{2} = (GV.p{2}, GV2.q{2})
+           /\ w{1} = w0{2} /\ ok{1} = ok0{2}
+           /\ ok{1} = (size w{1} <= nmax /\ 0 < sumz w{1} /\ all (fun x => 0 <= x) w{1})
+           /\ (ok{1} => STMS.STMSO.ws{1} = w{1} /\ STMS.STMSO.nn{1} = size w{1}
+                        /\ STMS.STMSO.ww{1} = sumz w{1})).
+- inline STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).setw.
+  wp; call (: ={glob FO, PS.Traced.tr}); 1: by sim.
+  wp; call (: ={glob FO, PS.Traced.tr}); 1: by sim.
+  by auto => />.
+sp 0 1.
+if{1}; last first.
+- rcondf{2} 1; 1: by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; 1: by auto => /> /#.
+seq 1 4 : ((={glob MSc, glob H, glob P, glob X, glob FO, PS.Traced.tr, glob GV,
+              STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+              STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ q{1} = GV2.q{2} /\ !b{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2} /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.ws{2} = STMS.STMSO.ws{2} /\ UGO.ww{2} = STMS.STMSO.ww{2}
+            /\ UGO.pms{2} = GV.p{2}.`1 /\ UGO.hk{2} = GV.p{2}.`2 /\ UGO.pvc{2} = GV.p{2}.`3
+            /\ STMS.STMSO.pp{2}.`1 = GV.p{2}
+            /\ sg_inv GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ rv_down GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ all (fun x => 0 <= x) STMS.STMSO.ws{2}) /\ ={glob A} /\ !GV.win{1}).
+- call (: (={glob MSc, glob H, glob FO, PS.Traced.tr, STMS.STMSO.ws, STMS.STMSO.nn,
+              STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+              STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ STMS.STMSO.sk{1} = UGO.sk{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2}
+            /\ UGO.hon{2} = STMS.STMSO.hon{2}
+            /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+            /\ sg_inv STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                      UGO.rvld{2}
+            /\ rv_down STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2}
+                       UGO.rvld{2}
+            /\ (forall i, STMS.STMSO.vk{2}.[i] <> None =>
+                          i \in STMS.STMSO.hon{2} \/ i \in STMS.STMSO.cor{2})
+            /\ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i] <> None))).
+  + by conseq gen_u.
+  + by conseq corrupt_u.
+  + by conseq sign_u.
+  + by proc; inline *; auto.
+  auto => />.
+  smt(sg_inv_empty rv_down_empty emptyE in_fset0).
+seq 2 2 : ((={glob MSc, glob H, glob P, glob X, glob FO, PS.Traced.tr, glob GV,
+              STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+              STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ q{1} = GV2.q{2} /\ !b{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2} /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.ws{2} = STMS.STMSO.ws{2} /\ UGO.ww{2} = STMS.STMSO.ww{2}
+            /\ UGO.pms{2} = GV.p{2}.`1 /\ UGO.hk{2} = GV.p{2}.`2 /\ UGO.pvc{2} = GV.p{2}.`3
+            /\ STMS.STMSO.pp{2}.`1 = GV.p{2}
+            /\ sg_inv GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ rv_down GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ all (fun x => 0 <= x) STMS.STMSO.ws{2}) /\ (GV.win{1} =>
+               sim_post FO.h{1} GV.p{1} GV.vks{1} GV.a{1} GV.m{1} GV.zo{1} GV.cu{1}
+                 STMS.STMSO.sgnd{1} STMS.STMSO.ws{1} STMS.STMSO.nn{1}
+                 STMS.STMSO.ww{1} GV.ext{1} GV.creg{1} GV.copen{1} GV.ind{1} GV.cnt{1}
+               /\ (STMS.stake STMS.STMSO.ws{1} GV.cu{1})%r <= alpha * STMS.STMSO.ww{1}%r
+               /\ GV.cu{1} = STMS.STMSO.cor{1}
+                             `|` STMS.substituted STMS.STMSO.vk{1} GV.vks{1} STMS.STMSO.nn{1}
+                             `|` STMS.signers STMS.STMSO.sgnd{1} GV.m{1}.`1 GV.vks{1})).
+- seq 1 1 : ((={glob MSc, glob H, glob P, glob X, glob FO, PS.Traced.tr, glob GV,
+              STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+              STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ q{1} = GV2.q{2} /\ !b{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2} /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.ws{2} = STMS.STMSO.ws{2} /\ UGO.ww{2} = STMS.STMSO.ww{2}
+            /\ UGO.pms{2} = GV.p{2}.`1 /\ UGO.hk{2} = GV.p{2}.`2 /\ UGO.pvc{2} = GV.p{2}.`3
+            /\ STMS.STMSO.pp{2}.`1 = GV.p{2}
+            /\ sg_inv GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ rv_down GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ all (fun x => 0 <= x) STMS.STMSO.ws{2}) /\ !GV.win{1}
+             /\ GV.cu{1} = STMS.STMSO.cor{1}
+                          `|` STMS.substituted STMS.STMSO.vk{1} GV.vks{1} STMS.STMSO.nn{1}
+                          `|` STMS.signers STMS.STMSO.sgnd{1} GV.m{1}.`1 GV.vks{1}).
+  + by auto.
+  if => //.
+  seq 1 1 : ((={glob MSc, glob H, glob P, glob X, glob FO, PS.Traced.tr, glob GV,
+              STMS.STMSO.ws, STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk,
+              STMS.STMSO.hon, STMS.STMSO.cor, STMS.STMSO.sgnd, STMS.STMSO.pp}
+            /\ q{1} = GV2.q{2} /\ !b{2}
+            /\ UGO.vk{2} = STMS.STMSO.vk{2} /\ UGO.cor{2} = STMS.STMSO.cor{2}
+            /\ UGO.nn{2} = STMS.STMSO.nn{2}
+            /\ UGO.ws{2} = STMS.STMSO.ws{2} /\ UGO.ww{2} = STMS.STMSO.ww{2}
+            /\ UGO.pms{2} = GV.p{2}.`1 /\ UGO.hk{2} = GV.p{2}.`2 /\ UGO.pvc{2} = GV.p{2}.`3
+            /\ STMS.STMSO.pp{2}.`1 = GV.p{2}
+            /\ sg_inv GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ rv_down GV.p{2}.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}
+            /\ all (fun x => 0 <= x) STMS.STMSO.ws{2}) /\ (size GV.vks{1} = STMS.STMSO.nn{1} /\
+              (STMS.stake STMS.STMSO.ws{1} GV.cu{1})%r <= alpha * STMS.STMSO.ww{1}%r /\
+              app_msp GV.m{1} /\ acheck GV.p{1}.`3 GV.vks{1} STMS.STMSO.ws{1} GV.a{1} /\
+              STMS.STMSO.ww{1} = GV.a{1}.`3 /\ mdom GV.a{1} GV.m{1})
+            /\ GV.cu{1} = STMS.STMSO.cor{1}
+                          `|` STMS.substituted STMS.STMSO.vk{1} GV.vks{1} STMS.STMSO.nn{1}
+                          `|` STMS.signers STMS.STMSO.sgnd{1} GV.m{1}.`1 GV.vks{1} /\ ={GV.win}).
+  + call (: ={glob FO, glob MSc, glob H, PS.Traced.tr}).
+    * by sim.
+    * by sim.
+    * by sim.
+    by auto => /> /#.
+  if => //.
+  wp; call (: ={glob FO, PS.Traced.tr}); 1: by sim.
+  by auto => /> /#.
+exlim (glob MSc){2}, (glob H){2}, FO.h{2}, UGO.pms{2}, UGO.hk{2} => gm gh h0 pm hk0.
+seq 0 2 : ((((((GV.win{1} /\ GV.ext{1}) /\ GV.creg{1}) /\ GV.copen{1}) /\ GV.ind{1}) /\ GV.cnt{1} => ug_ok h0 pm hk0 UGO.pvc{2} UGO.ws{2} UGO.ww{2} UGO.nn{2} UGO.cor{2}
+                         UGO.vk{2} UGO.rvld{2} u{2} vks{2} sl{2})
+           /\ !b{2} /\ (glob MSc){2} = gm /\ (glob H){2} = gh /\ FO.h{2} = h0
+           /\ UGO.pms{2} = pm /\ UGO.hk{2} = hk0
+           /\ c{2} = akey UGO.pvc{2} vks{2} UGO.ws{2}).
+- wp; skip => &1 &2 hpre.
+  split; last by smt().
+  move=> hev.
+  have [hpost [hst hcu]] :
+       sim_post FO.h{1} GV.p{1} GV.vks{1} GV.a{1} GV.m{1} GV.zo{1} GV.cu{1}
+         STMS.STMSO.sgnd{1} STMS.STMSO.ws{1} STMS.STMSO.nn{1}
+         STMS.STMSO.ww{1} GV.ext{1} GV.creg{1} GV.copen{1} GV.ind{1} GV.cnt{1}
+    /\ (STMS.stake STMS.STMSO.ws{1} GV.cu{1})%r <= alpha * STMS.STMSO.ww{1}%r
+    /\ GV.cu{1} = STMS.STMSO.cor{1}
+                  `|` STMS.substituted STMS.STMSO.vk{1} GV.vks{1} STMS.STMSO.nn{1}
+                  `|` STMS.signers STMS.STMSO.sgnd{1} GV.m{1}.`1 GV.vks{1}.
+  + by smt().
+  have := counted_ug FO.h{1} GV.p{1} GV.vks{1} GV.a{1} GV.m{1} GV.zo{1} GV.cu{1}
+            STMS.STMSO.sgnd{1} STMS.STMSO.ws{1} STMS.STMSO.nn{1} STMS.STMSO.ww{1}
+            GV.ext{1} GV.creg{1} GV.copen{1} GV.ind{1} GV.cnt{1}
+            STMS.STMSO.vk{1} STMS.STMSO.cor{1} UGO.rvld{2} hpost hcu hst _ _ _ _ _ _ _ _;
+    1..8: smt().
+  smt().
+if{2}; last by skip; smt().
+sp 0 2.
+if{2}; last by skip; smt().
+sp 0 2.
+while{2} ((((((GV.win{1} /\ GV.ext{1}) /\ GV.creg{1}) /\ GV.copen{1}) /\ GV.ind{1}) /\ GV.cnt{1} => ug_ok h0 pm hk0 UGO.pvc{2} UGO.ws{2} UGO.ww{2} UGO.nn{2} UGO.cor{2}
+                         UGO.vk{2} UGO.rvld{2} u{2} vks{2} sl{2})
+           /\ (glob MSc){2} = gm /\ (glob H){2} = gh /\ FO.h{2} = h0
+           /\ UGO.pms{2} = pm /\ UGO.hk{2} = hk0
+           /\ c{2} = akey UGO.pvc{2} vks{2} UGO.ws{2}
+           /\ x{2} = enc_top (oget c{2}, u{2})
+           /\ cu{2} = UGO.cor{2} `|` STMS.substituted UGO.vk{2} vks{2} UGO.nn{2}
+                      `|` odflt fset0 UGO.rvld{2}.[x{2}]
+           /\ 0 <= k{2} <= t /\ (((((GV.win{1} /\ GV.ext{1}) /\ GV.creg{1}) /\ GV.copen{1}) /\ GV.ind{1}) /\ GV.cnt{1} => b{2})) (t - k{2}).
+- move=> &1 z0.
+  sp; if.
+  + seq 1 : ((((((GV.win{1} /\ GV.ext{1}) /\ GV.creg{1}) /\ GV.copen{1}) /\ GV.ind{1}) /\ GV.cnt{1} => ug_ok h0 pm hk0 UGO.pvc UGO.ws UGO.ww UGO.nn UGO.cor
+                          UGO.vk UGO.rvld u vks sl)
+             /\ (glob MSc) = gm /\ (glob H) = gh /\ FO.h = h0
+             /\ UGO.pms = pm /\ UGO.hk = hk0
+             /\ c = akey UGO.pvc vks UGO.ws
+             /\ x = enc_top (oget c, u)
+             /\ cu = UGO.cor `|` STMS.substituted UGO.vk vks UGO.nn
+                     `|` odflt fset0 UGO.rvld.[x]
+             /\ 0 <= k < t /\ t - k = z0 /\ b = false
+             /\ (j, i, om) = nth witness sl k
+             /\ (i \in cu /\ STMS.nth1 vks i <> None)
+             /\ ok = ver_f h0 pm (oget (STMS.nth1 vks i)) x om) 1%r 1%r 0%r 0%r => //.
+    * exlim (oget (STMS.nth1 vks i)), x, om => k1 x1 om1.
+      by call (ver_det pm k1 x1 om1 gm); auto => /> /#.
+    * sp; if.
+      - wp; exlim l => l1; call (eval_det hk0 (oget l1) gh).
+        auto => /> &hr hok hk0' hkt hslot _ _ _ _.
+        split; last by smt().
+        split; 1: smt().
+        move=> hw he hc hco hi hcn.
+        have := hok _; 1: by rewrite hw he hc hco hi hcn.
+        rewrite /ug_ok /= => -[#] _ _ _ _ _ _ hall.
+        by have := hall k{hr} _; [smt() | rewrite -hslot /ug_slot /= /#].
+      auto => /> &hr hok hk0' hkt hslot _ _ hn.
+      split; last by smt().
+      split; 1: smt().
+      apply/negP => hev.
+      have := ug_ok_slot _ _ _ _ _ _ _ _ _ _ _ _ _ (hok hev) k{hr} _; 1: smt().
+      rewrite -hslot /ug_slot /=; smt().
+    * hoare; exlim (oget (STMS.nth1 vks i)), x, om => k1 x1 om1.
+      by call (ver_det_h pm k1 x1 om1 gm); auto => /> /#.
+  by auto => /> &hr *; smt().
+by auto => /> &1 &2 *; smt(ge1_t).
+qed.
+
+local lemma hop_counted &m :
+  Pr[G.main() @ &m : ((((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ GV.ind) /\ GV.cnt]
+  <= Pr[UnGrind(MSc, H, FO, Blot(MSc, H, P, X, A)).main() @ &m : res].
+proof.
+have -> : Pr[G.main() @ &m : ((((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ GV.ind) /\ GV.cnt]
+        = Pr[G1.main() @ &m : ((((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ GV.ind) /\ GV.cnt].
+- by byequiv G_G1.
+exact: G1_ungrind.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Theorem C.1 (iii).                                                   *)
+lemma stms_uf &m :
+  VC.perfectly_correct =>
+  Pr[STMS.UF(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   Pr[PS.Extract(RS(MSc, H), P, X, FO, BPS(MSc, H, P, A)).main() @ &m : res]
+     + Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvk(MSc, H, P, A)).main() @ &m : res]
+     + Pr[VC.Binding(BVC(MSc, H, P, X, A)).main() @ &m : res]
+     + 2%r * Pr[MS.Batch(MSc, FO, BBatch(MSc, H, P, X, A)).main() @ &m : res]
+     + Pr[MS.AggUF(MSc, FO, BMS(MSc, H, P, X, A)).main() @ &m : res]
+     + Pr[UnGrind(MSc, H, FO, Blot(MSc, H, P, X, A)).main() @ &m : res].
+proof.
+move=> hpc.
+rewrite (uf_G &m).
+have := G_split &m.
+have := hop_ext &m.
+have := hop_creg &m.
+have := hop_copen &m hpc.
+have := hop_ind &m.
+have := hop_unauth &m.
+have := hop_counted &m.
 smt().
 qed.
 
