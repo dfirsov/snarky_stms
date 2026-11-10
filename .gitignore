@@ -1,0 +1,10 @@
+# EasyCrypt build artifacts
+*.eco
+.eco/
+_build/
+
+# Editor / OS
+*~
+\#*\#
+.#*
+.DS_Store
