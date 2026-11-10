@@ -40,6 +40,9 @@ op vopen : pp -> com -> aux -> int -> opening option.
 (* VC.Verify(pp, C, I, y_I, p_I).                                       *)
 op verify : pp -> com -> int -> entry -> opening -> bool.
 
+(* Verify rejects positions outside [1..Nmax] (App. B.6).               *)
+axiom verify_pos pp c i y p : verify pp c i y p => 1 <= i <= nmax.
+
 (* -------------------------------------------------------------------- *)
 (* Correctness (Definition B.11).                                       *)
 module type Adv_Corr = {

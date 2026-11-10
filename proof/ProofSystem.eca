@@ -133,7 +133,9 @@ module Extract (R : RelationRO) (P : PS) (X : Extractor)
       z <@ X(Traced(RO)).extract(t, pp, x, pi, Traced.tr);
       b <- true;
       if (z <> None) {
-        ok <@ R(Traced(RO)).eval(p, x, oget z);
+        (* The relation check of the finalizer happens after extraction, *)
+        (* so whether its own queries are traced is irrelevant.         *)
+        ok <@ R(RO).eval(p, x, oget z);
         b  <- !ok;
       }
     }
