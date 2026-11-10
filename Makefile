@@ -1,6 +1,7 @@
 EC ?= easycrypt
 SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
-       proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca
+       proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
+       proof/STMSAvk.eca
 
 .PHONY: check
 check:

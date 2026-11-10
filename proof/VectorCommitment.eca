@@ -31,6 +31,9 @@ op [lossless] dsetup : pp distr.
 (* VC.Commit(pp, y): None on failure (e.g. length outside [1..Nmax]).   *)
 op commit : pp -> entry list -> (com * aux) option.
 
+(* Commit only accepts vectors of length in [1..Nmax] (box line 7).     *)
+axiom commit_size pp y : commit pp y <> None => 1 <= size y <= nmax.
+
 (* VC.Open(pp, C, aux, I).                                              *)
 op vopen : pp -> com -> aux -> int -> opening option.
 
