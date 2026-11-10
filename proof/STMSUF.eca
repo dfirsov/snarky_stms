@@ -232,6 +232,7 @@ module GV = {
   var tau  : prf
   var cu   : int fset
   var zo   : share list option
+  var c    : bool                  (* coin of B_batch                   *)
 }.
 
 (* The analysis game after the component setup, for a given relation    *)
@@ -300,21 +301,74 @@ module BVC (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
   }
 }.
 
+(* The side of the witness on which some individual signature fails.  *)
+op top_bad h pms (m : msg) (z : share list) =
+  ! all (fun g => ver_f h pms g.`s_vk (enc_top m.`1) g.`s_stop) z.
+
+(* B_batch's output: the topic list if the coin is set, the full list   *)
+(* otherwise.                                                           *)
+op batch_out (m : msg) (z : share list) (c : bool) : ms_msg * (vk * sig) list =
+  if c then (enc_top m.`1, top_list z) else (enc_full m, full_list z).
+
+(* If the extracted witness satisfies the relation but some individual  *)
+(* signature fails, then the list on the failing side wins BATCH.       *)
+lemma batch_win h (p : rpp) a m z c :
+  rs_eval_f h p (a, m) z => !ind_f h p.`1 m z => c = top_bad h p.`1 m z =>
+     MS.msp p.`1 (batch_out m z c).`1
+  /\ (batch_out m z c).`2 <> []
+  /\ !all (fun (e : vk * sig) => ver_f h p.`1 e.`1 (batch_out m z c).`1 e.`2)
+          (batch_out m z c).`2
+  /\ listver_f h p.`1 (batch_out m z c).`1 (batch_out m z c).`2.
+proof.
+rewrite /rs_eval_f /ind_f /top_bad /batch_out /listver_f /=.
+move=> -[#] hmd hsz _ hak htt hav _ htb hab hind hc.
+have [hmt hmf] := app_msp_ms p.`1 m _; 1: by move: hmd; rewrite /mdom.
+have hne : z <> [] by smt(ge1_t).
+have hk1 : map fst (top_list z) = map (fun g => g.`s_vk) z by rewrite /top_list -map_comp.
+have hk2 : map fst (full_list z) = map (fun g => g.`s_vk) z by rewrite /full_list -map_comp.
+case: c hc => hc /=.
+- rewrite hmt hk1 hak htt hav /= /top_list all_map /preim /=.
+  by split; [smt(size_map) | rewrite -hc].
+rewrite hmf hk2 hak htb hab /= /full_list all_map /preim /=.
+split; 1: smt(size_map).
+apply/negP => hf; apply hind; apply/allP => g hg /=.
+by split; [smt(allP) | move/allP: hf => /(_ g hg)].
+qed.
+
+(* B_batch: plays BATCH.  It completes the component setup around the   *)
+(* challenger's MS parameters, runs the analysis game, and outputs the  *)
+(* topic or the full-message list of the extracted witness, chosen by a *)
+(* fair coin.  Its oracle queries go to Traced(FO), i.e. to the         *)
+(* challenger's oracle FO; it does not use the MS game oracles.         *)
+module BBatch (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
+              (A : STMS.Adv_UF) (O : MS.Oracle) (MO : MS.GOracles) = {
+  proc run(pms : ms_pp) : ms_msg * (vk * sig) list = {
+    var pvc, k;
+
+    PS.Traced(FO).init();
+    pvc <$ VC.dsetup;
+    k   <@ H(PS.Traced(FO)).gen();
+    Sim(MSc, H, P, X, A, STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO))).run((pms, k, pvc));
+    GV.c <$ {0,1};
+    return batch_out GV.m (odflt [] GV.zo) GV.c;
+  }
+}.
+
 (* ==================================================================== *)
 (* Analysis                                                             *)
 (* ==================================================================== *)
 section UF.
 
 declare module MSc <: MS.Scheme
-  {-FO, -PS.Traced, -STMS.STMSO, -GV}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV}.
 declare module H <: LH.Scheme
-  {-FO, -PS.Traced, -STMS.STMSO, -GV, -MSc}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc}.
 declare module P <: PS.PS
-  {-FO, -PS.Traced, -STMS.STMSO, -GV, -MSc, -H}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H}.
 declare module X <: PS.Extractor
-  {-FO, -PS.Traced, -STMS.STMSO, -GV, -MSc, -H, -P}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H, -P}.
 declare module A <: STMS.Adv_UF
-  {-FO, -PS.Traced, -STMS.STMSO, -GV, -MSc, -H, -P, -X}.
+  {-FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -GV, -MSc, -H, -P, -X}.
 
 (* -------------------------------------------------------------------- *)
 (* Step 0: hypotheses on the components.                                *)
@@ -348,6 +402,13 @@ declare axiom setup_plus_sim :
   equiv [P(RS(MSc, H, FO), FO).setup ~ X(PS.Traced(FO)).setup_plus :
          ={arg, glob FO, glob P, glob MSc, glob H}
          ==> res{1} = res{2}.`1 /\ ={glob FO, glob P, glob MSc, glob H}].
+
+(* Domain separation: the MS setup never queries the H_PS part of the   *)
+(* oracle, so running it on the traced oracle leaves the trace as it is.*)
+declare axiom setup_tr :
+  equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+         ={glob MSc, glob FO, PS.Traced.tr}
+         ==> ={res, glob MSc, glob FO, PS.Traced.tr}].
 
 (* Algorithms are PPT, in particular they terminate.                   *)
 declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
@@ -595,7 +656,7 @@ proof.
 proc; inline Sim(MSc, H, P, X, A, STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO))).run.
 swap{1} [9..16] 1; swap{1} [1..6] 3.
 seq 3 3 : (={glob A, glob MSc, glob H, glob P, glob X, glob FO, PS.Traced.tr,
-             GV.td, GV.vks, GV.a, GV.m, GV.tau, GV.cu, GV.zo}
+             GV.td, GV.vks, GV.a, GV.m, GV.tau, GV.cu, GV.zo, GV.c}
            /\ GV.p{1} = p{2}).
 - by sim.
 sp; sim => /#.
@@ -882,6 +943,140 @@ have hall : all (elig_f FO.h{1} (pms{1}, k{1}, pvc{1}) a m) (odflt [] zo).
 have := bvc_ok pvc{1} FO.h{1} (pms{1}, k{1}, pvc{1}) vks ws a m (odflt [] zo)
           hpc hpvc _ hac hall _ => //; 1: by rewrite -hcop.
 by case: (bvc_out pvc{1} vks ws a (odflt [] zo)).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Hop G3 -> G4: individual verification, by BATCH.                     *)
+
+(* The analysis game followed by B_batch's coin.                        *)
+local module GB = {
+  proc main() : unit = {
+    G1.main();
+    GV.c <$ {0,1};
+  }
+}.
+
+local lemma GB_half &m :
+  Pr[GB.main() @ &m : ((GV.win /\ GV.ext) /\ !GV.ind)
+                      /\ GV.c = top_bad FO.h GV.p.`1 GV.m (odflt [] GV.zo)]
+  = Pr[G1.main() @ &m : (GV.win /\ GV.ext) /\ !GV.ind] / 2%r.
+proof.
+byphoare (: (glob G1) = (glob G1){m} ==> _) => //; proc.
+seq 1 : ((GV.win /\ GV.ext) /\ !GV.ind)
+        (Pr[G1.main() @ &m : (GV.win /\ GV.ext) /\ !GV.ind]) (1%r / 2%r)
+        _ 0%r => //.
+- call (: (glob G1) = (glob G1){m} ==> (GV.win /\ GV.ext) /\ !GV.ind) => //.
+  by bypr => &0 h0; byequiv (: ={glob G1} ==> ={glob G1}) => //; sim.
+- rnd; skip => /> &hr *.
+  rewrite (mu_eq _ _ (pred1 (top_bad FO.h{hr} GV.p{hr}.`1 GV.m{hr} (odflt [] GV.zo{hr})))).
+  + by move=> c /#.
+  by rewrite dbool1E.
+by hoare; rnd; skip => /#.
+qed.
+
+local lemma GB_batch &m :
+  Pr[GB.main() @ &m : ((GV.win /\ GV.ext) /\ !GV.ind)
+                      /\ GV.c = top_bad FO.h GV.p.`1 GV.m (odflt [] GV.zo)]
+  <= Pr[MS.Batch(MSc, FO, BBatch(MSc, H, P, X, A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO}
+           ==> _) => //; proc.
+inline{1} G1.main FO.init PS.Traced(FO).init RS(MSc, H, PS.Traced(FO)).setup.
+inline{2} MS.MSO(MSc, FO).init BBatch(MSc, H, P, X, A, FO, MS.MSO(MSc, FO)).run
+          FO.init PS.Traced(FO).init.
+swap{2} 11 -2.
+seq 2 9 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO,
+             glob FO, PS.Traced.tr} /\ !b{2}).
+- by auto.
+seq 3 4 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob STMS.STMSO,
+             glob FO, PS.Traced.tr, pms, k, pvc} /\ pms{1} = MS.MSO.pp{2} /\ !b{2}).
+- call (: ={glob FO, PS.Traced.tr}); 1: by sim.
+  by rnd; wp; call setup_tr; auto.
+sp 1 0.
+seq 1 1 : (={glob MSc, glob FO, glob GV} /\ GV.p{1}.`1 = MS.MSO.pp{2} /\ !b{2}
+           /\ (GV.win{1} =>
+               sim_post FO.h{1} GV.p{1} GV.vks{1} GV.a{1} GV.m{1} GV.zo{1} GV.cu{1}
+                 STMS.STMSO.sgnd{1} STMS.STMSO.ws{1} STMS.STMSO.nn{1}
+                 STMS.STMSO.ww{1} GV.ext{1} GV.creg{1} GV.copen{1} GV.ind{1}
+                 GV.cnt{1})).
+- exlim p{1} => p00; call (Sim_run_eq p00).
+  by auto => /> /#.
+seq 1 2 : (={glob MSc, glob FO, glob GV} /\ GV.p{1}.`1 = MS.MSO.pp{2} /\ !b{2}
+           /\ (m{2}, l{2}) = batch_out GV.m{2} (odflt [] GV.zo{2}) GV.c{2}
+           /\ (GV.win{1} =>
+               sim_post FO.h{1} GV.p{1} GV.vks{1} GV.a{1} GV.m{1} GV.zo{1} GV.cu{1}
+                 STMS.STMSO.sgnd{1} STMS.STMSO.ws{1} STMS.STMSO.nn{1}
+                 STMS.STMSO.ww{1} GV.ext{1} GV.creg{1} GV.copen{1} GV.ind{1}
+                 GV.cnt{1})).
+- by wp; rnd; skip => /> /#.
+conseq (: ((((GV.win{1} /\ GV.ext{1}) /\ !GV.ind{1}) /\
+           GV.c{1} = top_bad FO.h{1} GV.p{1}.`1 GV.m{1} (odflt [] GV.zo{1})) =>
+             MS.msp MS.MSO.pp{2} m{2} /\ l{2} <> []
+          /\ !all (fun (e : vk * sig) => ver_f FO.h{2} MS.MSO.pp{2} e.`1 m{2} e.`2) l{2}
+          /\ listver_f FO.h{2} MS.MSO.pp{2} m{2} l{2})
+          ==> _).
+- move=> &1 &2 [#] _ hh 10!-> _ _ 3!-> hp _ hml hpost [#] hw he hi hc.
+  have := hpost hw; rewrite /sim_post => -[#] _ _ _ _ _ hext _ _ hind _.
+  move: he hi; rewrite hext hind => -[_ hrs] hi.
+  have := batch_win FO.h{1} GV.p{2} GV.a{2} GV.m{2} (odflt [] GV.zo{2}) GV.c{2} hrs hi hc.
+  by rewrite -hh -hp -hml.
+exlim (glob MSc){2}, FO.h{2}, MS.MSO.pp{2}, m{2}, l{2} => gm h0 pp0 mm ll.
+if{2}; last by skip => /#.
+seq 0 3 : (((((GV.win{1} /\ GV.ext{1}) /\ !GV.ind{1}) /\
+              GV.c{1} = top_bad FO.h{1} GV.p{1}.`1 GV.m{1} (odflt [] GV.zo{1})) =>
+                MS.msp pp0 mm /\ ll <> []
+             /\ !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2) ll
+             /\ listver_f h0 pp0 mm ll)
+           /\ (glob MSc){2} = gm /\ FO.h{2} = h0 /\ MS.MSO.pp{2} = pp0
+           /\ m{2} = mm /\ l{2} = ll
+           /\ bad{2} = !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2) ll).
+- while{2} (((((GV.win{1} /\ GV.ext{1}) /\ !GV.ind{1}) /\
+              GV.c{1} = top_bad FO.h{1} GV.p{1}.`1 GV.m{1} (odflt [] GV.zo{1})) =>
+                MS.msp pp0 mm /\ ll <> []
+             /\ !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2) ll
+             /\ listver_f h0 pp0 mm ll)
+            /\ (glob MSc){2} = gm /\ FO.h{2} = h0 /\ MS.MSO.pp{2} = pp0
+            /\ m{2} = mm /\ l{2} = ll /\ 0 <= i{2} <= size ll
+            /\ bad{2} = !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2)
+                             (take i{2} ll))
+           (size ll - i{2}).
+  + move=> &1 z0; exlim i => i0; wp.
+    call (ver_det pp0 (nth witness ll i0).`1 mm (nth witness ll i0).`2 gm).
+    auto => /> &hr *.
+    by rewrite (take_nth witness) 1:/# -cats1 all_cat /#.
+  auto => /> &1 &2 *.
+  by rewrite take0 /=; smt(take_size).
+inline{2} MS.ListVer(MSc, FO).run.
+wp.
+seq 0 6 : ((glob MSc){2} = gm /\ FO.h{2} = h0 /\ pp{2} = pp0 /\ m0{2} = mm
+           /\ bad{2} = !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2) ll
+           /\ avk{2} = akey_f h0 pp0 (map fst ll) /\ tau{2} = asig_f h0 pp0 ll
+           /\ !b0{2}
+           /\ ((((GV.win{1} /\ GV.ext{1}) /\ !GV.ind{1}) /\
+              GV.c{1} = top_bad FO.h{1} GV.p{1}.`1 GV.m{1} (odflt [] GV.zo{1})) =>
+                !all (fun (e : vk * sig) => ver_f h0 pp0 e.`1 mm e.`2) ll
+             /\ listver_f h0 pp0 mm ll)).
+- call{2} (asig_det pp0 ll gm); call{2} (akey_det pp0 (map fst ll) gm).
+  by auto => /> /#.
+if{2}.
+- call{2} (aver_det pp0 (oget (akey_f h0 pp0 (map fst ll))) mm
+                    (oget (asig_f h0 pp0 ll)) gm).
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+
+local lemma hop_ind &m :
+  Pr[G.main() @ &m : (((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ !GV.ind]
+  <= 2%r * Pr[MS.Batch(MSc, FO, BBatch(MSc, H, P, X, A)).main() @ &m : res].
+proof.
+have h1 : Pr[G.main() @ &m : (((GV.win /\ GV.ext) /\ GV.creg) /\ GV.copen) /\ !GV.ind]
+          <= Pr[G.main() @ &m : (GV.win /\ GV.ext) /\ !GV.ind].
+- by rewrite Pr[mu_sub] => /#.
+have h2 : Pr[G.main() @ &m : (GV.win /\ GV.ext) /\ !GV.ind]
+          = Pr[G1.main() @ &m : (GV.win /\ GV.ext) /\ !GV.ind].
+- by byequiv G_G1.
+have := GB_half &m; have := GB_batch &m.
+smt().
 qed.
 
 end section UF.
