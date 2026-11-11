@@ -122,11 +122,17 @@ the share selection (terminal signing, selection, proving, verifying) when
 bounding events fixed before it (badVC, Short, Cons); in pRHL this needs
 that part to terminate.
 
+`hgen_ll`, `msetup_ll`, `psetup_ll`: Hash.Gen, MS.Setup and PS.Setup
+terminate (PPT). The hybrid step computes the advantage of B_rand as
+`Pr[b' = 0 | b = 0] - Pr[b' = 0 | b = 1]`, using
+`Pr[b' = 1 | b = 1] = 1 - Pr[b' = 0 | b = 1]`, which needs the whole
+hash-randomness game RandExt(B_rand) to terminate.
+
 ### Adversary
 
 | Hypothesis | Statement | Why |
 |---|---|---|
-| `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand stops when the reserved key is corrupted, which is an up-to-bad step requiring termination of the remaining execution |
+| `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand cannot answer the corruption of the reserved key (it does not know the key), so the coupling of B_rand with the hybrids is up to that event, which in pRHL requires termination of the remaining execution; also needed for termination of RandExt(B_rand) |
 | `A_qgen` | A makes at most `qgen` GEN queries | the bound Q_gen of (2); generations are numbered by actual key-generation calls, at most one per GEN query |
 
 ### Coverage tail (global axiom `coverage_tail`)

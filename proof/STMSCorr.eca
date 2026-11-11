@@ -8,7 +8,7 @@
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr DBool DInterval DList RealExp StdBigop.
 import Bigint.
-require STMSUF.
+require STMSUF TotalProb.
 clone include STMSUF.
 
 (* ==================================================================== *)
@@ -443,6 +443,10 @@ axiom coverage_tail (ws : int list) (ww : int) :
 (* Loop sampling of uniform rows and of row matrices.                    *)
 clone DList.Program as PI with type t <- int, op d <- [0 .. M - 1] proof *.
 clone DList.Program as PR with type t <- int list, op d <- dlist [0 .. M - 1] n proof *.
+
+(* Total probability over the reserved generation K and the bit b.      *)
+clone TotalProb.TotalRange as TRK with type input <- bool proof *.
+clone TotalProb.TotalBool as TB with type input <- unit proof *.
 
 (* ==================================================================== *)
 (* Reductions                                                           *)
@@ -900,6 +904,13 @@ declare axiom agg_ok h pms x (l : (vk * sig) list) :
 declare axiom msig_ll : islossless MSc(FO).sig.
 declare axiom prove_ll : islossless P(RS(MSc, H, FO), FO).prove.
 declare axiom verify_ll : islossless P(RS(MSc, H, FO), FO).verify.
+
+(* The setup algorithms terminate (PPT).  The hybrid step compares       *)
+(* Pr[b' = 1] and Pr[b' = 0] in the hash-randomness game, which needs   *)
+(* that game to terminate.                                              *)
+declare axiom hgen_ll   : islossless H(FO).gen.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+declare axiom psetup_ll : islossless P(RS(MSc, H, FO), FO).setup.
 
 (* The adversary is PPT: it terminates, and makes at most Q_gen GEN     *)
 (* queries.                                                             *)
@@ -2215,6 +2226,1696 @@ rnd; call (: true); 1: by proc; auto.
 by auto => />; smt(in_fset0).
 qed.
 
+(* ==================================================================== *)
+(* The hybrid step: B_rand with K = k bridges H_{k-1} (b = 0) and H_k   *)
+(* (b = 1).                                                             *)
+(* ==================================================================== *)
+
+(* The reserved key, generated lazily at the K-th generation or eagerly *)
+(* before the adversary runs; s() resamples it while unused.            *)
+local module EG = {
+  var kr : sk * vk
+
+  proc s() : unit = {
+    if (GR.gc < GR.kk) {
+      kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
+    }
+  }
+}.
+
+(* STMS oracles generating the K-th key lazily.                         *)
+local module OL = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        GR.gc      <- GR.gc + 1;
+        GR.gid.[i] <- GR.gc;
+        if (GR.gc = GR.kk) {
+          EG.kr <@ GenD.gen(STMS.STMSO.pp.`1.`1);
+          GR.ri <- i;
+          k     <- EG.kr;
+        } else {
+          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
+        }
+        STMS.STMSO.sk.[i] <- k.`1;
+        STMS.STMSO.vk.[i] <- k.`2;
+        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt = STMS.STMSO(STMSc(MSc, H, P), FO).corrupt
+  proc sign    = STMS.STMSO(STMSc(MSc, H, P), FO).sign
+}.
+
+(* STMS oracles using the presampled K-th key.                          *)
+local module OE = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        GR.gc      <- GR.gc + 1;
+        GR.gid.[i] <- GR.gc;
+        if (GR.gc = GR.kk) {
+          GR.ri <- i;
+          k     <- EG.kr;
+        } else {
+          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
+        }
+        STMS.STMSO.sk.[i] <- k.`1;
+        STMS.STMSO.vk.[i] <- k.`2;
+        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt = STMS.STMSO(STMSc(MSc, H, P), FO).corrupt
+  proc sign    = STMS.STMSO(STMSc(MSc, H, P), FO).sign
+}.
+
+(* The final rows and the event of the hybrids.                         *)
+local module FIN = {
+  var r  : bool
+  var tt : int fset
+
+  proc fin(k : int, vks : vk option list, a : avk, m : msg, p : int fset) : unit = {
+    var rows;
+
+    tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+    if (passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws STMS.STMSO.pp.`1.`3 vks a m tt
+        /\ cons_reg STMS.STMSO.pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws a vks) {
+      rows <@ HY.mkrows(k, tt, enc_top m.`1);
+      r    <- cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows < t;
+    }
+  }
+}.
+
+(* H_k with the K-th key generated lazily (GL) or eagerly (GE).         *)
+local module GL = {
+  proc main(k : int, kk0 : int) : unit = {
+    var w, ok, vks, a, m, p, sigma;
+
+    FO.init();
+    STMS.STMSO(STMSc(MSc, H, P), FO).init();
+    GR.gc  <- 0;
+    GR.gid <- empty;
+    GR.ri  <- 0;
+    GR.kk  <- kk0;
+    w  <@ A(FO, OL).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    FIN.r  <- false;
+    FIN.tt <- fset0;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, OL).find();
+      FIN.fin(k, vks, a, m, p);
+    }
+  }
+}.
+
+local module GE = {
+  proc main(k : int, kk0 : int) : unit = {
+    var w, ok, vks, a, m, p, sigma;
+
+    FO.init();
+    STMS.STMSO(STMSc(MSc, H, P), FO).init();
+    GR.gc  <- 0;
+    GR.gid <- empty;
+    GR.ri  <- 0;
+    GR.kk  <- kk0;
+    w  <@ A(FO, OE).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    FIN.r  <- false;
+    FIN.tt <- fset0;
+    if (ok) {
+      EG.kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
+      (vks, a, m, p, sigma) <@ A(FO, OE).find();
+      FIN.fin(k, vks, a, m, p);
+    }
+  }
+}.
+
+(* GE with the reserved key sampled before the first adversary stage.  *)
+local module GE0 = {
+  proc main(k : int, kk0 : int) : unit = {
+    var w, ok, vks, a, m, p, sigma;
+
+    FO.init();
+    STMS.STMSO(STMSc(MSc, H, P), FO).init();
+    GR.gc  <- 0;
+    GR.gid <- empty;
+    GR.ri  <- 0;
+    GR.kk  <- kk0;
+    EG.kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
+    w  <@ A(FO, OE).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    FIN.r  <- false;
+    FIN.tt <- fset0;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, OE).find();
+      FIN.fin(k, vks, a, m, p);
+    }
+  }
+}.
+
+(* B_rand with K fixed to BK.k0; it records the event C (the reserved    *)
+(* position is in T and the checks pass) and its output.                *)
+local module BK = {
+  var k0 : int
+  var c  : bool
+  var bp : bool
+}.
+
+local module BrandK = {
+  proc guess(hk : hk, pms : ms_pp, vk : vk) : bool = {
+    var pvc, q, w, ok, vks, a, m, p, sigma, tt, b', rows, x, l, i, j, rw, v, s, lv, u;
+
+    GR.kk  <- BK.k0;
+    GR.gc  <- 0;
+    GR.gid <- empty;
+    GR.ri  <- 0;
+    GR.vkr <- vk;
+    GR.bad <- false;
+    pvc <$ VC.dsetup;
+    q   <@ P(RS(MSc, H, FO), FO).setup((pms, hk, pvc));
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    STMS.STMSO.pp   <- ((pms, hk, pvc), q);
+    w  <@ A(FO, FwdR(MSc, H, P, FO, REO(MSc, H, FO))).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    b' <$ {0,1};
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, FwdR(MSc, H, P, FO, REO(MSc, H, FO))).find();
+      tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      if (GR.ri \in tt /\
+          passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws pvc vks a m tt /\
+          cons_reg pvc STMS.STMSO.sgnd STMS.STMSO.ws a vks) {
+        x    <- enc_top m.`1;
+        rows <- [];
+        l    <- elems tt;
+        while (l <> []) {
+          i <- head witness l;
+          l <- behead l;
+          if (0 < oget GR.gid.[i] < GR.kk) {
+            rw <- [];
+            j  <- 1;
+            while (j <= n) {
+              u  <$ [0 .. M - 1];
+              rw <- rw ++ [u];
+              j  <- j + 1;
+            }
+          } else {
+            rw <- [];
+            if (i = GR.ri) {
+              j <- 1;
+              while (j <= n) {
+                v  <@ REO(MSc, H, FO).challenge(x, j);
+                rw <- rw ++ [odflt M v];
+                j  <- j + 1;
+              }
+            } else {
+              s <@ MSc(FO).sig(pms, oget STMS.STMSO.sk.[i], x);
+              j <- 1;
+              while (j <= n) {
+                lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+                u  <- M;
+                if (lv <> None) {
+                  u <@ H(FO).eval(hk, oget lv);
+                }
+                rw <- rw ++ [u];
+                j  <- j + 1;
+              }
+            }
+          }
+          rows <- rows ++ [rw];
+        }
+        b' <- t <= cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows;
+      }
+    }
+    BK.c  <- ok /\ GR.ri \in tt /\
+             passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws pvc vks a m tt /\
+             cons_reg pvc STMS.STMSO.sgnd STMS.STMSO.ws a vks;
+    BK.bp <- b';
+    return b';
+  }
+}.
+
+(* The rows computed by B_rand, as procedures (obtained by outlining).   *)
+local module RW = {
+  proc erow(i : int, x : ms_msg, pms : ms_pp, hk : hk) : int list = {
+    var rw, j, v, s, lv, u;
+
+    rw <- [];
+    if (i = GR.ri) {
+      j <- 1;
+      while (j <= n) {
+        v  <@ REO(MSc, H, FO).challenge(x, j);
+        rw <- rw ++ [odflt M v];
+        j  <- j + 1;
+      }
+    } else {
+      s <@ MSc(FO).sig(pms, oget STMS.STMSO.sk.[i], x);
+      j <- 1;
+      while (j <= n) {
+        lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+        u  <- M;
+        if (lv <> None) {
+          u <@ H(FO).eval(hk, oget lv);
+        }
+        rw <- rw ++ [u];
+        j  <- j + 1;
+      }
+    }
+    return rw;
+  }
+
+  proc rows(tt : int fset, x : ms_msg, pms : ms_pp, hk : hk) : int list list = {
+    var rows, l, i, rw;
+
+    rows <- [];
+    l    <- elems tt;
+    while (l <> []) {
+      i <- head witness l;
+      l <- behead l;
+      if (0 < oget GR.gid.[i] < GR.kk) {
+        rw <@ HY.urow();
+      } else {
+        rw <@ erow(i, x, pms, hk);
+      }
+      rows <- rows ++ [rw];
+    }
+    return rows;
+  }
+}.
+
+(* RandExt(B_rand) with K = kk0 and b = bb fixed, and key generation as *)
+(* sampling.                                                            *)
+local module RX = {
+  proc main(kk0 : int, bb : bool) : bool = {
+    var k, b';
+
+    BK.k0     <- kk0;
+    REO.b     <- bb;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    FO.init();
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ GenD.gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ BrandK.guess(REO.hk, REO.pms, REO.vk);
+    return if REO.mstar <> None /\ oget REO.mstar \in REO.q
+           then !REO.b else b' = REO.b;
+  }
+}.
+
+local module RT = {
+  var bs : bool
+  var ks : int
+
+  proc main() : bool = {
+    var r;
+
+    bs <$ {0,1};
+    ks <$ [1 .. qgen];
+    r  <@ RX.main(ks, bs);
+    return r;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Termination.                                                         *)
+local lemma gen_ll : islossless MSc(FO).gen.
+proof.
+bypr => &m0 _.
+have -> : Pr[MSc(FO).gen(arg{m0}) @ &m0 : true] = Pr[GenD.gen(arg{m0}) @ &m0 : true].
+- by byequiv gen_dist.
+by byphoare => //; proc; rnd; skip => />; smt(dgen_ll).
+qed.
+
+local lemma urow_ll : islossless HY.urow.
+proof.
+proc; while true (n + 1 - j); 2: by auto => /> /#.
+by move=> z; auto => />; smt(DInterval.dinter_ll ge2_M).
+qed.
+
+local lemma mkrows_ll : islossless HY.mkrows.
+proof.
+proc; sp; while true (size l); 2: by auto => />; smt(size_eq0 size_ge0).
+move=> z; sp; if; [wp; call urow_ll | ]; auto => />; smt(size_behead size_ge0).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* H_k is the lazy game GL, for any reserved generation K.              *)
+local lemma HY_GL &m k' kk' :
+  Pr[HY.main(k') @ &m : HY.r] = Pr[GL.main(k', kk') @ &m : FIN.r].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P} /\ k{1} = k{2} ==> HY.r{1} = FIN.r{2}) => //.
+proc.
+seq 8 10 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, ok}
+            /\ k{1} = k{2} /\ ! HY.r{1} /\ ! FIN.r{2}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto.
+if => //.
+seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, vks, a, m, p}
+           /\ k{1} = k{2} /\ ! FIN.r{2}).
+- call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid}).
+  + proc; inline CntO(GOC).gen GOC.gen STMS.STMSO(STMSc(MSc, H, P), FO).gen
+                 STMSc(MSc, H, P, FO).kgen.
+    case (1 <= i{1} <= STMS.STMSO.nn{1} /\ ! (i{1} \in STMS.STMSO.hon{1})
+          /\ ! (i{1} \in STMS.STMSO.cor{1})).
+    * rcondt{1} 3; 1: by auto.
+      rcondt{1} 7; 1: by auto.
+      rcondt{1} 7; 1: by auto.
+      rcondt{2} 2; 1: by auto.
+      rcondt{2} 2; 1: by auto.
+      seq 6 3 : (={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid}
+                 /\ i1{1} = i{2}).
+      - by auto.
+      if{2}.
+      - by wp; call gen_dist; auto.
+      by wp; call (: ={glob FO}); [sim | auto].
+    rcondf{1} 3; 1: by auto.
+    sp; if; 1: by auto => /#.
+    + rcondf{1} 1; 1: by auto => /#.
+      by rcondf{2} 1; auto => /#.
+    by auto.
+  + by proc*; inline *; sim.
+  + by proc*; inline CntO(GOC).sign GOC.sign; wp;
+       call (: ={glob FO, glob MSc, glob H, glob STMS.STMSO}); 1: sim; auto.
+  + by proc; auto.
+  by auto.
+inline FIN.fin; sp; wp.
+if; 1: by move=> &1 &2 /> /#.
+- wp; call (: ={glob FO, glob STMS.STMSO, GR.gid}); 1: by sim.
+  by auto => />.
+- by auto => />.
+by auto => />.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Generation numbers: honest positions have distinct positive numbers  *)
+(* at most gc, and the number K belongs to the reserved position.       *)
+op gid_inv (hon : int fset) (gid : (int, int) fmap) (gc kk ri : int) =
+  0 <= gc /\
+  forall j, j \in hon =>
+    j \in gid /\ 0 < oget gid.[j] <= gc /\ (oget gid.[j] = kk => j = ri).
+
+lemma gid_inv_gen hon (gid : (int, int) fmap) gc kk ri i :
+  gid_inv hon gid gc kk ri => ! (i \in hon) =>
+  gid_inv (hon `|` fset1 i) gid.[i <- gc + 1] (gc + 1) kk
+          (if gc + 1 = kk then i else ri).
+proof.
+move=> [hgc h] hi; split => [/# | j]; rewrite in_fsetU in_fset1 mem_set get_setE.
+case: (j = i) => [-> /= | hji /= hj]; 1: smt().
+by have := h j hj; smt().
+qed.
+
+lemma gid_inv_cor hon (gid : (int, int) fmap) gc kk ri i :
+  gid_inv hon gid gc kk ri => gid_inv (hon `\` fset1 i) gid gc kk ri.
+proof. by move=> [hgc h]; split => // j; rewrite in_fsetD => -[/h]. qed.
+
+local lemma OL_gen_gi :
+  equiv [OL.gen ~ OL.gen :
+         ={i, glob FO, glob MSc, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}
+         ==> ={res, glob FO, glob MSc, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}].
+proof.
+proc; sp; if => //; if => //; last by auto.
+exlim GR.gid{1}, GR.gc{1}, GR.ri{1} => gid0 gc0 ri0.
+seq 2 2 : (={i, r, glob FO, glob MSc, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+           /\ GR.gc{1} = gc0 + 1 /\ GR.gid{1} = gid0.[i{1} <- gc0 + 1] /\ GR.ri{1} = ri0
+           /\ ! (i{1} \in STMS.STMSO.hon{1})
+           /\ gid_inv STMS.STMSO.hon{1} gid0 gc0 GR.kk{1} ri0).
+- by auto => />.
+if => //.
+- by wp; inline GenD.gen; auto => />; smt(get_setE mem_set in_fsetU in_fset1).
+wp; call (: ={glob FO}); 1: by sim.
+by auto => />; smt(get_setE mem_set in_fsetU in_fset1).
+qed.
+
+(* Rows of positions whose generation number is on the same side of the  *)
+(* two bounds coincide.                                                 *)
+local lemma mkrows_eq k1 k2 :
+  equiv [HY.mkrows ~ HY.mkrows :
+         ={tt, x, glob FO, glob STMS.STMSO, GR.gid} /\ kk{1} = k1 /\ kk{2} = k2
+         /\ (forall i, i \in tt{1} =>
+               (0 < oget GR.gid{1}.[i] <= k1 <=> 0 < oget GR.gid{1}.[i] <= k2))
+         ==> ={res}].
+proof.
+proc; sp.
+while (={rows, l, x, glob FO, glob STMS.STMSO, GR.gid} /\ kk{1} = k1 /\ kk{2} = k2
+       /\ (forall i, i \in l{1} =>
+             (0 < oget GR.gid{1}.[i] <= k1 <=> 0 < oget GR.gid{1}.[i] <= k2))).
+- seq 2 2 : (={i, rows, l, x, glob FO, glob STMS.STMSO, GR.gid} /\ kk{1} = k1 /\ kk{2} = k2
+              /\ (0 < oget GR.gid{1}.[i{1}] <= k1 <=> 0 < oget GR.gid{1}.[i{1}] <= k2)
+              /\ (forall i, i \in l{1} =>
+                    (0 < oget GR.gid{1}.[i] <= k1 <=> 0 < oget GR.gid{1}.[i] <= k2))).
+  + by auto => />; smt(head_mem behead_mem).
+  if => //; 2: by auto.
+  by wp; call (: true); [sim | auto].
+by auto => />; smt(memE).
+qed.
+
+(* When the reserved position is not in T, H_{K-1} and H_K agree.       *)
+local lemma GL_out &m kk' :
+  Pr[GL.main(kk' - 1, kk') @ &m : FIN.r /\ ! (GR.ri \in FIN.tt)]
+  = Pr[GL.main(kk', kk') @ &m : FIN.r /\ ! (GR.ri \in FIN.tt)].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, EG.kr} /\ k{1} = kk' - 1 /\ k{2} = kk'
+           /\ kk0{1} = kk' /\ kk0{2} = kk'
+           ==> (FIN.r /\ ! (GR.ri \in FIN.tt)){1} <=> (FIN.r /\ ! (GR.ri \in FIN.tt)){2}) => //.
+proc.
+seq 10 10 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+               GR.ri, GR.kk, EG.kr, ok, FIN.r, FIN.tt}
+             /\ k{1} = kk' - 1 /\ k{2} = kk' /\ GR.kk{1} = kk'
+             /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto => />; smt(in_fset0).
+if => //.
+seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr, vks, a, m, p, FIN.r, FIN.tt}
+           /\ k{1} = kk' - 1 /\ k{2} = kk' /\ GR.kk{1} = kk'
+           /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}).
+- call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid, GR.ri,
+            GR.kk, EG.kr}
+          /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}).
+  + by conseq OL_gen_gi.
+  + by proc; inline *; auto => />; smt(in_fsetD in_fset1).
+  + proc; sp; if => //; wp.
+    while (={j, rw, i, m, vks, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr}
+           /\ gid_inv STMS.STMSO.hon{1} GR.gid{1} GR.gc{1} GR.kk{1} GR.ri{1}).
+    * by wp; call (: ={glob FO, glob MSc, glob H}); [sim | auto].
+    by auto.
+  + by proc; auto.
+  by auto.
+inline FIN.fin; sp.
+if => //.
+case (GR.ri{1} \in FIN.tt{1}).
+- by wp; call{1} mkrows_ll; call{2} mkrows_ll; auto => />; smt().
+wp; call (mkrows_eq (kk' - 1) kk'); auto => />.
+move=> &2 _ hgi _ _ _ _ hri i hi.
+have hh : i \in STMS.STMSO.hon{2} by move: hi; rewrite /tset in_filter.
+have := hgi i hh; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Eager sampling of the reserved key ("generating the reserved key     *)
+(* before its position is requested preserves the honest distribution") *)
+local lemma eager_gen :
+  eager [EG.s();, OE.gen ~ OL.gen, EG.s(); :
+         ={arg, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         ==> ={res, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+               EG.kr}].
+proof.
+eager proc.
+inline EG.s.
+case (1 <= i{1} <= STMS.STMSO.nn{1} /\ ! (i{1} \in STMS.STMSO.hon{1})
+      /\ ! (i{1} \in STMS.STMSO.cor{1})).
+- case (GR.gc{1} + 1 = GR.kk{1}).
+  + rcondt{1} 1; 1: by auto => /#.
+    rcondt{1} 3; 1: by auto.
+    rcondt{1} 3; 1: by auto.
+    rcondt{1} 5; 1: by auto.
+    rcondt{2} 2; 1: by auto.
+    rcondt{2} 2; 1: by auto.
+    rcondt{2} 4; 1: by auto.
+    inline{2} GenD.gen.
+    rcondf{2} ^if; 1: by auto => /#.
+    by wp; rnd; auto => />.
+  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondf{1} 5; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{2} 2; 1: by auto.
+  rcondt{2} 2; 1: by auto.
+  rcondf{2} 4; 1: by auto => /#.
+  case (GR.gc{1} < GR.kk{1}).
+  + rcondt{1} 1; 1: by auto.
+    rcondt{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
+    swap{1} 1 9.
+    by rnd; wp; call (: ={glob FO}); [sim | auto].
+  rcondf{1} 1; 1: by auto.
+  rcondf{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
+  by wp; call (: ={glob FO}); [sim | auto].
+case (1 <= i{1} <= STMS.STMSO.nn{1}).
+- rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{2} 2; 1: by auto.
+  rcondf{2} 2; 1: by auto => /#.
+  case (GR.gc{1} < GR.kk{1}).
+  + rcondt{1} 1; 1: by auto.
+    rcondt{2} ^if; 1: by auto.
+    swap{1} 1 3.
+    by rnd; auto.
+  rcondf{1} 1; 1: by auto.
+  rcondf{2} ^if; 1: by auto.
+  by auto.
+rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
+rcondf{2} 2; 1: by auto.
+case (GR.gc{1} < GR.kk{1}).
+- rcondt{1} 1; 1: by auto.
+  rcondt{2} ^if; 1: by auto.
+  swap{1} 1 2.
+  by rnd; auto.
+rcondf{1} 1; 1: by auto.
+rcondf{2} ^if; 1: by auto.
+by auto.
+qed.
+
+local lemma eager_cor :
+  eager [EG.s();, OE.corrupt ~ OL.corrupt, EG.s(); :
+         ={arg, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         ==> ={res, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+               EG.kr}].
+proof. by eager proc; inline EG.s; swap{1} 1 3; sim. qed.
+
+local lemma eager_sign :
+  eager [EG.s();, OE.sign ~ OL.sign, EG.s(); :
+         ={i, m, vks} /\
+         ={glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         ==> ={res, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+               EG.kr}].
+proof. by eager proc; inline EG.s; swap{1} 1 3; sim. qed.
+
+local lemma eager_get :
+  eager [EG.s();, FO.get ~ FO.get, EG.s(); :
+         ={arg, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
+         ==> ={res, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+               EG.kr}].
+proof. by eager proc; inline EG.s; swap{1} 1 1; sim. qed.
+
+local lemma eager_find :
+  eager [EG.s();, A(FO, OE).find ~ A(FO, OL).find, EG.s(); :
+         ={glob A, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+           EG.kr}
+         ==> ={res, glob A, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri,
+               GR.kk, EG.kr}].
+proof.
+eager proc (={glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+              EG.kr}) => //; (try by sim).
+- by apply eager_gen.
+- by apply eager_cor.
+- by apply eager_sign.
+by apply eager_get.
+qed.
+
+local lemma s_ll : islossless EG.s.
+proof. by proc; if => //; rnd; skip => />; smt(dgen_ll). qed.
+
+(* The eager game is the lazy game.                                     *)
+local lemma GE_GL &m k' kk' :
+  1 <= kk' =>
+  Pr[GE.main(k', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt]
+  = Pr[GL.main(k', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt].
+proof.
+move=> hk.
+byequiv (: ={glob A, glob MSc, glob H, glob P, EG.kr, k, kk0} /\ kk0{1} = kk'
+           ==> ={FIN.r, FIN.tt, GR.ri}) => //.
+proc.
+seq 10 10 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+               GR.ri, GR.kk, EG.kr, ok, FIN.r, FIN.tt, k} /\ GR.gc{1} < GR.kk{1}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto => /> /#.
+if => //.
+transitivity{1}
+  { EG.s(); (vks, a, m, p, sigma) <@ A(FO, OE).find(); FIN.fin(k, vks, a, m, p); }
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k} /\ GR.gc{1} < GR.kk{1}
+   ==> ={FIN.r, FIN.tt, GR.ri})
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k}
+   ==> ={FIN.r, FIN.tt, GR.ri}) => //.
+- by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
+     EG.kr{2} FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
+     STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
+     STMS.STMSO.ww{2} k{2}.
+- inline EG.s; rcondt{2} 1; 1: by auto.
+  by sim.
+transitivity{2}
+  { (vks, a, m, p, sigma) <@ A(FO, OL).find(); EG.s(); FIN.fin(k, vks, a, m, p); }
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k}
+   ==> ={FIN.r, FIN.tt, GR.ri})
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k}
+   ==> ={FIN.r, FIN.tt, GR.ri}) => //.
+- by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
+     EG.kr{2} FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
+     STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
+     STMS.STMSO.ww{2} k{2}.
+- seq 2 2 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+               GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k, vks, a, m, p}).
+  + by eager call eager_find; auto.
+  by sim.
+seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k, vks, a, m, p}).
+- call (: ={glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+            EG.kr}); try by sim.
+  by auto.
+seq 1 0 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, FIN.r, FIN.tt, k, vks, a, m, p}).
+- by call{1} s_ll; auto.
+by sim.
+qed.
+
+(* The first adversary stage only queries the oracle, so the reserved   *)
+(* key can be sampled before it.                                        *)
+local lemma GE0_GE &m k' kk' :
+  Pr[GE0.main(k', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt]
+  = Pr[GE.main(k', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, EG.kr, k, kk0} ==> ={FIN.r, FIN.tt, GR.ri}) => //.
+proc.
+seq 6 6 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr, k}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto.
+transitivity{1}
+  { w <@ A(FO, OE).setw(STMS.STMSO.pp);
+    EG.kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    FIN.r  <- false;
+    FIN.tt <- fset0;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, OE).find();
+      FIN.fin(k, vks, a, m, p);
+    } }
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, k} ==> ={FIN.r, FIN.tt, GR.ri})
+  (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+     GR.ri, GR.kk, EG.kr, k} ==> ={FIN.r, FIN.tt, GR.ri}) => //.
+- by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
+     EG.kr{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
+     STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
+     STMS.STMSO.ww{2} k{2}.
+- seq 2 2 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+               GR.ri, GR.kk, EG.kr, k, w}).
+  + eager call (: ={arg, glob A, glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc,
+                    GR.gid, GR.ri, GR.kk, EG.kr} ==> ={res, glob A, glob FO, glob MSc, glob H,
+                    glob P, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}).
+    * eager proc (={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid,
+                    GR.ri, GR.kk, EG.kr}) => //; try by sim.
+      by eager proc; swap{1} 1 1; sim.
+    by auto.
+  by sim.
+seq 1 1 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr, k, w}).
+- by call (: ={glob FO}); [sim | auto].
+swap{1} 1 3.
+seq 3 3 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, EG.kr, k, w, ok, FIN.r, FIN.tt}).
+- by sim.
+if{2}.
+- rcondt{1} 2; 1: by auto.
+  by sim.
+rcondf{1} 2; 1: by auto.
+by auto => />; smt(dgen_ll).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The rows of B_rand.                                                  *)
+op lval h (pms : ms_pp) (hk : hk) (s : sk) (v : vk) (x : ms_msg) (j : int) =
+  let l = enc_lot v x j (oget (projf h pms s x)) in
+  if l = None then M else eval_f h hk (oget l).
+
+lemma lrow_lval h pms hk s v x :
+  lrow h pms hk s v x = map (lval h pms hk s v x) (range 1 (n + 1)).
+proof. by rewrite /lrow /lval. qed.
+
+lemma map_lval_step (f : int -> int) (j : int) :
+  1 <= j => map f (range 1 j) ++ [f j] = map f (range 1 (j + 1)).
+proof. by move=> hj; rewrite rangeSr // map_rcons cats1. qed.
+
+local lemma eval_ok k x :
+  phoare [H(FO).eval : arg = (k, x) ==> res = eval_f FO.h k x] = 1%r.
+proof. by proc*; exlim (glob H) => g; call (eval_det k x g); auto. qed.
+
+(* CHALLENGE with b = 0, on the first target or the same target.        *)
+local lemma ch_real h0 pms0 hk0 s0 v0 x0 j0 jj0 :
+  phoare [REO(MSc, H, FO).challenge :
+          arg = (x0, j0) /\ ! REO.b /\ REO.jj = jj0 /\ ! (j0 \in jj0) /\ 1 <= j0 <= n
+          /\ (REO.mstar = None \/ (REO.mstar = Some x0 /\ REO.zstar = projf h0 pms0 s0 x0))
+          /\ REO.pms = pms0 /\ REO.sk = s0 /\ REO.vk = v0 /\ REO.hk = hk0 /\ FO.h = h0
+          /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0
+          ==> res = Some (lval h0 pms0 hk0 s0 v0 x0 j0) /\ REO.mstar = Some x0
+              /\ REO.zstar = projf h0 pms0 s0 x0 /\ REO.jj = jj0 `|` fset1 j0] = 1%r.
+proof.
+proc; sp; rcondt 1; 1: by auto => /> /#.
+if.
+- rcondt 4; 1: by wp; call (: true); auto.
+  rcondt 6.
+  + by wp; call (sig_ok_h pms0 s0 v0 x0); auto => />; smt(enc_ok).
+  rcondf 7; 1: by wp; call (: true) => //; wp; call (: true) => //; auto.
+  wp; ecall (eval_ok REO.hk (oget l)).
+  wp; ecall (sig_ok pms0 s0 v0 x0).
+  auto => /> &hr *; smt(enc_ok).
+  by wp; call msig_ll; auto.
+rcondt 1; 1: by auto => /> /#.
+rcondt 3; 1: by auto => />; smt(enc_ok).
+rcondf 4; 1: by wp; call (: true); auto.
+wp; ecall (eval_ok REO.hk (oget l)).
+auto => /> &hr *; smt(enc_ok).
+qed.
+
+local module U = {
+  proc s() : int = {
+    var u;
+
+    u <$ [0 .. M - 1];
+    return u;
+  }
+}.
+
+(* CHALLENGE with b = 1 is a uniform value.                             *)
+local lemma ch_unif h0 pms0 hk0 s0 v0 x0 j0 jj0 :
+  equiv [U.s ~ REO(MSc, H, FO).challenge :
+         arg{2} = (x0, j0) /\ REO.b{2} /\ REO.jj{2} = jj0 /\ ! (j0 \in jj0) /\ 1 <= j0 <= n
+         /\ (REO.mstar{2} = None
+             \/ (REO.mstar{2} = Some x0 /\ REO.zstar{2} = projf h0 pms0 s0 x0))
+         /\ REO.pms{2} = pms0 /\ REO.sk{2} = s0 /\ REO.vk{2} = v0 /\ REO.hk{2} = hk0
+         /\ FO.h{2} = h0 /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0
+         ==> res{2} = Some res{1} /\ REO.mstar{2} = Some x0
+             /\ REO.zstar{2} = projf h0 pms0 s0 x0 /\ REO.jj{2} = jj0 `|` fset1 j0].
+proof.
+proc; sp; rcondt{2} 1; 1: by auto => /> /#.
+if{2}.
+- rcondt{2} 4; 1: by move=> ?; wp; call (: true); auto.
+  rcondt{2} 6.
+  + by move=> ?; wp; call (sig_ok_h pms0 s0 v0 x0); auto => />; smt(enc_ok).
+  rcondt{2} 7; 1: by move=> ?; wp; call (: true) => //; wp; call (: true) => //; auto.
+  wp; rnd; wp; call{2} eval_ll; wp; call{2} (sig_ok pms0 s0 v0 x0).
+  by auto => />; smt(enc_ok).
+rcondt{2} 1; 1: by auto => /> /#.
+rcondt{2} 3; 1: by auto => />; smt(enc_ok).
+rcondt{2} 4; 1: by move=> ?; wp; call (: true) => //; auto.
+by wp; rnd; wp; call{2} eval_ll; auto => /> /#.
+qed.
+
+lemma jj_step (j : int) :
+  1 <= j => oflist (range 1 j) `|` fset1 j = oflist (range 1 (j + 1)).
+proof.
+move=> hj; apply/fsetP => z; rewrite in_fsetU in_fset1 !mem_oflist !mem_range /#.
+qed.
+
+lemma lval_some h pms hk s v x j :
+  enc_lot v x j (oget (projf h pms s x)) <> None =>
+  lval h pms hk s v x j = eval_f h hk (oget (enc_lot v x j (oget (projf h pms s x)))).
+proof. by rewrite /lval /= => ->. qed.
+
+lemma lval_none h pms hk s v x j :
+  enc_lot v x j (oget (projf h pms s x)) = None => lval h pms hk s v x j = M.
+proof. by rewrite /lval /= => ->. qed.
+
+(* A row of a position other than the reserved one is its real row.     *)
+local lemma erow_real h0 pms0 hk0 s0 v0 x0 i0 ms0 jj0 :
+  phoare [RW.erow : arg = (i0, x0, pms0, hk0) /\ i0 <> GR.ri /\ FO.h = h0
+          /\ oget STMS.STMSO.sk.[i0] = s0 /\ oget STMS.STMSO.vk.[i0] = v0
+          /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0 /\ REO.mstar = ms0 /\ REO.jj = jj0
+          ==> res = lrow h0 pms0 hk0 s0 v0 x0 /\ REO.mstar = ms0 /\ REO.jj = jj0] = 1%r.
+proof.
+proc; rcondf 2; 1: by auto.
+while (rw = map (lval h0 pms0 hk0 s0 v0 x0) (range 1 j) /\ 1 <= j <= n + 1
+       /\ x = x0 /\ hk = hk0 /\ FO.h = h0 /\ oget STMS.STMSO.vk.[i] = v0
+       /\ MS.proj pms s = projf h0 pms0 s0 x0 /\ REO.mstar = ms0 /\ REO.jj = jj0)
+      (n + 1 - j).
+- move=> z; sp; if.
+  + wp; ecall (eval_ok hk (oget lv)); auto => /> &hr *.
+    split; 2: smt().
+    by rewrite -map_lval_step 1:/# lval_some /#.
+  auto => /> &hr *.
+  split; 2: smt().
+  by rewrite -map_lval_step 1:/# lval_none /#.
+wp; ecall (sig_ok pms0 s0 v0 x0); auto => /> &hr *.
+split; 1: smt(range_geq ge1_t t_le_n).
+move=> j1; split; 1: smt().
+by move=> *; rewrite lrow_lval; congr; congr; smt().
+qed.
+
+(* The row of the reserved position: real for b = 0 ...                 *)
+local lemma erow_chal0 h0 pms0 hk0 s0 v0 x0 :
+  phoare [RW.erow : i = GR.ri /\ x = x0 /\ ! REO.b /\ REO.mstar = None /\ REO.jj = fset0
+          /\ REO.pms = pms0 /\ REO.sk = s0 /\ REO.vk = v0 /\ REO.hk = hk0 /\ FO.h = h0
+          /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0
+          ==> res = lrow h0 pms0 hk0 s0 v0 x0] = 1%r.
+proof.
+proc; rcondt 2; 1: by auto.
+while (rw = map (lval h0 pms0 hk0 s0 v0 x0) (range 1 j) /\ 1 <= j <= n + 1
+       /\ x = x0 /\ ! REO.b /\ REO.jj = oflist (range 1 j)
+       /\ (REO.mstar = None \/ (REO.mstar = Some x0 /\ REO.zstar = projf h0 pms0 s0 x0))
+       /\ REO.pms = pms0 /\ REO.sk = s0 /\ REO.vk = v0 /\ REO.hk = hk0 /\ FO.h = h0
+       /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0)
+      (n + 1 - j).
+- move=> z; wp; ecall (ch_real h0 pms0 hk0 s0 v0 x0 j REO.jj).
+  auto => /> &hr *; split; 1: smt(mem_oflist mem_range).
+  move=> *; rewrite map_lval_step 1:/# jj_step 1:/# /=; smt().
+auto => /> &hr *; split.
+- by rewrite range_geq //= -set0E; smt(ge1_t t_le_n).
+move=> ms zs j1; split; 1: smt().
+by move=> *; rewrite lrow_lval; congr; congr; smt().
+qed.
+
+(* ... and uniform for b = 1.                                           *)
+local lemma erow_chal1 h0 pms0 hk0 s0 v0 x0 :
+  equiv [HY.urow ~ RW.erow :
+         i{2} = GR.ri{2} /\ x{2} = x0 /\ REO.b{2} /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+         /\ REO.pms{2} = pms0 /\ REO.sk{2} = s0 /\ REO.vk{2} = v0 /\ REO.hk{2} = hk0
+         /\ FO.h{2} = h0 /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0
+         ==> ={res}].
+proof.
+proc; rcondt{2} 2; 1: by auto.
+while (={j, rw} /\ 1 <= j{2} /\ x{2} = x0 /\ REO.b{2} /\ REO.jj{2} = oflist (range 1 j{2})
+       /\ (REO.mstar{2} = None
+           \/ (REO.mstar{2} = Some x0 /\ REO.zstar{2} = projf h0 pms0 s0 x0))
+       /\ REO.pms{2} = pms0 /\ REO.sk{2} = s0 /\ REO.vk{2} = v0 /\ REO.hk{2} = hk0
+       /\ FO.h{2} = h0 /\ kp_valid h0 pms0 s0 v0 /\ MS.msp pms0 x0).
+- outline {1} 1 by { u <@ U.s(); }.
+  exlim j{2}, REO.jj{2} => j1 jj1.
+  wp; call (ch_unif h0 pms0 hk0 s0 v0 x0 j1 jj1).
+  auto => /> &1 &2 *; split; 1: smt(mem_oflist mem_range).
+  by move=> *; rewrite jj_step 1:/# /=; smt().
+by auto => /> *; rewrite range_geq // -set0E.
+qed.
+
+(* The rows of B_rand are the rows of H_{K-1+b}.                        *)
+local lemma rows_eq :
+  equiv [HY.mkrows ~ RW.rows :
+         ={tt, x} /\ kk{1} = GR.kk{2} - 1 + b2i REO.b{2} /\ FO.h{1} = FO.h{2}
+         /\ STMS.STMSO.pp{1}.`1.`1 = pms{2} /\ STMS.STMSO.pp{1}.`1.`2 = hk{2}
+         /\ REO.pms{2} = pms{2} /\ REO.hk{2} = hk{2} /\ GR.gid{1} = GR.gid{2}
+         /\ MS.msp pms{2} x{2} /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+         /\ (forall i, i \in tt{2} =>
+               0 < oget GR.gid{2}.[i] /\ (oget GR.gid{2}.[i] = GR.kk{2} <=> i = GR.ri{2})
+               /\ kp_valid FO.h{2} pms{2} (oget STMS.STMSO.sk{1}.[i])
+                                         (oget STMS.STMSO.vk{1}.[i])
+               /\ (i <> GR.ri{2} => STMS.STMSO.sk{1}.[i] = STMS.STMSO.sk{2}.[i]
+                                   /\ STMS.STMSO.vk{1}.[i] = STMS.STMSO.vk{2}.[i])
+               /\ (i = GR.ri{2} => oget STMS.STMSO.sk{1}.[i] = REO.sk{2}
+                                  /\ oget STMS.STMSO.vk{1}.[i] = REO.vk{2}))
+         ==> ={res}].
+proof.
+proc; sp.
+while (={rows, l, x} /\ kk{1} = GR.kk{2} - 1 + b2i REO.b{2} /\ FO.h{1} = FO.h{2}
+       /\ STMS.STMSO.pp{1}.`1.`1 = pms{2} /\ STMS.STMSO.pp{1}.`1.`2 = hk{2}
+       /\ REO.pms{2} = pms{2} /\ REO.hk{2} = hk{2} /\ GR.gid{1} = GR.gid{2}
+       /\ MS.msp pms{2} x{2} /\ uniq l{2}
+       /\ (GR.ri{2} \in l{2} => REO.mstar{2} = None /\ REO.jj{2} = fset0)
+       /\ (forall i, i \in l{2} =>
+             0 < oget GR.gid{2}.[i] /\ (oget GR.gid{2}.[i] = GR.kk{2} <=> i = GR.ri{2})
+             /\ kp_valid FO.h{2} pms{2} (oget STMS.STMSO.sk{1}.[i])
+                                       (oget STMS.STMSO.vk{1}.[i])
+             /\ (i <> GR.ri{2} => STMS.STMSO.sk{1}.[i] = STMS.STMSO.sk{2}.[i]
+                                 /\ STMS.STMSO.vk{1}.[i] = STMS.STMSO.vk{2}.[i])
+             /\ (i = GR.ri{2} => oget STMS.STMSO.sk{1}.[i] = REO.sk{2}
+                                /\ oget STMS.STMSO.vk{1}.[i] = REO.vk{2}))).
+- seq 2 2 : (={rows, l, x, i} /\ kk{1} = GR.kk{2} - 1 + b2i REO.b{2} /\ FO.h{1} = FO.h{2}
+       /\ STMS.STMSO.pp{1}.`1.`1 = pms{2} /\ STMS.STMSO.pp{1}.`1.`2 = hk{2}
+       /\ REO.pms{2} = pms{2} /\ REO.hk{2} = hk{2} /\ GR.gid{1} = GR.gid{2}
+       /\ MS.msp pms{2} x{2} /\ uniq l{2} /\ ! (i{2} \in l{2})
+       /\ (GR.ri{2} \in l{2} => REO.mstar{2} = None /\ REO.jj{2} = fset0)
+       /\ (i{2} = GR.ri{2} => REO.mstar{2} = None /\ REO.jj{2} = fset0)
+       /\ (forall z, z \in i{2} :: l{2} =>
+             0 < oget GR.gid{2}.[z] /\ (oget GR.gid{2}.[z] = GR.kk{2} <=> z = GR.ri{2})
+             /\ kp_valid FO.h{2} pms{2} (oget STMS.STMSO.sk{1}.[z])
+                                       (oget STMS.STMSO.vk{1}.[z])
+             /\ (z <> GR.ri{2} => STMS.STMSO.sk{1}.[z] = STMS.STMSO.sk{2}.[z]
+                                 /\ STMS.STMSO.vk{1}.[z] = STMS.STMSO.vk{2}.[z])
+             /\ (z = GR.ri{2} => oget STMS.STMSO.sk{1}.[z] = REO.sk{2}
+                                /\ oget STMS.STMSO.vk{1}.[z] = REO.vk{2}))).
+  + auto => /> &1 &2 hmsp hu hri hl hne.
+    have heq := head_behead l{2} witness hne.
+    have hu' := hu; rewrite -heq /= in hu'.
+    split; 1: smt().
+    split; 1: smt().
+    split; 1: smt(mem_behead).
+    split; 1: smt().
+    move=> z hz; have := hl z _; [by rewrite -heq /=; smt() | smt()].
+  case (0 < oget GR.gid{2}.[i{2}] < GR.kk{2}).
+  + rcondt{1} 1; 1: by auto => /> /#.
+    rcondt{2} 1; 1: by auto.
+    wp; call (: true); 1: by sim.
+    by auto => /> &1 &2 *; smt().
+  rcondf{2} 1; 1: by auto.
+  case (i{2} = GR.ri{2}).
+  + case (REO.b{2}).
+    * rcondt{1} 1; 1: by auto => /> /#.
+      exlim FO.h{2}, pms{2}, hk{2}, REO.sk{2}, REO.vk{2}, x{2} => h0 pms0 hk0 s0 v0 x0.
+      wp; call (erow_chal1 h0 pms0 hk0 s0 v0 x0).
+      by auto => /> &1 &2 *; smt().
+    rcondf{1} 1; 1: by auto => /> /#.
+    exlim FO.h{2}, pms{2}, hk{2}, REO.sk{2}, REO.vk{2}, x{2} => h0 pms0 hk0 s0 v0 x0.
+    wp; call{2} (erow_chal0 h0 pms0 hk0 s0 v0 x0).
+    by auto => /> &1 &2 *; smt().
+  rcondf{1} 1; 1: by auto => /> /#.
+  exlim FO.h{2}, pms{2}, hk{2}, (oget STMS.STMSO.sk{2}.[i{2}]), (oget STMS.STMSO.vk{2}.[i{2}]),
+        x{2}, i{2}, REO.mstar{2}, REO.jj{2} => h0 pms0 hk0 s0 v0 x0 i0 ms0 jj0.
+  wp; call{2} (erow_real h0 pms0 hk0 s0 v0 x0 i0 ms0 jj0).
+  by auto => /> &1 &2 *; smt().
+auto => /> &1 &2 *; split; 1: smt(uniq_elems).
+by move=> *; smt(memE).
+qed.
+
+(* Helpers for the coupling.                                           *)
+local lemma gen_eqv pms0 :
+  equiv [MSc(FO).gen ~ MSc(FO).gen :
+         ={arg, glob MSc, glob FO} /\ arg{1} = pms0
+         ==> ={res, glob MSc, glob FO} /\ kp_valid FO.h{1} pms0 res{1}.`1 res{1}.`2].
+proof.
+conseq (: ={arg, glob MSc, glob FO} ==> ={res, glob MSc, glob FO}) (gen_valid pms0) _ => //.
+by sim.
+qed.
+
+(* Signing with the reserved key through REVEAL.                        *)
+local lemma sig_sigr :
+  equiv [STMSc(MSc, H, P, FO).sig ~ SigR(H, FO, REO(MSc, H, FO)).sig :
+         ={pp, vks, ws, i, j, m, glob MSc, glob H, glob FO} /\ s{1} = REO.sk{2}
+         /\ REO.pms{2} = pp{2}.`1.`1 /\ app_msp m{1}
+         ==> ={res, glob MSc, glob H, glob FO}].
+proof.
+proc; sp; if; [smt() | | by auto].
+sp; if; [smt() | | by auto].
+inline REO(MSc, H, FO).reveal.
+rcondt{2} 6; 1: by auto => /> &hr *; smt(app_msp_ms).
+seq 6 12 : (={pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, glob MSc, glob H, glob FO, r, m, i, j}
+           /\ s{1} = REO.sk{2} /\ REO.pms{2} = pms{2} /\ app_msp m{1}).
+- wp; call (: ={glob FO}); 1: by sim.
+  by auto => /> /#.
+if; [smt() | | by auto].
+seq 1 1 : (={pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, glob MSc, glob H, glob FO, r, m,
+             i, j} /\ s{1} = REO.sk{2} /\ REO.pms{2} = pms{2} /\ app_msp m{1}).
+- call (: ={glob FO}); 1: by sim.
+  by auto => />; smt().
+if; [smt() | | by auto].
+sp; if; [smt() | | by auto].
+rcondt{2} 3; 1: by auto => /> &hr *; smt(app_msp_ms).
+wp; call (: ={glob FO}); 1: by sim.
+by auto => />; smt().
+qed.
+
+local lemma ch_ll : islossless REO(MSc, H, FO).challenge.
+proof.
+proc; sp; if; last by auto.
+seq 1 : true => //.
+- by if; [wp; call msig_ll; auto | auto].
+if; last by auto.
+sp; if; last by auto.
+wp; seq 1 : true => //; 1: by call eval_ll; auto.
+by if; [rnd; skip => />; smt(DInterval.dinter_ll ge2_M) | auto].
+qed.
+
+local lemma erow_ll : islossless RW.erow.
+proof.
+proc; sp; if.
+- while true (n + 1 - j); 2: by auto => /> /#.
+  by move=> z; wp; call ch_ll; auto => /> /#.
+while true (n + 1 - j).
+- move=> z; sp; if; [wp; call eval_ll | ]; auto => /> /#.
+by wp; call msig_ll; auto => /> /#.
+qed.
+
+local lemma rows_ll : islossless RW.rows.
+proof.
+proc; sp; while true (size l); 2: by auto => />; smt(size_eq0 size_ge0).
+by move=> z; sp; if; [wp; call urow_ll | wp; call erow_ll]; auto => />;
+   smt(size_behead size_ge0).
+qed.
+
+local lemma sigr_ll : islossless SigR(H, FO, REO(MSc, H, FO)).sig.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+inline REO(MSc, H, FO).reveal.
+seq 6 : true => //.
+- by sp; if; [wp; call msig_ll; auto | auto].
+sp; if; last by auto.
+seq 1 : true => //; 1: by call eval_ll; auto.
+if; last by auto.
+sp; if; last by auto.
+by sp; if; [wp; call msig_ll; auto | auto].
+qed.
+
+(* H_{K-1+b} with the eager key is RandExt(B_rand) with K and b fixed,  *)
+(* on the event that the reserved position is in T: the reserved key is *)
+(* never corrupted there, and the rows coincide.                        *)
+local lemma GE_RX &m kk' (bb' : bool) :
+  1 <= kk' =>
+  Pr[GE0.main(kk' - 1 + b2i bb', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt]
+  = Pr[RX.main(kk', bb') @ &m : ! BK.bp /\ BK.c].
+proof.
+move=> hk.
+byequiv (: ={glob A, glob MSc, glob H, glob P} /\ k{1} = kk' - 1 + b2i bb' /\ kk0{1} = kk'
+           /\ kk0{2} = kk' /\ bb{2} = bb'
+           ==> (FIN.r /\ GR.ri \in FIN.tt){1} <=> (! BK.bp /\ BK.c){2}) => //.
+proc.
+inline{2} BrandK.guess GenD.gen.
+outline {2} 37.3.4.3.:[1 .. 3] by { rw <@ HY.urow(); }.
+outline {2} 37.3.4.3?:[1 .. 2] by { rw <@ RW.erow(i, x, pms0, hk); }.
+outline {2} 37.3.:[2 .. 4] by { rows <@ RW.rows(tt, x, pms0, hk); }.
+swap{2} [11 .. 13] 2.
+swap{2} [13 .. 16] 4.
+swap{2} [17 .. 21] 12.
+swap{2} 9 -1.
+swap{2} 18 -9.
+seq 7 33 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, GR.ri,
+               GR.kk}
+            /\ k{1} = kk' - 1 + b2i bb' /\ GR.kk{1} = kk' /\ REO.b{2} = bb'
+            /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+            /\ GR.gc{1} = 0 /\ GR.ri{1} = 0 /\ GR.gid{1} = empty
+            /\ STMS.STMSO.hon{1} = fset0 /\ STMS.STMSO.cor{1} = fset0
+            /\ STMS.STMSO.sk{1} = empty /\ STMS.STMSO.vk{1} = empty
+            /\ STMS.STMSO.sgnd{1} = empty /\ ! GR.bad{2}
+            /\ REO.pms{2} = STMS.STMSO.pp{2}.`1.`1 /\ REO.hk{2} = STMS.STMSO.pp{2}.`1.`2
+            /\ pms0{2} = REO.pms{2} /\ hk{2} = REO.hk{2} /\ pvc{2} = STMS.STMSO.pp{2}.`1.`3
+            /\ EG.kr{1} = (REO.sk{2}, REO.vk{2}) /\ GR.vkr{2} = REO.vk{2}
+            /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}).
+- inline{1} STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+            RS(MSc, H, FO).setup.
+  inline FO.init.
+  wp; rnd; wp.
+  call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  wp; rnd; auto => />; smt(dgen_valid).
+seq 4 3 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, GR.ri,
+               GR.kk, ok}
+            /\ k{1} = kk' - 1 + b2i bb' /\ GR.kk{1} = kk' /\ REO.b{2} = bb'
+            /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+            /\ GR.gc{1} = 0 /\ GR.ri{1} = 0 /\ GR.gid{1} = empty
+            /\ STMS.STMSO.hon{1} = fset0 /\ STMS.STMSO.cor{1} = fset0
+            /\ STMS.STMSO.sk{1} = empty /\ STMS.STMSO.vk{1} = empty
+            /\ STMS.STMSO.sgnd{1} = empty /\ ! GR.bad{2} /\ ! FIN.r{1}
+            /\ REO.pms{2} = STMS.STMSO.pp{2}.`1.`1 /\ REO.hk{2} = STMS.STMSO.pp{2}.`1.`2
+            /\ pms0{2} = REO.pms{2} /\ hk{2} = REO.hk{2} /\ pvc{2} = STMS.STMSO.pp{2}.`1.`3
+            /\ EG.kr{1} = (REO.sk{2}, REO.vk{2}) /\ GR.vkr{2} = REO.vk{2}
+            /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; rnd{2}; wp; call (: ={glob FO}); 1: by sim.
+  by auto.
+wp; if => //.
+seq 1 1 : ((! GR.bad{2} =>
+              ={vks, a, m, p, FO.h, glob MSc, glob H, STMS.STMSO.pp, STMS.STMSO.ws,
+                STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+                STMS.STMSO.sgnd, GR.gc, GR.gid, GR.ri, GR.kk}
+           /\ STMS.STMSO.sk{1} = (if GR.ri{2} = 0 then STMS.STMSO.sk{2}
+                                  else STMS.STMSO.sk{2}.[GR.ri{2} <- REO.sk{2}])
+           /\ EG.kr{1} = (REO.sk{2}, REO.vk{2}) /\ GR.vkr{2} = REO.vk{2}
+           /\ REO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+           /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}
+           /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+           /\ (forall i, i \in STMS.STMSO.hon{2} => 1 <= i <= STMS.STMSO.nn{2})
+           /\ gid_inv STMS.STMSO.hon{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2}
+           /\ (GR.gc{2} < GR.kk{2} => GR.ri{2} = 0)
+           /\ (GR.kk{2} <= GR.gc{2} =>
+                 1 <= GR.ri{2}
+                 /\ (GR.ri{2} \in STMS.STMSO.hon{2} \/ GR.ri{2} \in STMS.STMSO.cor{2})
+                 /\ GR.gid{2}.[GR.ri{2}] = Some GR.kk{2}
+                 /\ STMS.STMSO.vk{2}.[GR.ri{2}] = Some REO.vk{2})
+           /\ (forall i, i \in STMS.STMSO.hon{1} =>
+                 kp_valid FO.h{1} STMS.STMSO.pp{1}.`1.`1 (oget STMS.STMSO.sk{1}.[i])
+                                                       (oget STMS.STMSO.vk{1}.[i]))
+           /\ 1 <= GR.kk{2})
+         /\ (GR.bad{2} =>
+              (GR.ri \in STMS.STMSO.cor /\ ! (GR.ri \in STMS.STMSO.hon) /\ GR.kk <= GR.gc){1}
+           /\ (GR.ri \in STMS.STMSO.cor /\ ! (GR.ri \in STMS.STMSO.hon) /\ GR.kk <= GR.gc){2})
+         /\ k{1} = kk' - 1 + b2i bb' /\ REO.b{2} = bb' /\ ok{2} /\ ! FIN.r{1}
+         /\ REO.hk{2} = STMS.STMSO.pp{2}.`1.`2
+         /\ pms0{2} = REO.pms{2} /\ hk{2} = REO.hk{2} /\ pvc{2} = STMS.STMSO.pp{2}.`1.`3
+         /\ GR.kk{2} = kk').
+- call (: GR.bad,
+          ={FO.h, glob MSc, glob H, STMS.STMSO.pp, STMS.STMSO.ws,
+            STMS.STMSO.nn, STMS.STMSO.ww, STMS.STMSO.vk, STMS.STMSO.hon, STMS.STMSO.cor,
+            STMS.STMSO.sgnd, GR.gc, GR.gid, GR.ri, GR.kk}
+          /\ STMS.STMSO.sk{1} = (if GR.ri{2} = 0 then STMS.STMSO.sk{2}
+                                 else STMS.STMSO.sk{2}.[GR.ri{2} <- REO.sk{2}])
+          /\ EG.kr{1} = (REO.sk{2}, REO.vk{2}) /\ GR.vkr{2} = REO.vk{2}
+          /\ REO.pms{2} = STMS.STMSO.pp{2}.`1.`1
+          /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}
+          /\ REO.mstar{2} = None /\ REO.jj{2} = fset0
+          /\ (forall i, i \in STMS.STMSO.hon{2} => 1 <= i <= STMS.STMSO.nn{2})
+          /\ gid_inv STMS.STMSO.hon{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2}
+          /\ (GR.gc{2} < GR.kk{2} => GR.ri{2} = 0)
+          /\ (GR.kk{2} <= GR.gc{2} =>
+                1 <= GR.ri{2}
+                /\ (GR.ri{2} \in STMS.STMSO.hon{2} \/ GR.ri{2} \in STMS.STMSO.cor{2})
+                /\ GR.gid{2}.[GR.ri{2}] = Some GR.kk{2}
+                /\ STMS.STMSO.vk{2}.[GR.ri{2}] = Some REO.vk{2})
+          /\ (forall i, i \in STMS.STMSO.hon{1} =>
+                kp_valid FO.h{1} STMS.STMSO.pp{1}.`1.`1 (oget STMS.STMSO.sk{1}.[i])
+                                                      (oget STMS.STMSO.vk{1}.[i]))
+          /\ 1 <= GR.kk{2},
+          (GR.ri \in STMS.STMSO.cor /\ ! (GR.ri \in STMS.STMSO.hon) /\ GR.kk <= GR.gc){1}
+          /\ (GR.ri \in STMS.STMSO.cor /\ ! (GR.ri \in STMS.STMSO.hon) /\ GR.kk <= GR.gc){2}).
+  + by move=> RO O hg hc hs hr; exact (A_find_ll RO O hr hg hc hs).
+  (* GEN *)
+  + proc; sp 1 1; if => //.
+    if => //.
+    case (GR.gc{1} + 1 = GR.kk{1}).
+    * rcondt{1} 3; 1: by auto.
+      rcondt{2} 3; 1: by auto => /> /#.
+      auto => /> &1 *.
+      have -> /= : GR.ri{1} = 0 by smt().
+      split; 1: smt().
+      split; 1: smt(in_fsetU in_fset1).
+      split; 1: smt(get_setE mem_set in_fsetU in_fset1).
+      split; 1: smt(get_setE mem_set in_fsetU in_fset1).
+      smt(get_setE in_fsetU in_fset1).
+    rcondf{1} 3; 1: by auto.
+    rcondf{2} 3; 1: by auto => /> /#.
+    exlim STMS.STMSO.pp{1} => pp1.
+    wp; call (gen_eqv pp1.`1.`1); auto => /> &1 *.
+    have hne : i{1} <> GR.ri{1} by smt().
+    split; 1: smt(set_set_neqE).
+    split; 1: smt(in_fsetU in_fset1).
+    split; 1: smt(get_setE mem_set in_fsetU in_fset1).
+    split; 1: smt().
+    split; 1: smt(get_setE in_fsetU in_fset1).
+    smt(get_setE in_fsetU in_fset1).
+    by auto => />.
+  + move=> &2 _; proc; sp; if; last by auto.
+    if; last by auto.
+    rcondf 3; 1: by auto => /> /#.
+    by wp; call gen_ll; auto => />; smt(in_fsetU in_fset1).
+  + move=> &1; proc; sp; if; last by auto.
+    if; last by auto.
+    rcondf 3; 1: by auto => /> /#.
+    by wp; call gen_ll; auto => />; smt(in_fsetU in_fset1).
+  (* CORRUPT *)
+  + proc; sp 1 1; if => //.
+    * case (i{2} = GR.ri{2}).
+      - rcondt{2} 3; 1: by auto.
+        by auto => />; smt(in_fsetU in_fsetD in_fset1).
+      rcondf{2} 3; 1: by auto.
+      auto => /> &1 &2 *; split.
+      - smt(get_setE).
+      split; 1: smt(in_fsetD in_fset1).
+      split; 1: smt(in_fsetD in_fset1).
+      split; 1: smt(in_fsetD in_fsetU in_fset1).
+      smt(in_fsetD in_fset1).
+    auto => />.
+  + by move=> &2 _; proc; auto => />; smt(in_fsetU in_fsetD in_fset1).
+  + by move=> &1; proc; auto => />; smt(in_fsetU in_fsetD in_fset1).
+  (* SIGN *)
+  + proc; sp 1 1; if => //.
+    wp; while (={j, rw, i, m, vks, glob MSc, glob H, FO.h, STMS.STMSO.pp, STMS.STMSO.ws,
+                 STMS.STMSO.vk, GR.ri}
+               /\ oget STMS.STMSO.sk{1}.[i{1}]
+                  = (if i{1} = GR.ri{2} then REO.sk{2} else oget STMS.STMSO.sk{2}.[i{2}])
+               /\ REO.pms{2} = STMS.STMSO.pp{2}.`1.`1 /\ app_msp m{1}).
+    * if{2}.
+      - by wp; call sig_sigr; auto => /> /#.
+      wp; call (: ={arg, glob MSc, glob H, glob FO} ==> ={res, glob MSc, glob H, glob FO}).
+      - by sim.
+      by auto => /> /#.
+    auto => /> &1 *.
+    smt(get_setE).
+  + move=> &2 _; proc; sp; if; last by auto.
+    wp; while true (n + 1 - j); 2: by auto => /> /#.
+    by move=> z; wp; call stsig_ll; auto => /> /#.
+  + move=> &1; proc; sp; if; last by auto.
+    wp; while true (n + 1 - j); 2: by auto => /> /#.
+    by move=> z; wp; if; [call sigr_ll | call stsig_ll]; auto => /> /#.
+  (* RO *)
+  + by proc; auto => />.
+  + by move=> &2 _; proc; auto.
+  + by move=> &1; proc; auto.
+  auto => /> &1 &2 hb hr hv hok; split; 1: smt(in_fset0).
+  move=> _ _ _ _ _ rl rr al hl ml gcl gidl ril corl honl sgl skl vkl ar hr2 mr br gcr gidr rir
+         corr honr sgr skr vkr.
+  by case: br => /=; smt().
+inline{1} FIN.fin; sp.
+case (GR.bad{2}).
+- if{1}; if{2}.
+  + by wp; call{2} rows_ll; call{1} mkrows_ll; auto => />; smt(in_filter).
+  + by wp; call{1} mkrows_ll; auto => />; smt(in_filter).
+  + by wp; call{2} rows_ll; auto => />; smt(in_filter).
+  by auto => />; smt(in_filter).
+case (GR.ri{2} \in tt{2}).
+- if; 1: by auto => /> /#.
+  + wp; call rows_eq.
+    auto => /> &1 &2 hI _ _ _ hnb hri hac hap hst hco.
+    have hT : forall z, z \in tset STMS.STMSO.hon{2} STMS.STMSO.vk{2} STMS.STMSO.sgnd{2}
+                                  vks{2} m{2} p{2} => z \in STMS.STMSO.hon{2}.
+    + by move=> z; rewrite /tset in_filter => -[[]].
+    have := hI hnb; move=> [#] hvks hma hm hp hh hms hH hpp hws hnn hww hvk hhon hcor hsg hgc
+                            hgid hrr hkk hsk hkr hvkr hpms hv hmst hjj hhb hgi hgc0 hgc1 hval
+                            hk1.
+    rewrite hvks hm hp hh hpp hvk hhon hsg hgid /=.
+    have hri0 : 1 <= GR.ri{2} by smt().
+    have hkg : kk' <= GR.gc{2} by smt().
+    have [hr1 [hrin [hrg hrv]]] := hgc1 hkg.
+    split.
+    - split; 1: smt().
+      split; 1: smt(app_msp_ms).
+      split; 1: smt().
+      split; 1: smt().
+      move=> z hz; have hzh := hT z hz.
+      have [_ hg2] := hgi; have [hzg [hz0 hzk]] := hg2 z hzh.
+      split; 1: smt().
+      split; 1: smt().
+      split; 1: smt().
+      split; 1: smt(get_setE).
+      smt(get_setE).
+    move=> *; smt().
+  by auto => /> /#.
+if{1}.
+- rcondf{2} 1; 1: by auto => /> /#.
+  by wp; call{1} mkrows_ll; auto => /> /#.
+rcondf{2} 1; 1: by auto => /> /#.
+by auto => /> /#.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Termination of B_rand.                                               *)
+local lemma fo_get_ll : islossless FO.get.
+proof. by proc; auto. qed.
+
+local lemma fwd_gen_ll : islossless FwdR(MSc, H, P, FO, REO(MSc, H, FO)).gen.
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+sp; if; [auto | wp; call gen_ll; auto].
+qed.
+
+local lemma fwd_cor_ll : islossless FwdR(MSc, H, P, FO, REO(MSc, H, FO)).corrupt.
+proof. by proc; auto. qed.
+
+local lemma fwd_sign_ll : islossless FwdR(MSc, H, P, FO, REO(MSc, H, FO)).sign.
+proof.
+proc; sp; if; last by auto.
+wp; while true (n + 1 - j); 2: by auto => /> /#.
+by move=> z; wp; if; [call sigr_ll | call stsig_ll]; auto => /> /#.
+qed.
+
+local lemma guess_ll : islossless BrandK.guess.
+proof.
+proc.
+seq 20 : true => //.
+- rnd; inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (A_setw_ll FO (FwdR(MSc, H, P, FO, REO(MSc, H, FO))) fo_get_ll).
+  wp; call psetup_ll; rnd; auto => />; smt(VC.dsetup_ll DBool.dbool_ll).
+if; last by auto.
+seq 2 : true => //.
+- wp; call (A_find_ll FO (FwdR(MSc, H, P, FO, REO(MSc, H, FO))) fo_get_ll fwd_gen_ll
+            fwd_cor_ll fwd_sign_ll).
+  by auto.
+if; last by auto.
+wp; while true (size l); 2: by auto => />; smt(size_eq0 size_ge0).
+move=> z; sp; if.
+- wp; while true (n + 1 - j).
+  + by move=> z'; auto => />; smt(DInterval.dinter_ll ge2_M).
+  by auto => />; smt(size_behead size_ge0).
+sp; if.
+- wp; while true (n + 1 - j).
+  + by move=> z'; wp; call ch_ll; auto => /> /#.
+  by auto => />; smt(size_behead size_ge0).
+wp; while true (n + 1 - j).
+- by move=> z'; sp; if; [wp; call eval_ll | ]; auto => /> /#.
+by wp; call msig_ll; auto => />; smt(size_behead size_ge0).
+qed.
+
+local lemma RX_ll : islossless RX.main.
+proof.
+proc; call guess_ll; inline GenD.gen; wp; rnd; wp; call msetup_ll; call hgen_ll.
+by inline FO.init; auto => />; smt(dh_ll dgen_ll).
+qed.
+
+(* The run before the challenges does not depend on b: off the event C  *)
+(* the output is the same fair bit for b = 0 and b = 1.                 *)
+local lemma RX_noC &m kk' :
+  Pr[RX.main(kk', false) @ &m : ! BK.bp /\ ! BK.c]
+  = Pr[RX.main(kk', true) @ &m : ! BK.bp /\ ! BK.c].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, kk0} /\ ! bb{1} /\ bb{2}
+           ==> (! BK.bp /\ ! BK.c){1} <=> (! BK.bp /\ ! BK.c){2}) => //.
+proc; inline BrandK.guess GenD.gen.
+outline {1} 37.3.4.3.:[1 .. 3] by { rw <@ HY.urow(); }.
+outline {1} 37.3.4.3?:[1 .. 2] by { rw <@ RW.erow(i, x, pms0, hk); }.
+outline {1} 37.3.:[2 .. 4] by { rows <@ RW.rows(tt, x, pms0, hk); }.
+outline {2} 37.3.4.3.:[1 .. 3] by { rw <@ HY.urow(); }.
+outline {2} 37.3.4.3?:[1 .. 2] by { rw <@ RW.erow(i, x, pms0, hk); }.
+outline {2} 37.3.:[2 .. 4] by { rows <@ RW.rows(tt, x, pms0, hk); }.
+wp.
+seq 36 36 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+               GR.ri, GR.kk, GR.vkr, GR.bad, REO.pms, REO.hk, REO.sk, REO.vk, REO.q, REO.jj,
+               REO.mstar, REO.zstar, ok, b'0, pvc, pms0, hk}).
+- by sim.
+if => //.
+seq 2 2 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, GR.vkr, GR.bad, REO.pms, REO.hk, REO.sk, REO.vk, REO.q, REO.jj,
+             REO.mstar, REO.zstar, ok, b'0, pvc, pms0, hk, vks, a, m, p, tt} /\ ok{1}).
+- conseq (: ={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, GR.vkr, GR.bad, REO.pms, REO.hk, REO.sk, REO.vk, REO.q, REO.jj,
+             REO.mstar, REO.zstar, ok, b'0, pvc, pms0, hk}
+           ==> ={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
+             GR.ri, GR.kk, GR.vkr, GR.bad, REO.pms, REO.hk, REO.sk, REO.vk, REO.q, REO.jj,
+             REO.mstar, REO.zstar, ok, b'0, pvc, pms0, hk, vks, a, m, p, tt}) => //.
+  by sim.
+if => //.
+- by wp; call{1} rows_ll; call{2} rows_ll; auto => />.
+by auto => />.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Freshness: the target topic of the challenges was never revealed.     *)
+(* A topic is revealed only when the reserved signer signs it under a    *)
+(* registry whose aggregate key is the key in the topic; with a          *)
+(* consistent registry that registry is vks, and then the reserved       *)
+(* position is not in T.                                                *)
+op fresh_inv (q : ms_msg fset) (ri : int) (sg : (topic * vk option list, int fset) fmap)
+             (pvc : vc_pp) (ws : int list) =
+  (ri = 0 => q = fset0) /\
+  forall top, enc_top top \in q =>
+    exists vks', ri \in STMS.signers sg top vks' /\ akey pvc vks' ws = Some top.`1.
+
+lemma akey_some pvc vks ws (a : avk) :
+  reg_commit pvc vks ws <> None =>
+  a = ((oget (reg_commit pvc vks ws)).`1, size vks, wtotal ws) =>
+  akey pvc vks ws = Some a.
+proof. by rewrite /akey; case: (reg_commit pvc vks ws). qed.
+
+local lemma sigr_q qq pp' vks' ws' i' j' mm :
+  hoare [SigR(H, FO, REO(MSc, H, FO)).sig :
+         arg = (pp', vks', ws', i', j', mm) /\ REO.q = qq
+         ==> forall y, y \in REO.q =>
+               y \in qq \/ y = enc_full mm
+               \/ (y = enc_top mm.`1 /\ akey pp'.`1.`3 vks' ws' = Some mm.`1.`1)].
+proof.
+proc; inline REO(MSc, H, FO).reveal.
+sp; if; 2: by auto => /> /#.
+sp; if; 2: by auto => /> /#.
+seq 10 : ((forall y, y \in REO.q => y \in qq \/ y = enc_top mm.`1)
+          /\ akey pp'.`1.`3 vks' ws' = Some mm.`1.`1 /\ m = mm).
+- sp; if; [wp; call (: true) | ]; auto => /> &hr *.
+  + split; 1: smt(in_fsetU in_fset1).
+    by apply akey_some; smt().
+  by apply akey_some; smt().
+if; 2: by auto => /> /#.
+seq 1 : ((forall y, y \in REO.q => y \in qq \/ y = enc_top mm.`1)
+         /\ akey pp'.`1.`3 vks' ws' = Some mm.`1.`1 /\ m = mm).
+- by call (: true); auto.
+if; 2: by auto => /> /#.
+sp; if; 2: by auto => /> /#.
+sp; if; 2: by auto => /> /#.
+by wp; call (: true); auto => />; smt(in_fsetU in_fset1).
+qed.
+
+lemma signers_mono (sg : (topic * vk option list, int fset) fmap) tp vks i top vks' :
+  STMS.signers sg top vks' \subset
+  STMS.signers sg.[(tp, vks) <- STMS.signers sg tp vks `|` fset1 i] top vks'.
+proof.
+rewrite /STMS.signers get_setE; case: ((top, vks') = (tp, vks)) => //= -[-> ->].
+by move=> z; rewrite in_fsetU => ->.
+qed.
+
+lemma fresh_sign q0 q ri (sg : (topic * vk option list, int fset) fmap) pvc ws (m : msg)
+                 vks i :
+  fresh_inv q0 ri sg pvc ws => 1 <= i => (i <> ri => q = q0) =>
+  (forall y, y \in q => y \in q0 \/ y = enc_full m
+                       \/ (y = enc_top m.`1 /\ akey pvc vks ws = Some m.`1.`1)) =>
+  fresh_inv q ri sg.[(m.`1, vks) <- STMS.signers sg m.`1 vks `|` fset1 i] pvc ws.
+proof.
+move=> [h0 h1] hi hq hy; split.
+- by move=> hr; rewrite hq 1:/# h0.
+move=> top ht; case: (i = ri) => [<<- | hir]; last first.
+- have := h1 top _; 1: by rewrite -(hq hir).
+  move=> [vks' [hs ha]]; exists vks'; split => //.
+  by apply (signers_mono sg m.`1 vks i top vks').
+case: (hy _ ht) => [hq0 | [hf | [he ha]]].
+- have [vks' [hs ha]] := h1 top hq0; exists vks'; split => //.
+  by apply (signers_mono sg m.`1 vks i top vks').
+- by have := enc_top_full top m; rewrite hf.
+have heq := enc_top_inj _ _ he; exists vks; rewrite heq; split => //.
+by rewrite /STMS.signers get_set_sameE /= in_fsetU in_fset1.
+qed.
+
+lemma fresh_target q ri (sg : (topic * vk option list, int fset) fmap) pvc ws (m : msg)
+                   vks a hon vkm (p : int fset) :
+  fresh_inv q ri sg pvc ws => ri \in tset hon vkm sg vks m p =>
+  mdom a m => cons_reg pvc sg ws a vks => ! (enc_top m.`1 \in q).
+proof.
+move=> [_ h1] hri hm hc; apply/negP => hq; have [vks' [hs ha]] := h1 m.`1 hq.
+have hd : (m.`1, vks') \in sg.
+- by move: hs; rewrite /STMS.signers domE; case: (sg.[(m.`1, vks')]) => //=; rewrite in_fset0.
+have := hc (m.`1, vks') hd _; 1: by rewrite ha; move: hm; rewrite /mdom => -[_ ->].
+move=> heq; move: hri; rewrite /tset in_filter; smt().
+qed.
+
+local lemma ch_fresh x0 q1 b0 :
+  hoare [REO(MSc, H, FO).challenge :
+         m = x0 /\ (REO.mstar = None \/ REO.mstar = Some x0) /\ REO.q = q1 /\ REO.b = b0
+         ==> (REO.mstar = None \/ REO.mstar = Some x0) /\ REO.q = q1 /\ REO.b = b0].
+proof.
+proc; sp; if; 2: by auto.
+seq 1 : (m = x0 /\ (REO.mstar = None \/ REO.mstar = Some x0) /\ REO.q = q1 /\ REO.b = b0).
+- by if; [wp; call (: true) | ]; auto => /> /#.
+if; 2: by auto.
+sp; if; 2: by auto.
+by wp; seq 1 : (#pre); [call (: true) | if; [rnd | ]]; auto.
+qed.
+
+local lemma RX_fresh b0 :
+  hoare [RX.main : bb = b0 ==> REO.b = b0 /\ (res <=> BK.bp = b0)].
+proof.
+proc; inline BrandK.guess GenD.gen.
+wp.
+seq 36 : (REO.b = b0 /\ REO.mstar = None /\ REO.q = fset0 /\ GR.ri = 0 /\ GR.gc = 0
+          /\ STMS.STMSO.hon = fset0 /\ STMS.STMSO.sgnd = empty
+          /\ pvc = STMS.STMSO.pp.`1.`3).
+- rnd; inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: true) => //.
+  wp; call (: true) => //.
+  rnd; wp; rnd; wp; call (: true) => //; call (: true) => //.
+  by inline FO.init; auto.
+if; 2: by auto => />.
+seq 1 : (fresh_inv REO.q GR.ri STMS.STMSO.sgnd STMS.STMSO.pp.`1.`3 STMS.STMSO.ws
+         /\ REO.b = b0 /\ REO.mstar = None /\ pvc = STMS.STMSO.pp.`1.`3).
+- call (: fresh_inv REO.q GR.ri STMS.STMSO.sgnd STMS.STMSO.pp.`1.`3 STMS.STMSO.ws
+          /\ REO.b = b0 /\ REO.mstar = None
+          /\ (forall i, i \in STMS.STMSO.hon => 1 <= i)
+          /\ (GR.gc < GR.kk => GR.ri = 0)).
+  + proc; sp; if; 2: by auto.
+    if; 2: by auto.
+    sp; if.
+    * auto => /> &hr gc0 h0 h1 hpos hri hi1 hi2 hih hic.
+      have hq := h0 (hri _); 1: smt().
+      split; 2: smt(in_fsetU in_fset1).
+      by move=> top; rewrite hq in_fset0.
+    by wp; call (: true); auto => /> &hr; rewrite /fresh_inv; smt(in_fsetU in_fset1).
+  + by proc; auto => />; smt(in_fsetD).
+  + proc; sp; if; 2: by auto.
+    exlim REO.q => q0.
+    wp; while (fresh_inv q0 GR.ri STMS.STMSO.sgnd STMS.STMSO.pp.`1.`3 STMS.STMSO.ws
+               /\ (i <> GR.ri => REO.q = q0)
+               /\ (forall y, y \in REO.q => y \in q0 \/ y = enc_full m
+                    \/ (y = enc_top m.`1
+                        /\ akey STMS.STMSO.pp.`1.`3 vks STMS.STMSO.ws = Some m.`1.`1))
+               /\ REO.b = b0 /\ REO.mstar = None
+               /\ (forall i, i \in STMS.STMSO.hon => 1 <= i)
+               /\ (GR.gc < GR.kk => GR.ri = 0) /\ i \in STMS.STMSO.hon).
+    * if.
+      - wp; ecall (sigr_q REO.q STMS.STMSO.pp vks STMS.STMSO.ws i j m).
+        by auto => /> &hr *; smt().
+      by wp; call sig_true; auto.
+    auto => /> &hr h0 h1 hpos hri hih hnth hap q' j' hj hq hy.
+    have := fresh_sign q0 q' GR.ri{hr} STMS.STMSO.sgnd{hr} STMS.STMSO.pp{hr}.`1.`3
+              STMS.STMSO.ws{hr} m{hr} vks{hr} i{hr} _ _ hq hy.
+    - by split.
+    - by apply hpos.
+    by rewrite /fresh_inv.
+  + by proc; auto.
+  by auto => />; rewrite /fresh_inv; smt(in_fset0).
+sp; if; 2: by auto => />.
+seq 3 : (x = enc_top m.`1 /\ ! (x \in REO.q) /\ REO.mstar = None /\ REO.b = b0).
+- by auto => /> &hr *; smt(fresh_target).
+exlim REO.q, x => q1 x1.
+wp; while (x = x1 /\ ! (x1 \in q1) /\ REO.q = q1 /\ (REO.mstar = None \/ REO.mstar = Some x1)
+       /\ REO.b = b0).
+- sp; if.
+  + by wp; while (x = x1 /\ ! (x1 \in q1) /\ REO.q = q1
+                  /\ (REO.mstar = None \/ REO.mstar = Some x1) /\ REO.b = b0); auto.
+  sp; if.
+  + wp; while (x = x1 /\ ! (x1 \in q1) /\ REO.q = q1
+               /\ (REO.mstar = None \/ REO.mstar = Some x1) /\ REO.b = b0).
+    * by wp; call (ch_fresh x1 q1 b0); auto.
+    by auto.
+  wp; while (x = x1 /\ ! (x1 \in q1) /\ REO.q = q1
+             /\ (REO.mstar = None \/ REO.mstar = Some x1) /\ REO.b = b0).
+  + by sp; if; [wp; call (: true) | ]; auto.
+  by wp; call (: true); auto.
+by auto => /> /#.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* RandExt(B_rand) samples b and K first, then runs RX.                  *)
+local lemma RandExt_RT &m :
+  Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res]
+  = Pr[RT.main() @ &m : res].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P} ==> ={res}) => //.
+proc; inline{2} RX.main; inline{1} Brand(MSc, H, P, A, FO, REO(MSc, H, FO)).guess.
+inline{2} BrandK.guess.
+swap{1} 14 -12.
+seq 2 2 : (={glob A, glob MSc, glob H, glob P} /\ REO.b{1} = RT.bs{2} /\ GR.kk{1} = RT.ks{2}).
+- by rnd; rnd; auto.
+seq 12 17 : (={glob A, glob MSc, glob H, glob P, glob FO, REO.b, REO.q, REO.jj, REO.mstar,
+               REO.zstar, REO.hk, REO.pms, REO.sk, REO.vk, GR.kk, k, hk, pms, vk}).
+- inline FO.init.
+  wp; call gen_dist; call (: ={glob FO}); 1: by sim.
+  call (: ={glob FO}); 1: by sim.
+  by wp; rnd; auto.
+wp; sim.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Averaging over b and K.                                              *)
+local module MK = {
+  proc main(b : bool, k : int) : bool = {
+    var r;
+
+    r <@ RX.main(k, b);
+    return r;
+  }
+}.
+
+local module MB = {
+  proc main(u : unit, b : bool) : bool = {
+    var r;
+
+    r <@ TRK.Rand(MK).f(drange 1 (qgen + 1), b);
+    return r;
+  }
+}.
+
+local lemma RT_total &m :
+  Pr[RT.main() @ &m : res]
+  = Bigreal.BRA.bigi predT (fun k => Pr[RX.main(k, true) @ &m : res] / qgen%r) 1 (qgen + 1) / 2%r
+  + Bigreal.BRA.bigi predT (fun k => Pr[RX.main(k, false) @ &m : res] / qgen%r) 1 (qgen + 1) / 2%r.
+proof.
+have -> : Pr[RT.main() @ &m : res] = Pr[TB.Rand(MB).f(dbool, ()) @ &m : res].
+- byequiv => //; proc; inline TB.Rand(MB).f MB.main TRK.Rand(MK).f MK.main.
+  wp; call (: ={glob A, glob MSc, glob H, glob P}); 1: by sim.
+  by wp; rnd; wp; rnd; auto => />.
+rewrite (TB.total_prob_bool MB () &m).
+have hmb : forall b, Pr[MB.main((), b) @ &m : res]
+                     = Bigreal.BRA.bigi predT (fun k => Pr[RX.main(k, b) @ &m : res] / qgen%r) 1 (qgen + 1).
+- move=> b.
+  have -> : Pr[MB.main((), b) @ &m : res]
+            = Pr[TRK.Rand(MK).f(drange 1 (qgen + 1), b) @ &m : res].
+  + by byequiv => //; proc*; inline MB.main; wp; call (: ={glob A, glob MSc, glob H, glob P});
+       [sim | auto].
+  rewrite (TRK.total_prob_drange MK 1 (qgen + 1) b &m); 1: smt(ge1_qgen).
+  apply Bigreal.BRA.eq_big_int => k _ /=.
+  have -> : Pr[MK.main(b, k) @ &m : res] = Pr[RX.main(k, b) @ &m : res].
+  + by byequiv => //; proc*; inline MK.main; wp; call (: ={glob A, glob MSc, glob H, glob P});
+       [sim | auto].
+  smt().
+by rewrite (hmb true) (hmb false).
+qed.
+
+(* One step of the hybrid: B_rand with K = k distinguishes H_{k-1} from  *)
+(* H_k.                                                                 *)
+local lemma RX_bp &m kk' (b0 : bool) :
+  Pr[RX.main(kk', b0) @ &m : res] = Pr[RX.main(kk', b0) @ &m : BK.bp = b0].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P, arg} /\ arg{1} = (kk', b0)
+           ==> res{1} <=> BK.bp{2} = b0) => //.
+conseq (: ={glob A, glob MSc, glob H, glob P, arg} ==> ={res, BK.bp, REO.b})
+       (RX_fresh b0) (RX_fresh b0) => //.
+by sim.
+qed.
+
+local lemma step &m kk' :
+  1 <= kk' =>
+  Pr[RX.main(kk', true) @ &m : res] + Pr[RX.main(kk', false) @ &m : res] - 1%r
+  = Pr[HY.main(kk' - 1) @ &m : HY.r] - Pr[HY.main(kk') @ &m : HY.r].
+proof.
+move=> hk.
+rewrite (RX_bp &m kk' true) (RX_bp &m kk' false).
+have -> : Pr[RX.main(kk', true) @ &m : BK.bp = true] = Pr[RX.main(kk', true) @ &m : BK.bp]
+  by rewrite Pr[mu_eq] /#.
+have -> : Pr[RX.main(kk', false) @ &m : BK.bp = false]
+          = Pr[RX.main(kk', false) @ &m : ! BK.bp] by rewrite Pr[mu_eq] /#.
+have hll : Pr[RX.main(kk', true) @ &m : true] = 1%r by byphoare RX_ll.
+have h1 : Pr[RX.main(kk', true) @ &m : BK.bp]
+          = 1%r - Pr[RX.main(kk', true) @ &m : ! BK.bp].
+- by rewrite Pr[mu_not] hll; ring.
+rewrite h1.
+have hs : forall b, Pr[RX.main(kk', b) @ &m : ! BK.bp]
+                    = Pr[RX.main(kk', b) @ &m : ! BK.bp /\ BK.c]
+                      + Pr[RX.main(kk', b) @ &m : ! BK.bp /\ ! BK.c].
+- by move=> b; rewrite Pr[mu_split BK.c].
+rewrite (hs true) (hs false) (RX_noC &m kk').
+have e0 := GE_RX &m kk' false hk; have e1 := GE_RX &m kk' true hk.
+move: e0 e1; rewrite /b2i /= => e0 e1.
+rewrite -e0 -e1 (GE0_GE &m (kk' - 1) kk') (GE0_GE &m kk' kk').
+rewrite (GE_GL &m (kk' - 1) kk' hk) (GE_GL &m kk' kk' hk).
+rewrite (HY_GL &m (kk' - 1) kk') (HY_GL &m kk' kk').
+have s0 : Pr[GL.main(kk' - 1, kk') @ &m : FIN.r]
+          = Pr[GL.main(kk' - 1, kk') @ &m : FIN.r /\ GR.ri \in FIN.tt]
+            + Pr[GL.main(kk' - 1, kk') @ &m : FIN.r /\ ! (GR.ri \in FIN.tt)]
+  by rewrite Pr[mu_split (GR.ri \in FIN.tt)].
+have s1 : Pr[GL.main(kk', kk') @ &m : FIN.r]
+          = Pr[GL.main(kk', kk') @ &m : FIN.r /\ GR.ri \in FIN.tt]
+            + Pr[GL.main(kk', kk') @ &m : FIN.r /\ ! (GR.ri \in FIN.tt)]
+  by rewrite Pr[mu_split (GR.ri \in FIN.tt)].
+rewrite s0 s1 (GL_out &m kk'); ring.
+qed.
+
+lemma sum_lin (F G : int -> real) (m n : int) :
+  m <= n =>
+  Bigreal.BRA.bigi predT (fun k => F k + G k - 1%r) m n
+  = Bigreal.BRA.bigi predT F m n + Bigreal.BRA.bigi predT G m n - (n - m)%r.
+proof.
+move=> hmn; have hn : 0 <= n - m by smt().
+have -> : n = m + (n - m) by ring.
+elim: (n - m) hn => [|i hi ih].
+- by rewrite !Bigreal.BRA.big_geq.
+rewrite addrA !(Bigreal.BRA.big_int_recr (m + i) m) 1..3:/# ih /=.
+smt().
+qed.
+
 (* -------------------------------------------------------------------- *)
 (* Lottery shortfall with consistent registries: the hybrid over key    *)
 (* generations and the coverage tail.                                   *)
@@ -2226,7 +3927,38 @@ local lemma hop_short &m :
   <= qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r|
      + exp (- eta_ * n%r).
 proof.
-admit.
+move=> hf hphi hb.
+rewrite (HY0 &m).
+have hq := HYq &m hf hphi hb.
+have hq1 : 1 <= qgen by exact ge1_qgen.
+pose D := fun k => Pr[HY.main(k) @ &m : HY.r].
+pose P1 := fun k => Pr[RX.main(k, true) @ &m : res].
+pose P0 := fun k => Pr[RX.main(k, false) @ &m : res].
+have tel : D 0 - D qgen
+           = Bigreal.BRA.bigi predT (fun k => P1 k + P0 k - 1%r) 1 (qgen + 1).
+- rewrite (Bigreal.BRA.telescoping_sum (fun i => D (i - 1)) 1 (qgen + 1)) /=; 1: smt().
+  apply Bigreal.BRA.eq_big_int => k hk /=.
+  by rewrite /P1 /P0 /D (step &m k _) 1:/#.
+have hre : 2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r
+           = (D 0 - D qgen) / qgen%r.
+- rewrite (RandExt_RT &m) (RT_total &m) tel.
+  have e1 : Bigreal.BRA.bigi predT (fun k => Pr[RX.main(k, true) @ &m : res] / qgen%r)
+              1 (qgen + 1)
+            = Bigreal.BRA.bigi predT P1 1 (qgen + 1) / qgen%r
+    by rewrite Bigreal.BRA.divr_suml.
+  have e0 : Bigreal.BRA.bigi predT (fun k => Pr[RX.main(k, false) @ &m : res] / qgen%r)
+              1 (qgen + 1)
+            = Bigreal.BRA.bigi predT P0 1 (qgen + 1) / qgen%r
+    by rewrite Bigreal.BRA.divr_suml.
+  have es : Bigreal.BRA.bigi predT (fun k => P1 k + P0 k - 1%r) 1 (qgen + 1)
+            = Bigreal.BRA.bigi predT P1 1 (qgen + 1) + Bigreal.BRA.bigi predT P0 1 (qgen + 1)
+              - qgen%r.
+  + by rewrite sum_lin 1:/#; smt().
+  rewrite e1 e0 es; field; smt().
+have hpos : 0%r < qgen%r by smt().
+have : D 0 = D qgen + qgen%r * (2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r).
+- by rewrite hre; field; smt().
+smt().
 qed.
 
 (* -------------------------------------------------------------------- *)
