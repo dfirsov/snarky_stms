@@ -183,7 +183,7 @@ hash-randomness game RandExt(B_rand) to terminate.
 | Hypothesis | Statement | Why |
 |---|---|---|
 | `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand cannot answer the corruption of the reserved key (it does not know the key), so the coupling of B_rand with the hybrids is up to that event, which in pRHL requires termination of the remaining execution; also needed for termination of RandExt(B_rand) |
-| `A_qgen` | A makes at most `qgen` GEN queries | the bound Q_gen of (2); generations are numbered by actual key-generation calls, at most one per GEN query |
+| `A_qgen` | in the find stage, A makes at most `qgen` GEN queries that run key generation, against any oracle | the bound Q_gen of (2), which counts only GEN queries that run KGen (Theorem C.1). The counter `CntO` counts GEN(i) when `1 <= i <= N` and i was not queried before to GEN or CORRUPT; starting from an empty registry, these are exactly the GEN queries on which the game runs KGen. The counter keeps its own record of the queried positions, so the hypothesis is a property of A's query pattern and does not depend on the oracle's state. The proof shows that the number of generations in the hybrids is at most this count |
 
 ### Coverage tail (global axiom `coverage_tail`)
 
@@ -199,6 +199,12 @@ covered with probability at least `1 - prod(1 - p_i) >= b-`, independently
 across indices, so coverage dominates Bin(n, b-), and the lower Chernoff
 tail applies. It is a true statement of probability theory, axiomatized
 to avoid formalizing the Chernoff bound (agreed scope decision).
+
+### Advantage of B_rand
+
+The term `qgen * (2 Pr[RandExt(B_rand)] - 1)` uses the signed advantage
+of Definition B.10, not its absolute value. The hybrid argument proves the
+identity `Pr[H_0] = Pr[H_qgen] + qgen * (2 Pr[RandExt(B_rand)] - 1)`.
 
 ### Premises of `stms_aggcorr`
 

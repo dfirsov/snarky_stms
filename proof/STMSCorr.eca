@@ -772,21 +772,35 @@ module Brand (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr
   }
 }.
 
-(* Counting the GEN queries of the adversary (hypothesis Q_gen).        *)
+(* Counting the GEN queries of the adversary that run key generation    *)
+(* (hypothesis Q_gen: "only GEN queries that run KGen count").  In the  *)
+(* game, GEN(i) runs KGen iff 1 <= i <= N and i is neither honest nor   *)
+(* corrupted; starting from an empty registry, these are the positions  *)
+(* in [1..N] not queried before to GEN or CORRUPT.  The counter tracks  *)
+(* them itself, so the hypothesis is a property of the query pattern of *)
+(* A only.  nn is the registry size N, fixed before the find stage.     *)
 module CntO (O : STMS.GOracles) = {
-  var ng : int
+  var ng   : int
+  var nn   : int
+  var seen : int fset
 
   proc gen(i : int) : vk option = {
     var r;
 
-    ng <- ng + 1;
-    r  <@ O.gen(i);
+    if (1 <= i <= nn /\ ! (i \in seen)) {
+      ng   <- ng + 1;
+      seen <- seen `|` fset1 i;
+    }
+    r <@ O.gen(i);
     return r;
   }
 
   proc corrupt(i : int) : sk option = {
     var r;
 
+    if (1 <= i <= nn) {
+      seen <- seen `|` fset1 i;
+    }
     r <@ O.corrupt(i);
     return r;
   }
@@ -946,7 +960,7 @@ declare axiom A_find_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
   islossless O.sign => islossless A(RO, O).find.
 
 declare axiom A_qgen (O <: STMS.GOracles {-A, -CntO}) :
-  hoare [A(FO, CntO(O)).find : CntO.ng = 0 ==> CntO.ng <= qgen].
+  hoare [A(FO, CntO(O)).find : CntO.ng = 0 /\ CntO.seen = fset0 ==> CntO.ng <= qgen].
 
 (* -------------------------------------------------------------------- *)
 (* Hoare versions of the determinism hypotheses.                        *)
@@ -1998,6 +2012,8 @@ local module HY = {
     CntO.ng <- 0;
     w  <@ A(FO, CntO(GOC)).setw(STMS.STMSO.pp);
     ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    CntO.nn   <- STMS.STMSO.nn;
+    CntO.seen <- fset0;
     r  <- false;
     if (ok) {
       (vks, a, m, p, sigma) <@ A(FO, CntO(GOC)).find();
@@ -2131,38 +2147,52 @@ qed.
 (* Generation numbers of honest positions are positive and bounded by  *)
 (* the number of GEN queries, at most Q_gen.                            *)
 local lemma A_find_inv :
-  hoare [A(FO, CntO(GOC)).find : CntO.ng = 0 /\ (forall i, i \in STMS.STMSO.hon =>
+  hoare [A(FO, CntO(GOC)).find : CntO.ng = 0 /\ CntO.seen = fset0 /\ (forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng ==> CntO.ng <= qgen /\ (forall i, i \in STMS.STMSO.hon =>
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)
+         ==> CntO.ng <= qgen /\ (forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng].
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)].
 proof.
 conseq (A_qgen GOC) (: (forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng ==> (forall i, i \in STMS.STMSO.hon =>
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor) ==> (forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng) => //.
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)) => //.
 proc ((forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng) => //.
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)) => //.
 - proc; inline GOC.gen STMS.STMSO(STMSc(MSc, H, P), FO).gen STMSc(MSc, H, P, FO).kgen.
   case (1 <= i <= STMS.STMSO.nn /\ ! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)).
-  + rcondt 3; 1: by auto.
-    rcondt 7; 1: by auto.
-    rcondt 7; 1: by auto.
-    wp; call (: true); auto => /> &hr hia hgc0 hgc hi1 hin hnh hnc.
-    split; 2: smt().
-    move=> j; rewrite in_fsetU in_fset1 get_setE; smt().
-  rcondf 3; 1: by auto.
+  + rcondt 1; 1: by auto => /> /#.
+    rcondt 4; 1: by auto.
+    rcondt 8; 1: by auto.
+    rcondt 8; 1: by auto.
+    wp; call (: true); auto => /> &hr hia hgc0 hgc hse hi1 hin hnh hnc.
+    split; 1: by move=> j; rewrite in_fsetU in_fset1 get_setE; smt().
+    split; 1: smt().
+    by move=> j; rewrite !in_fsetU !in_fset1; smt().
+  seq 1 : ((forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor) /\ ! (1 <= i <= STMS.STMSO.nn /\ ! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor))).
+  + by auto => />; smt(in_fsetU in_fset1).
+  rcondf 2; 1: by auto.
   sp; if; last by auto => /> /#.
   rcondf 1; 1: by auto => /> /#.
   by auto => /> /#.
-- by proc; inline *; auto => />; smt(in_fsetD).
+- by proc; inline *; auto => />; smt(in_fsetD in_fsetU in_fset1).
 - proc; inline GOC.sign STMS.STMSO(STMSc(MSc, H, P), FO).sign.
   sp; if; last by auto.
   wp; while ((forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
-           /\ 0 <= GR.gc <= CntO.ng); 2: by auto.
+           /\ 0 <= GR.gc <= CntO.ng /\ CntO.nn = STMS.STMSO.nn
+           /\ (forall i, i \in CntO.seen => i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)); 2: by auto.
   by wp; call sig_true; auto.
 by proc; auto.
 qed.
@@ -2183,7 +2213,7 @@ seq 4 7 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, ok}
   wp; call (: ={glob FO}); try by sim.
   rnd; call (: ={glob FO}); try by sim.
   by auto.
-sp 6 1; if => //.
+sp 6 3; if => //.
 seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
            /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2} /\ ={p}
            /\ k{2} = 0).
@@ -2217,7 +2247,8 @@ proof.
 move=> hf hphi hb.
 byphoare (: k = qgen ==> HY.r) => //.
 proc.
-seq 8 : (k = qgen /\ ! HY.r /\ CntO.ng = 0 /\ (forall i, i \in STMS.STMSO.hon =>
+seq 10 : (k = qgen /\ ! HY.r /\ CntO.ng = 0 /\ CntO.seen = fset0
+           /\ CntO.nn = STMS.STMSO.nn /\ (forall i, i \in STMS.STMSO.hon =>
                  1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
            /\ 0 <= GR.gc <= CntO.ng /\ (ok => (0 < STMS.STMSO.ww /\ all (fun w => 0 <= w) STMS.STMSO.ws
             /\ STMS.STMSO.nn <= nmax)))
@@ -2242,7 +2273,7 @@ seq 8 : (k = qgen /\ ! HY.r /\ CntO.ng = 0 /\ (forall i, i \in STMS.STMSO.hon =>
     + exact size_ge0.
     + by move=> i /hT /hia; smt().
     smt().
-  by hoare; call A_find_inv; auto => /> /#.
+  by hoare; call A_find_inv; auto => />; smt(in_fset0).
 hoare; inline *.
 wp; call (: true); 1: by proc; auto.
 wp; call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);
@@ -2614,7 +2645,7 @@ local lemma HY_GL &m k' kk' :
 proof.
 byequiv (: ={glob A, glob MSc, glob H, glob P} /\ k{1} = k{2} ==> HY.r{1} = FIN.r{2}) => //.
 proc.
-seq 8 10 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, ok}
+seq 10 10 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, ok}
             /\ k{1} = k{2} /\ ! HY.r{1} /\ ! FIN.r{2}).
 - inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
   wp; call (: ={glob FO}); 1: by sim.
@@ -2630,20 +2661,22 @@ seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid, 
 - call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid}).
   + proc; inline CntO(GOC).gen GOC.gen STMS.STMSO(STMSc(MSc, H, P), FO).gen
                  STMSc(MSc, H, P, FO).kgen.
+    seq 1 0 : (={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid, i});
+      1: by auto.
     case (1 <= i{1} <= STMS.STMSO.nn{1} /\ ! (i{1} \in STMS.STMSO.hon{1})
           /\ ! (i{1} \in STMS.STMSO.cor{1})).
-    * rcondt{1} 3; 1: by auto.
-      rcondt{1} 7; 1: by auto.
-      rcondt{1} 7; 1: by auto.
+    * rcondt{1} 2; 1: by auto.
+      rcondt{1} 6; 1: by auto.
+      rcondt{1} 6; 1: by auto.
       rcondt{2} 2; 1: by auto.
       rcondt{2} 2; 1: by auto.
-      seq 6 3 : (={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid}
+      seq 5 3 : (={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO, GR.gc, GR.gid}
                  /\ i1{1} = i{2}).
       - by auto.
       if{2}.
       - by wp; call gen_dist; auto.
       by wp; call (: ={glob FO}); [sim | auto].
-    rcondf{1} 3; 1: by auto.
+    rcondf{1} 2; 1: by auto.
     sp; if; 1: by auto => /#.
     + rcondf{1} 1; 1: by auto => /#.
       by rcondf{2} 1; auto => /#.
@@ -3959,7 +3992,7 @@ local lemma hop_short &m :
   phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
   t%r / n%r < bminus =>
   Pr[GC.pre() @ &m : GC.short /\ GC.cons]
-  <= qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r|
+  <= qgen%r * (2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r)
      + exp (- eta_ * n%r).
 proof.
 move=> hf hphi hb.
@@ -4008,7 +4041,7 @@ lemma stms_aggcorr &m (qopen : int) :
   <=   qopen%r * Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
      + Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res]
      + Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res]
-     + qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r|
+     + qgen%r * (2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r)
      + exp (- eta_ * n%r).
 proof.
 move=> hq hf hphi hb.
