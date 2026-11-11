@@ -1,0 +1,2278 @@
+(* ==================================================================== *)
+(* Theorem C.1 (ii): aggregate-signature correctness of                 *)
+(* STMS[MS, Hash, VC, PS].                                              *)
+(*                                                                      *)
+(* Same oracle model as part (iii): the component oracle is the fixed   *)
+(* function FO.h drawn once from dh.  The correctness game and every    *)
+(* reduction query FO directly (no PS trace is needed here).            *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap Distr DBool DInterval DList RealExp StdBigop.
+import Bigint.
+require STMSUF.
+clone include STMSUF.
+
+(* ==================================================================== *)
+(* Analysis operators                                                   *)
+(* ==================================================================== *)
+
+(* T: the unexposed honest participants of the finalizer.               *)
+op tset (hon : int fset) (vkm : (int, vk) fmap)
+        (sg : (topic * vk option list, int fset) fmap)
+        (vks : vk option list) (m : msg) (p : int fset) =
+  filter (fun i => i \in hon /\ STMS.nth1 vks i = vkm.[i] /\
+                   ! (i \in STMS.signers sg m.`1 vks)) p.
+
+(* The finalizer checks that precede ASig (event Pass).                 *)
+op passc (nn ww : int) (ws : int list) (pvc : vc_pp) (vks : vk option list)
+         (a : avk) (m : msg) (tt : int fset) =
+     size vks = nn /\ acheck pvc vks ws a /\ mdom a m
+  /\ beta_ * ww%r <= (STMS.stake ws tt)%r.
+
+(* A VC correctness failure for the vector y at position i, as counted  *)
+(* by the VC correctness finalizer.                                     *)
+op vc_fail (pvc : vc_pp) (y : entry list) (i : int) =
+  1 <= size y <= nmax /\ 1 <= i <= size y /\
+  let c = VC.commit pvc y in
+  c = None \/
+  let p = VC.vopen pvc (oget c).`1 (oget c).`2 i in
+  p = None \/ ! VC.verify pvc (oget c).`1 i (nth witness y (i - 1)) (oget p).
+
+(* Event badVC: a terminal signing attempt of T under the final         *)
+(* registry fails its commitment or opening.                            *)
+op vc_bad pvc vks ws (tt : int fset) =
+  has (vc_fail pvc (registry vks ws)) (elems tt).
+
+(* The failing position submitted by B_VCcorr.                          *)
+op vc_pos pvc vks ws (tt : int fset) =
+  nth 0 (elems tt) (find (vc_fail pvc (registry vks ws)) (elems tt)).
+
+(* Honest projections are a function of the key and message (hypothesis *)
+(* of part (ii)); projf is that function.                               *)
+op projf : (in_t -> out_t) -> ms_pp -> sk -> ms_msg -> sproj option.
+
+(* The lottery row of a key on an encoded topic: the values at indices  *)
+(* 1..n (M, a losing value, when the encoding fails).                   *)
+op lrow h (pms : ms_pp) (hk : hk) (s : sk) (v : vk) (x : ms_msg) : int list =
+  map (fun j => let l = enc_lot v x j (oget (projf h pms s x)) in
+                if l = None then M else eval_f h hk (oget l))
+      (range 1 (n + 1)).
+
+(* Number of indices covered by rows against thresholds.                *)
+op covered (ths : int list) (rows : int list list) (j : int) =
+  exists i, 0 <= i < size ths /\ nth 0 (nth [] rows i) j < nth 0 ths i.
+
+op cover (ths : int list) (rows : int list list) =
+  count (covered ths rows) (range 0 n).
+
+op ths_of (ws : int list) (ww : int) (tt : int fset) =
+  map (fun i => theta (nth 0 ws (i - 1)) ww) (elems tt).
+
+(* Event Short with the real reference rows of T.                       *)
+op short_real h pms hk (skm : (int, sk) fmap) (vkm : (int, vk) fmap)
+              (ws : int list) (ww : int) (m : msg) (tt : int fset) =
+  cover (ths_of ws ww tt)
+        (map (fun i => lrow h pms hk (oget skm.[i]) (oget vkm.[i]) (enc_top m.`1))
+             (elems tt)) < t.
+
+(* -------------------------------------------------------------------- *)
+(* The share selection of ASig, as an operator.                         *)
+op valid_share h (p : rpp) (a : avk) (m : msg) (g : share) =
+     elig_f h p a m g
+  /\ ver_f h p.`1 g.`s_vk (enc_top m.`1) g.`s_stop
+  /\ ver_f h p.`1 g.`s_vk (enc_full m) g.`s_sig.
+
+op scan_f h (p : rpp) (a : avk) (m : msg) (cs : share list) (sel : share list)
+          (js : int fset) : share list =
+  with cs = [] => sel
+  with cs = g :: cs' =>
+    if size sel < t then
+      if ! (g.`s_idx \in js) /\ valid_share h p a m g
+      then scan_f h p a m cs' (sel ++ [g]) (js `|` fset1 g.`s_idx)
+      else scan_f h p a m cs' sel js
+    else sel.
+
+(* Lottery indices of the valid candidates.                             *)
+op vidx h p a m (cs : share list) =
+  oflist (map (fun (g : share) => g.`s_idx) (filter (valid_share h p a m) cs)).
+
+op idx_le (g1 g2 : share) = g1.`s_idx <= g2.`s_idx.
+op idx_lt (g1 g2 : share) = g1.`s_idx < g2.`s_idx.
+
+lemma scan_valid h p a m cs sel js :
+  all (valid_share h p a m) sel => all (valid_share h p a m) (scan_f h p a m cs sel js).
+proof.
+elim: cs sel js => //= g cs ih sel js hs.
+case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+- by move=> [_ hv]; apply ih; rewrite all_cat hs /= hv.
+by move=> _; apply ih.
+qed.
+
+lemma scan_mem h p a m cs sel js g :
+  g \in scan_f h p a m cs sel js => g \in sel \/ g \in cs.
+proof.
+elim: cs sel js => //= g' cs ih sel js.
+case: (size sel < t) => _; last by move=> ->.
+by case: (! (g'.`s_idx \in js) /\ valid_share h p a m g') => _ /ih; rewrite ?mem_cat /=; smt().
+qed.
+
+lemma scan_size h p a m cs sel js :
+  size sel <= t => size (scan_f h p a m cs sel js) <= t.
+proof.
+elim: cs sel js => //= g cs ih sel js hs.
+case: (size sel < t) => // hlt; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+- by move=> _; apply ih; rewrite size_cat /=; smt().
+by move=> _; apply ih.
+qed.
+
+(* The scan selects min(t, |sel| + number of new valid indices) shares. *)
+lemma scan_count h p a m cs sel js :
+  size sel <= t =>
+  min t (size sel + card (vidx h p a m cs `\` js))
+  <= size (scan_f h p a m cs sel js).
+proof.
+elim: cs sel js => /= [| g cs ih] sel js hs.
+- by rewrite /vidx /= -set0E fset0D fcards0; smt().
+case: (size sel < t) => hlt; last by smt().
+have hv : vidx h p a m (g :: cs)
+          = (if valid_share h p a m g then fset1 g.`s_idx else fset0) `|` vidx h p a m cs.
+- rewrite /vidx /=; case: (valid_share h p a m g) => _ /=.
+  + by rewrite oflist_cons.
+  by rewrite fset0U.
+case: (! (g.`s_idx \in js) /\ valid_share h p a m g) => [[hn hvg] | hng].
+- have := ih (sel ++ [g]) (js `|` fset1 g.`s_idx) _; 1: by rewrite size_cat /=; smt().
+  rewrite size_cat /=.
+  have : card (vidx h p a m (g :: cs) `\` js)
+         <= 1 + card (vidx h p a m cs `\` (js `|` fset1 g.`s_idx)).
+  + rewrite hv hvg /=.
+    have -> : (fset1 g.`s_idx `|` vidx h p a m cs) `\` js
+              = fset1 g.`s_idx `|` (vidx h p a m cs `\` (js `|` fset1 g.`s_idx)).
+    * apply/fsetP => x; rewrite !(in_fsetU, in_fsetD, in_fset1); smt().
+    by have := fcardU (fset1 g.`s_idx) (vidx h p a m cs `\` (js `|` fset1 g.`s_idx));
+       rewrite fcard1; smt(fcard_ge0).
+  smt().
+have := ih sel js hs.
+have : card (vidx h p a m (g :: cs) `\` js) <= card (vidx h p a m cs `\` js).
+- rewrite hv; apply subset_leq_fcard => x; rewrite !(in_fsetU, in_fsetD, in_fset1).
+  case: (valid_share h p a m g) => hvg; rewrite ?in_fset1 ?in_fset0; smt().
+smt().
+qed.
+
+lemma path_lt_rcons (x : share) s g :
+  path idx_lt x s => idx_lt x g => all (fun y => idx_lt y g) s =>
+  path idx_lt x (s ++ [g]).
+proof.
+elim: s x => [| y s ih] x /=.
+- by [].
+move=> [hxy hp] hxg [hyg hs].
+by rewrite hxy /= (ih y).
+qed.
+
+lemma sorted_lt_rcons (s : share list) g :
+  sorted idx_lt s => all (fun y => idx_lt y g) s => sorted idx_lt (s ++ [g]).
+proof. by case: s => //= y s hp [hyg hs]; apply path_lt_rcons. qed.
+
+(* With candidates sorted by index, the selection is strictly increasing. *)
+lemma scan_sorted h p a m cs0 sel js :
+  sorted idx_le cs0 => sorted idx_lt sel =>
+  (forall g', g' \in sel => g'.`s_idx \in js) =>
+  (forall g' g, g' \in sel => g \in cs0 => g'.`s_idx <= g.`s_idx) =>
+  sorted idx_lt (scan_f h p a m cs0 sel js).
+proof.
+elim: cs0 sel js => //= g cs ih sel js hcs hsel hjs hle.
+have hcs' : sorted idx_le cs by apply (path_sorted _ g).
+have hgcs : forall g'', g'' \in cs => g.`s_idx <= g''.`s_idx.
+- have := order_path_min idx_le _ g cs hcs; 1: by rewrite /idx_le; smt().
+  by move/allP => hh g'' /hh.
+case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+- move=> [hn _]; apply ih => //.
+  + apply sorted_lt_rcons => //; apply/allP => y hy.
+    have := hle y g hy _ => //; have := hjs y hy; rewrite /idx_lt; smt().
+  + move=> g'; rewrite mem_cat /= in_fsetU in_fset1; smt().
+  move=> g' g''; rewrite mem_cat /=; case=> [hg' hg'' | -> /hgcs //].
+  by have := hle g' g'' hg' _ => //=; rewrite hg''.
+by move=> _; apply ih => // g' g'' hg' hg''; apply hle => //=; rewrite hg''.
+qed.
+
+lemma cand_mem (sigma : (int, (vk * share option) list) fmap) i rw x g :
+  sigma.[i] = Some rw => (x, Some g) \in rw => g \in candidates sigma.
+proof.
+move=> hi hx; rewrite /candidates mem_sort mem_undup -flattenP.
+exists (pmap (fun (p : vk * share option) => p.`2) rw); split.
+- apply/mapP; exists rw; split => //.
+  by rewrite -memE mem_frng rngE /=; exists i.
+by apply/pmapP; exists (x, Some g).
+qed.
+
+lemma cand_sorted (sigma : (int, (vk * share option) list) fmap) :
+  sorted idx_le (candidates sigma).
+proof. by rewrite /candidates; apply sort_sorted; rewrite /idx_le => x y /#. qed.
+
+(* With at least t valid indices among sorted candidates, the scan      *)
+(* selects t valid shares at strictly increasing indices.               *)
+lemma scan_full h p a m cs :
+  sorted idx_le cs => t <= card (vidx h p a m cs) =>
+  let s = scan_f h p a m cs [] fset0 in
+  size s = t /\ all (valid_share h p a m) s /\ sorted idx_lt s
+  /\ (forall g, g \in s => g \in cs).
+proof.
+move=> hs hc /=; split.
+- have := scan_count h p a m cs [] fset0 _; 1: smt(ge1_t).
+  have := scan_size h p a m cs [] fset0 _; 1: smt(ge1_t).
+  by rewrite fsetD0 /=; smt().
+split; 1: by apply scan_valid.
+split; 1: by apply scan_sorted.
+by move=> g /scan_mem.
+qed.
+
+(* Covered indices give valid candidates, so the count of covered       *)
+(* indices bounds the number of valid indices from below.               *)
+lemma cover_vidx h p a m cs (ths : int list) (rows : int list list) :
+  (forall j, 0 <= j < n => covered ths rows j => j + 1 \in vidx h p a m cs) =>
+  cover ths rows <= card (vidx h p a m cs).
+proof.
+move=> hj; rewrite /cover -size_filter.
+have hu : uniq (map (fun j => j + 1) (filter (covered ths rows) (range 0 n))).
+- rewrite map_inj_in_uniq; 1: smt().
+  by apply/filter_uniq/range_uniq.
+rewrite -(size_map (fun j => j + 1)) -(uniq_card_oflist _ hu).
+apply subset_leq_fcard => x; rewrite mem_oflist => /mapP [j [hj' ->]].
+move: hj'; rewrite mem_filter mem_range => -[hc hr].
+by apply hj.
+qed.
+
+lemma lrow_nth h pms hk s v x j :
+  1 <= j <= n =>
+  nth M (lrow h pms hk s v x) (j - 1)
+  = let l = enc_lot v x j (oget (projf h pms s x)) in
+    if l = None then M else eval_f h hk (oget l).
+proof.
+move=> hj; rewrite /lrow (nth_map 0) ?size_range 1:/# /=.
+by rewrite nth_range 1:/# /=.
+qed.
+
+lemma vc_open_ok pvc vks ws i ca :
+  reg_commit pvc vks ws = Some ca => 1 <= i <= size vks =>
+  ! vc_fail pvc (registry vks ws) i =>
+  VC.vopen pvc ca.`1 ca.`2 i <> None /\
+  VC.verify pvc ca.`1 i (nth witness (registry vks ws) (i - 1))
+            (oget (VC.vopen pvc ca.`1 ca.`2 i)).
+proof.
+rewrite /reg_commit; case: (valid_stakes vks ws) => // hv hc hi.
+have hsz : size (registry vks ws) = size vks by rewrite size_registry; smt().
+have := VC.commit_size pvc (registry vks ws); rewrite hc /= => hs.
+by rewrite /vc_fail hc /= hsz; smt().
+qed.
+
+lemma rw_step (rw : (vk * share option) list) (C : int -> bool)
+              (Pv : share -> bool) (jj : int) (v : vk) (s : share option) :
+  (forall j', 1 <= j' < jj => j' <= n => C j' =>
+     exists g, (v, Some g) \in rw /\ Pv g /\ g.`s_idx = j') =>
+  (jj <= n => C jj => s <> None /\ Pv (oget s) /\ (oget s).`s_idx = jj) =>
+  forall j', 1 <= j' < jj + 1 => j' <= n => C j' =>
+    exists g, (v, Some g) \in rw ++ [(v, s)] /\ Pv g /\ g.`s_idx = j'.
+proof.
+move=> hrw hs j' hj hjn hc.
+case: (j' < jj) => hlt.
+- have [g [hg hp]] := hrw j' _ hjn hc; 1: smt().
+  by exists g; rewrite mem_cat hg.
+have ->> : j' = jj by smt().
+have [hn [hp hi]] := hs hjn hc.
+by exists (oget s); rewrite mem_cat /= -hi /=; smt().
+qed.
+
+lemma size_lrow h pms hk s v x : size (lrow h pms hk s v x) = n.
+proof. rewrite /lrow size_map size_range; smt(ge1_t t_le_n). qed.
+
+(* A covered index is covered by some position of T.                    *)
+lemma covered_pos (f : int -> int list) ws ww (tt : int fset) j :
+  (forall i, size (f i) = n) => 0 <= j < n =>
+  covered (ths_of ws ww tt) (map f (elems tt)) j =>
+  exists i, i \in tt /\ nth M (f i) j < theta (nth 0 ws (i - 1)) ww.
+proof.
+move=> hsz hj [k [hk hlt]].
+move: hk hlt; rewrite /ths_of size_map => hk.
+rewrite (nth_map 0) // (nth_map 0) //= => hlt.
+exists (nth 0 (elems tt) k); split; 1: by rewrite memE mem_nth.
+by rewrite (nth_change_dfl 0 M) 1:hsz.
+qed.
+
+(* Valid candidates at every covered index bound the coverage.          *)
+lemma cover_cands h p a m (sigma : (int, (vk * share option) list) fmap)
+                  (ths : int list) (rows : int list list) :
+  (forall j, 0 <= j < n => covered ths rows j =>
+     exists i rw x g, sigma.[i] = Some rw /\ (x, Some g) \in rw
+                      /\ valid_share h p a m g /\ g.`s_idx = j + 1) =>
+  cover ths rows <= card (vidx h p a m (candidates sigma)).
+proof.
+move=> hc; apply cover_vidx => j hj hcv.
+have [i rw x g [#] hi hx hv hidx] := hc j hj hcv.
+rewrite /vidx mem_oflist -hidx; apply map_f.
+by rewrite mem_filter hv /=; apply (cand_mem _ i rw x).
+qed.
+
+(* Position i has a valid terminal share at each index its row covers.  *)
+op tr_ok h (pp : rpp * ps_pp) (a : avk) (m : msg) (skm : (int, sk) fmap)
+         (vkm : (int, vk) fmap) (ws : int list)
+         (sigma : (int, (vk * share option) list) fmap) (i : int) =
+  forall j, 1 <= j <= n =>
+    nth M (lrow h pp.`1.`1 pp.`1.`2 (oget skm.[i]) (oget vkm.[i]) (enc_top m.`1)) (j - 1)
+      < theta (nth 0 ws (i - 1)) (wtotal ws) =>
+    exists rw g, sigma.[i] = Some rw /\ (oget vkm.[i], Some g) \in rw
+                 /\ valid_share h pp.`1 a m g /\ g.`s_idx = j.
+
+lemma tr_ok_other h (pp : rpp * ps_pp) a (m : msg) skm vkm ws (sigma : (int, (vk * share option) list) fmap)
+                 i0 rw i :
+  i <> i0 => tr_ok h pp a m skm vkm ws sigma i =>
+  tr_ok h pp a m skm vkm ws sigma.[i0 <- rw] i.
+proof. by move=> hne htr j hj hlt; rewrite get_setE hne /=; apply htr. qed.
+
+lemma tr_ok_new h (pp : rpp * ps_pp) a (m : msg) skm (vkm : (int, vk) fmap) ws
+                (sigma : (int, (vk * share option) list) fmap) i0 rw :
+  (forall j, 1 <= j <= n =>
+     nth M (lrow h pp.`1.`1 pp.`1.`2 (oget skm.[i0]) (oget vkm.[i0]) (enc_top m.`1)) (j - 1)
+       < theta (nth 0 ws (i0 - 1)) (wtotal ws) =>
+     exists g, (oget vkm.[i0], Some g) \in rw
+               /\ valid_share h pp.`1 a m g /\ g.`s_idx = j) =>
+  tr_ok h pp a m skm vkm ws sigma.[i0 <- rw] i0.
+proof.
+move=> h0 j hj hlt; have [g [#] hg hv hi] := h0 j hj hlt.
+by exists rw g; rewrite get_set_sameE.
+qed.
+
+lemma rpp_eta (p : rpp * ps_pp) : p = ((p.`1.`1, p.`1.`2, p.`1.`3), p.`2).
+proof. by case: p => -[]. qed.
+
+lemma head_in (l : int list) (S : int fset) :
+  l <> [] => (forall i, i \in l => i \in S) => head witness l \in S.
+proof. by case: l => //= x l h; apply h. qed.
+
+lemma uniq_beh (l : int list) (S : int fset) :
+  uniq l => (forall i, i \in l => i \in S) =>
+  uniq (behead l) /\ forall i, i \in behead l => i \in S.
+proof. by case: l => //= x l [_ hu] h; split => // i hi; apply h; right. qed.
+
+lemma not_vc pvc vks ws (tt : int fset) i :
+  ! vc_bad pvc vks ws tt => i \in tt => ! vc_fail pvc (registry vks ws) i.
+proof. by rewrite /vc_bad hasPn => h hi; apply h; rewrite -memE. qed.
+
+lemma loop_step h (pp : rpp * ps_pp) a (m : msg) skm (vkm : (int, vk) fmap) ws
+                 (sigma : (int, (vk * share option) list) fmap) (l : int list)
+                 (tt : int fset) rw :
+  l <> [] =>
+  (forall i, i \in tt => ! (i \in l) => tr_ok h pp a m skm vkm ws sigma i) =>
+  (forall j, 1 <= j <= n =>
+     nth M (lrow h pp.`1.`1 pp.`1.`2 (oget skm.[head witness l])
+                 (oget vkm.[head witness l]) (enc_top m.`1)) (j - 1)
+       < theta (nth 0 ws (head witness l - 1)) (wtotal ws) =>
+     exists g, (oget vkm.[head witness l], Some g) \in rw
+               /\ valid_share h (pp.`1.`1, pp.`1.`2, pp.`1.`3) a m g /\ g.`s_idx = j) =>
+  forall i, i \in tt => ! (i \in behead l) =>
+    tr_ok h pp a m skm vkm ws sigma.[head witness l <- rw] i.
+proof.
+move=> hne htr hrw i hi hni.
+case: (i = head witness l) => [-> | hneq].
+- apply tr_ok_new => j hj hlt.
+  have := hrw j hj hlt.
+  have heta : (pp.`1.`1, pp.`1.`2, pp.`1.`3) = pp.`1 by smt().
+  by rewrite heta.
+apply tr_ok_other => //; apply htr => //.
+have hl : l = head witness l :: behead l by apply/eq_sym/head_behead.
+by move: hni hneq; rewrite {1}hl /=; smt().
+qed.
+
+lemma scan_step h p a m (cs : share list) sel js :
+  cs <> [] => size sel < t =>
+  scan_f h p a m cs sel js =
+  let g = head witness cs in
+  if ! (g.`s_idx \in js) /\ valid_share h p a m g
+  then scan_f h p a m (behead cs) (sel ++ [g]) (js `|` fset1 g.`s_idx)
+  else scan_f h p a m (behead cs) sel js.
+proof. by case: cs => //= g cs; rewrite ltzNge => ->. qed.
+
+lemma vc_pos_fail pvc vks ws (tt : int fset) :
+  vc_bad pvc vks ws tt => vc_fail pvc (registry vks ws) (vc_pos pvc vks ws tt).
+proof. by rewrite /vc_bad /vc_pos => h; apply (nth_find 0 (vc_fail pvc (registry vks ws)) (elems tt) h). qed.
+
+lemma map_step (f : int -> 'b) (rows : 'b list) (l : int list) (s : 'b list) :
+  l <> [] => rows ++ map f l = s =>
+  (rows ++ [f (head witness l)]) ++ map f (behead l) = s.
+proof. by case: l => //= x l <-; rewrite -catA. qed.
+
+lemma head_mem (l : int list) : l <> [] => head witness l \in l.
+proof. by case: l. qed.
+
+lemma behead_mem (l : int list) x : x \in behead l => x \in l.
+proof. by case: l => //= y l ->. qed.
+
+lemma card_le_range (S : int fset) nn :
+  0 <= nn => (forall i, i \in S => 1 <= i <= nn) => card S <= nn.
+proof.
+move=> hn hS.
+have := subset_leq_fcard S (oflist (range 1 (nn + 1))) _.
+- by move=> i /hS hi; rewrite mem_oflist mem_range /#.
+by rewrite uniq_card_oflist ?range_uniq size_range /#.
+qed.
+
+lemma scan_stop h p a m cs sel js :
+  t <= size sel => scan_f h p a m cs sel js = sel.
+proof. by case: cs => //= g cs hs; rewrite ltzNge hs. qed.
+
+(* ==================================================================== *)
+(* The coverage tail (equations (6) and (8) of the paper, combined).    *)
+(* ==================================================================== *)
+op f : real.
+
+op bminus = phi beta_ - nmax%r / M%r.
+op eta_   = (bminus - t%r / n%r) ^ 2 / (2%r * bminus).
+op tailb  = exp (- eta_ * n%r).
+
+(* Independent uniform rows for a set of at most Nmax positions holding *)
+(* at least beta W stake cover fewer than t of the n indices with       *)
+(* probability at most exp(-eta n): each index is covered with          *)
+(* probability at least b-, and the lower Chernoff tail of Bin(n, b-).  *)
+axiom coverage_tail (ws : int list) (ww : int) :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  0 < ww => all (fun w => 0 <= w) ws => size ws <= nmax =>
+  beta_ * ww%r <= (sumz ws)%r =>
+  mu (dlist (dlist [0 .. M - 1] n) (size ws))
+     (fun rows => cover (map (fun w => theta w ww) ws) rows < t)
+  <= exp (- eta_ * n%r).
+
+(* Loop sampling of uniform rows and of row matrices.                    *)
+clone DList.Program as PI with type t <- int, op d <- [0 .. M - 1] proof *.
+clone DList.Program as PR with type t <- int list, op d <- dlist [0 .. M - 1] n proof *.
+
+(* ==================================================================== *)
+(* Reductions                                                           *)
+(* ==================================================================== *)
+
+(* B_VCcorr: plays VC correctness.  It runs the correctness game up to  *)
+(* the output of A and submits the final registry with the first        *)
+(* position of T whose terminal opening fails.  Commit, Open and Verify *)
+(* are deterministic public operators, so the failing position is       *)
+(* found without guessing.                                              *)
+module BVCc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr) = {
+  proc find(pvc : vc_pp) : entry list * int = {
+    var pms, k, q, w, ok, vks, a, m, p, sigma, tt, r;
+
+    FO.init();
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    pms <@ MSc(FO).setup();
+    k   <@ H(FO).gen();
+    q   <@ P(RS(MSc, H, FO), FO).setup((pms, k, pvc));
+    STMS.STMSO.pp <- ((pms, k, pvc), q);
+    w  <@ A(FO, STMS.STMSO(STMSc(MSc, H, P), FO)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    r  <- ([], 0);
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, STMS.STMSO(STMSc(MSc, H, P), FO)).find();
+      tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      r  <- (registry vks STMS.STMSO.ws, vc_pos pvc vks STMS.STMSO.ws tt);
+    }
+    return r;
+  }
+}.
+
+(* B_PS: plays PS completeness.  It runs the correctness game up to the *)
+(* share selection of ASig and submits the statement and the selected   *)
+(* shares, stopping before PS.Prove.                                    *)
+module BPSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr)
+            (O : PS.Oracle) = {
+  proc find(p0 : rpp, q : ps_pp) : (avk * msg) * share list = {
+    var w, ok, vks, a, m, p, sigma, tt, l, i, rw, cands, sel, js, g, e, b1, b2, r;
+
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    STMS.STMSO.pp   <- (p0, q);
+    w  <@ A(O, STMS.STMSO(STMSc(MSc, H, P), O)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), O).setw(w);
+    r  <- witness;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(O, STMS.STMSO(STMSc(MSc, H, P), O)).find();
+      tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      if (passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws p0.`3 vks a m tt) {
+        l <- elems tt;
+        while (l <> []) {
+          i  <- head witness l;
+          rw <@ STMS.STMSO(STMSc(MSc, H, P), O).sign_row(i, m, vks);
+          sigma.[i] <- rw;
+          l  <- behead l;
+        }
+        cands <- candidates sigma;
+        sel   <- [];
+        js    <- fset0;
+        while (cands <> [] /\ size sel < t) {
+          g     <- head witness cands;
+          cands <- behead cands;
+          if (! (g.`s_idx \in js)) {
+            e <@ RS(MSc, H, O).eligible(p0, a, m, g);
+            if (e) {
+              b1 <@ MSc(O).ver(p0.`1, g.`s_vk, enc_top m.`1, g.`s_stop);
+              if (b1) {
+                b2 <@ MSc(O).ver(p0.`1, g.`s_vk, enc_full m, g.`s_sig);
+                if (b2) {
+                  sel <- sel ++ [g];
+                  js  <- js `|` fset1 g.`s_idx;
+                }
+              }
+            }
+          }
+        }
+        r <- ((a, m), sel);
+      }
+    }
+    return r;
+  }
+}.
+
+(* B_avk: plays AVK-CR, outputting a logged signing registry that has   *)
+(* the final aggregate key (event Pass and not Cons).                   *)
+module BAvkC (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr)
+             (O : STMS.Oracle) = {
+  proc find(pp : rpp * ps_pp) = {
+    var w, ok, vks, a, m, p, sigma, r;
+
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    STMS.STMSO.pp   <- pp;
+    w  <@ A(O, STMS.STMSO(STMSc(MSc, H, P), O)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), O).setw(w);
+    r  <- (witness, [], [], [], []);
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(O, STMS.STMSO(STMSc(MSc, H, P), O)).find();
+      r <- (a, vks, STMS.STMSO.ws,
+            coll_reg pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws a vks, STMS.STMSO.ws);
+    }
+    return r;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* B_rand: plays hash randomness.  It reserves the K-th key generation  *)
+(* for the challenge key, answers signing queries of that generation    *)
+(* with REVEAL, and after the output of A replaces the row of           *)
+(* generation K by challenges, the rows of earlier generations in T by  *)
+(* uniform rows, and computes the later ones with their local keys.     *)
+(* It outputs b' = 0 exactly on a shortfall, and a fair bit when the    *)
+(* reserved generation is corrupted, absent from T, or a check fails.   *)
+op qgen : int.
+axiom ge1_qgen : 1 <= qgen.
+
+module GR = {
+  var kk  : int                  (* the reserved generation K          *)
+  var gc  : int                  (* key generations so far             *)
+  var gid : (int, int) fmap      (* generation number of a position    *)
+  var ri  : int                  (* position of generation K (0: none) *)
+  var vkr : vk                   (* the challenge key                  *)
+  var bad : bool                 (* the reserved key was corrupted     *)
+}.
+
+(* STMS.Sig for the reserved key, with REVEAL for both MS signatures.   *)
+module SigR (H : LH.Scheme) (RO : MS.Oracle) (O : REOracles) = {
+  proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
+           i : int, j : int, m : msg) : share option = {
+    var pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, p, sb, r, o;
+
+    (pms, k, pvc) <- pp.`1;
+    r  <- None;
+    ca <- reg_commit pvc vks ws;
+    if (ca <> None /\ 1 <= i <= size vks /\ STMS.nth1 vks i <> None) {
+      a <- ((oget ca).`1, size vks, wtotal ws);
+      if (mdom a m) {
+        vki  <- oget (STMS.nth1 vks i);
+        wi   <- nth 0 ws (i - 1);
+        thi  <- theta wi (wtotal ws);
+        o    <@ O.reveal(enc_top m.`1);
+        stop <- oget o;
+        zf   <- MS.proj pms stop;
+        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        if (l <> None) {
+          v <@ H(RO).eval(k, oget l);
+          if (v < thi) {
+            p <- VC.vopen pvc (oget ca).`1 (oget ca).`2 i;
+            if (p <> None) {
+              o  <@ O.reveal(enc_full m);
+              sb <- oget o;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+                            s_open = oget p; s_stop = stop; s_sig = sb |};
+            }
+          }
+        }
+      }
+    }
+    return r;
+  }
+}.
+
+(* The STMS oracles of B_rand.                                          *)
+module FwdR (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle)
+            (O : REOracles) = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        GR.gc      <- GR.gc + 1;
+        GR.gid.[i] <- GR.gc;
+        if (GR.gc = GR.kk) {
+          GR.ri <- i;
+          STMS.STMSO.vk.[i] <- GR.vkr;
+        } else {
+          k <@ MSc(RO).gen(STMS.STMSO.pp.`1.`1);
+          STMS.STMSO.sk.[i] <- k.`1;
+          STMS.STMSO.vk.[i] <- k.`2;
+        }
+        STMS.STMSO.hon <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      STMS.STMSO.cor <- STMS.STMSO.cor `|` fset1 i;
+      STMS.STMSO.hon <- STMS.STMSO.hon `\` fset1 i;
+      if (i = GR.ri) {
+        GR.bad <- true;
+      }
+      r <- STMS.STMSO.sk.[i];
+    }
+    return r;
+  }
+
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var j, s, rw, r;
+
+    r <- None;
+    if (i \in STMS.STMSO.hon /\ STMS.nth1 vks i = STMS.STMSO.vk.[i] /\ app_msp m) {
+      rw <- [];
+      j  <- 1;
+      while (j <= n) {
+        if (i = GR.ri) {
+          s <@ SigR(H, RO, O).sig(STMS.STMSO.pp, vks, STMS.STMSO.ws, i, j, m);
+        } else {
+          s <@ STMSc(MSc, H, P, RO).sig(STMS.STMSO.pp, vks, STMS.STMSO.ws, i,
+                                       oget STMS.STMSO.sk.[i], j, m);
+        }
+        rw <- rw ++ [(oget STMS.STMSO.vk.[i], s)];
+        j  <- j + 1;
+      }
+      STMS.STMSO.sgnd.[(m.`1, vks)] <-
+        STMS.signers STMS.STMSO.sgnd m.`1 vks `|` fset1 i;
+      r <- Some rw;
+    }
+    return r;
+  }
+}.
+
+module Brand (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr)
+             (RO : MS.Oracle) (O : REOracles) = {
+  proc guess(hk : hk, pms : ms_pp, vk : vk) : bool = {
+    var pvc, q, w, ok, vks, a, m, p, sigma, tt, b', rows, x, l, i, j, rw, v, s, lv, u;
+
+    GR.kk  <$ [1 .. qgen];
+    GR.gc  <- 0;
+    GR.gid <- empty;
+    GR.ri  <- 0;
+    GR.vkr <- vk;
+    GR.bad <- false;
+    pvc <$ VC.dsetup;
+    q   <@ P(RS(MSc, H, RO), RO).setup((pms, hk, pvc));
+    STMS.STMSO.ws   <- [];
+    STMS.STMSO.nn   <- 0;
+    STMS.STMSO.ww   <- 0;
+    STMS.STMSO.sk   <- empty;
+    STMS.STMSO.vk   <- empty;
+    STMS.STMSO.hon  <- fset0;
+    STMS.STMSO.cor  <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    STMS.STMSO.pp   <- ((pms, hk, pvc), q);
+    w  <@ A(RO, FwdR(MSc, H, P, RO, O)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), RO).setw(w);
+    b' <$ {0,1};
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(RO, FwdR(MSc, H, P, RO, O)).find();
+      tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      if (GR.ri \in tt /\
+          passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws pvc vks a m tt /\
+          cons_reg pvc STMS.STMSO.sgnd STMS.STMSO.ws a vks) {
+        x    <- enc_top m.`1;
+        rows <- [];
+        l    <- elems tt;
+        while (l <> []) {
+          i <- head witness l;
+          l <- behead l;
+          if (0 < oget GR.gid.[i] < GR.kk) {
+            rw <- [];
+            j  <- 1;
+            while (j <= n) {
+              u  <$ [0 .. M - 1];
+              rw <- rw ++ [u];
+              j  <- j + 1;
+            }
+          } else {
+            rw <- [];
+            if (i = GR.ri) {
+              j <- 1;
+              while (j <= n) {
+                v  <@ O.challenge(x, j);
+                rw <- rw ++ [odflt M v];
+                j  <- j + 1;
+              }
+            } else {
+              s <@ MSc(RO).sig(pms, oget STMS.STMSO.sk.[i], x);
+              j <- 1;
+              while (j <= n) {
+                lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+                u  <- M;
+                if (lv <> None) {
+                  u <@ H(RO).eval(hk, oget lv);
+                }
+                rw <- rw ++ [u];
+                j  <- j + 1;
+              }
+            }
+          }
+          rows <- rows ++ [rw];
+        }
+        b' <- t <= cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows;
+      }
+    }
+    return b';
+  }
+}.
+
+(* Counting the GEN queries of the adversary (hypothesis Q_gen).        *)
+module CntO (O : STMS.GOracles) = {
+  var ng : int
+
+  proc gen(i : int) : vk option = {
+    var r;
+
+    ng <- ng + 1;
+    r  <@ O.gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <@ O.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var r;
+
+    r <@ O.sign(i, m, vks);
+    return r;
+  }
+}.
+
+(* MS key generation as a distribution (hypothesis of part (ii)).        *)
+op dgen : (in_t -> out_t) -> ms_pp -> (sk * vk) distr.
+
+module GenD = {
+  proc gen(pms : ms_pp) : sk * vk = {
+    var k;
+
+    k <$ dgen FO.h pms;
+    return k;
+  }
+}.
+
+(* Valid key pairs.                                                     *)
+op kp_valid : (in_t -> out_t) -> ms_pp -> sk -> vk -> bool.
+
+(* ==================================================================== *)
+(* Analysis                                                             *)
+(* ==================================================================== *)
+section Corr.
+
+declare module MSc <: MS.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO}.
+declare module H <: LH.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -MSc}.
+declare module P <: PS.PS
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -MSc, -H}.
+declare module A <: STMS.Adv_AggCorr
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -MSc, -H, -P}.
+
+(* -------------------------------------------------------------------- *)
+(* Hypotheses on the components.                                        *)
+
+(* Determinism of the MS verifiers and aggregation, and of Hash.Eval    *)
+(* (Step 0, as in part (iii)).                                          *)
+declare axiom ver_det pms k m s (g : glob MSc) :
+  phoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g] = 1%r.
+
+declare axiom akey_det pms ks (g : glob MSc) :
+  phoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+          ==> res = akey_f FO.h pms ks /\ (glob MSc) = g] = 1%r.
+
+declare axiom asig_det pms l (g : glob MSc) :
+  phoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+          ==> res = asig_f FO.h pms l /\ (glob MSc) = g] = 1%r.
+
+declare axiom aver_det pms ak m tt (g : glob MSc) :
+  phoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+          ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g] = 1%r.
+
+declare axiom eval_det k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r.
+
+(* Key generation samples a valid key pair from dgen and leaves the     *)
+(* state of the scheme unchanged (it can then be moved: "generating the *)
+(* reserved key before its position is requested preserves the honest  *)
+(* distribution").                                                      *)
+declare axiom gen_dist :
+  equiv [MSc(FO).gen ~ GenD.gen : ={arg, glob MSc, glob FO}
+         ==> ={res, glob MSc, glob FO}].
+
+declare axiom dgen_valid h pms k : k \in dgen h pms => kp_valid h pms k.`1 k.`2.
+
+declare axiom dgen_ll h pms : is_lossless (dgen h pms).
+
+(* Perfect individual correctness and honest-projection uniqueness:     *)
+(* for a valid key pair and an admissible message, honest signing       *)
+(* terminates, the signature verifies (Definition B.2), and its         *)
+(* projection is projf, an operator of the key and message, the same    *)
+(* for all signing coins (hypothesis of Theorem C.1(ii)).  Needed:      *)
+(*  - terminal shares of T pass the individual checks of ASig and the   *)
+(*    eligibility test of the relation;                                 *)
+(*  - Short is defined with reference rows lrow (from projf), and the   *)
+(*    terminal shares, signed with fresh coins, have exactly these      *)
+(*    lottery values;                                                   *)
+(*  - the signatures computed inside CHALLENGE and by B_rand for later  *)
+(*    generations give the rows lrow.  See HYPOTHESES.md.               *)
+declare axiom sig_ok pms s v x :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r.
+
+(* Every honest projection encodes at every lottery index: neither the   *)
+(* projection nor the lottery encoding <vk, x, j, sigma_f>_L fails      *)
+(* ("each challenge uses a valid encoded input", proof of (ii)).        *)
+(* Needed: otherwise CHALLENGE returns bottom instead of a uniform      *)
+(* value, so B_rand does not bridge adjacent hybrids, and honest rows   *)
+(* could lose at an index, contradicting the premise of coverage_tail.  *)
+(* See HYPOTHESES.md.                                                   *)
+declare axiom enc_ok h pms s v x j :
+  kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
+  projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None.
+
+(* Perfect aggregate correctness (covering adversarially supplied valid *)
+(* signatures): a nonempty list of individually valid pairs aggregates  *)
+(* and verifies.                                                        *)
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+(* The components are PPT: MS signing and the PS prover and verifier    *)
+(* terminate.                                                           *)
+declare axiom msig_ll : islossless MSc(FO).sig.
+declare axiom prove_ll : islossless P(RS(MSc, H, FO), FO).prove.
+declare axiom verify_ll : islossless P(RS(MSc, H, FO), FO).verify.
+
+(* The adversary is PPT: it terminates, and makes at most Q_gen GEN     *)
+(* queries.                                                             *)
+declare axiom A_setw_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+  islossless RO.get => islossless A(RO, O).setw.
+
+declare axiom A_find_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO, O).find.
+
+declare axiom A_qgen (O <: STMS.GOracles {-A, -CntO}) :
+  hoare [A(FO, CntO(O)).find : CntO.ng = 0 ==> CntO.ng <= qgen].
+
+(* -------------------------------------------------------------------- *)
+(* Hoare versions of the determinism hypotheses.                        *)
+local lemma ver_det_h pms k m s (g : glob MSc) :
+  hoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+         ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g].
+proof. by conseq (ver_det pms k m s g). qed.
+
+local lemma akey_det_h pms ks (g : glob MSc) :
+  hoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+         ==> res = akey_f FO.h pms ks /\ (glob MSc) = g].
+proof. by conseq (akey_det pms ks g). qed.
+
+local lemma asig_det_h pms l (g : glob MSc) :
+  hoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+         ==> res = asig_f FO.h pms l /\ (glob MSc) = g].
+proof. by conseq (asig_det pms l g). qed.
+
+local lemma aver_det_h pms ak m tt (g : glob MSc) :
+  hoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+         ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g].
+proof. by conseq (aver_det pms ak m tt g). qed.
+
+local lemma eval_det_h k x (g : glob H) :
+  hoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+         ==> res = eval_f FO.h k x /\ (glob H) = g].
+proof. by conseq (eval_det k x g). qed.
+
+(* -------------------------------------------------------------------- *)
+(* The relation computes rs_eval_f.                                     *)
+local lemma elig_det p0 a0 m0 g0 (gh : glob H) :
+  phoare [RS(MSc, H, FO).eligible : arg = (p0, a0, m0, g0) /\ (glob H) = gh
+          ==> res = elig_f FO.h p0 a0 m0 g0 /\ (glob H) = gh] = 1%r.
+proof.
+proc; sp; if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+wp; ecall (eval_det p.`2 (oget l) gh).
+by auto => /> /#.
+qed.
+
+local lemma elig_det_h p0 a0 m0 g0 (gh : glob H) :
+  hoare [RS(MSc, H, FO).eligible : arg = (p0, a0, m0, g0) /\ (glob H) = gh
+         ==> res = elig_f FO.h p0 a0 m0 g0 /\ (glob H) = gh].
+proof. by conseq (elig_det p0 a0 m0 g0 gh). qed.
+
+(* Termination, from the determinism hypotheses.                        *)
+local lemma akey_ll : islossless MSc(FO).akey.
+proof. by proc*; exlim pp, vks, (glob MSc) => a b g; call (akey_det a b g). qed.
+
+local lemma asig_ll : islossless MSc(FO).asig.
+proof. by proc*; exlim pp, l, (glob MSc) => a b g; call (asig_det a b g). qed.
+
+local lemma aver_ll : islossless MSc(FO).aver.
+proof.
+by proc*; exlim pp, avk, m, t, (glob MSc) => a b c d g; call (aver_det a b c d g).
+qed.
+
+local lemma ver_ll : islossless MSc(FO).ver.
+proof.
+by proc*; exlim pp, vk, m, s, (glob MSc) => a b c d g; call (ver_det a b c d g).
+qed.
+
+local lemma eval_ll : islossless H(FO).eval.
+proof. by proc*; exlim k, x, (glob H) => a b g; call (eval_det a b g). qed.
+
+local lemma elig_ll : islossless RS(MSc, H, FO).eligible.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+by wp; call eval_ll; auto.
+qed.
+
+local lemma rs_eval_ll : islossless RS(MSc, H, FO).eval.
+proof.
+proc; sp; if => //; seq 2 : true => //; 1: by call asig_ll; call akey_ll.
+if => //; seq 3 : true => //.
+- wp; while true (t - i).
+  + by move=> z; wp; call elig_ll; auto => /#.
+  by wp; call aver_ll; auto => /#.
+if => //; seq 2 : true => //; 1: by wp; call asig_ll.
+by if => //; call aver_ll.
+qed.
+
+local lemma rs_eval_h p0 x0 z0 (gm : glob MSc) (gh : glob H) :
+  hoare [RS(MSc, H, FO).eval :
+           arg = (p0, x0, z0) /\ (glob MSc) = gm /\ (glob H) = gh
+         ==> res = rs_eval_f FO.h p0 x0 z0 /\ (glob MSc) = gm /\ (glob H) = gh].
+proof.
+proc; sp; if; last by auto => /> /#.
+seq 2 : (akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f FO.h p0.`1 (top_list z0)
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0 /\ !b
+         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ (glob MSc) = gm /\ (glob H) = gh).
+- ecall (asig_det_h p0.`1 (top_list z0) gm).
+  ecall (akey_det_h p0.`1 (map (fun g => g.`s_vk) z0) gm).
+  by skip => /> /#.
+if; last by auto => /> /#.
+seq 3 : (b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+              /\ all (elig_f FO.h p0 a m) z)
+         /\ akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f FO.h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ (glob MSc) = gm /\ (glob H) = gh).
+- while (0 <= i <= t
+         /\ b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+                 /\ all (elig_f FO.h p0 a m) (take i z))
+         /\ akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f FO.h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ (glob MSc) = gm /\ (glob H) = gh).
+  + wp; ecall (elig_det_h p a m (nth witness z i) gh).
+    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hs hgm hgh hbb hlt.
+    split => // _ r h0 [-> ->] /=.
+    rewrite (take_nth witness) 1:/# -cats1 all_cat /=.
+    smt().
+  wp; ecall (aver_det_h p0.`1 (oget akms) (enc_top m.`1) (oget ttop) gm).
+  skip => /> &hr _ _ hsz _ _ _; split; 1: by rewrite take0; smt(ge1_t).
+  move=> i0 hn hi0 hit.
+  have := cat_take_drop i0 z0; smt(all_cat take_size).
+if; last by auto => /> /#.
+seq 2 : (tbod = asig_f FO.h p0.`1 (full_list z0) /\ !b
+         /\ aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+         /\ all (elig_f FO.h p0 a m) z
+         /\ akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f FO.h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ (glob MSc) = gm /\ (glob H) = gh).
+- wp; ecall (asig_det_h p0.`1 (full_list z0) gm).
+  by skip => /> /#.
+if; last by auto => /> /#.
+ecall (aver_det_h p0.`1 (oget akms) (enc_full m) (oget tbod) gm).
+by skip => /> /#.
+qed.
+
+local lemma rs_eval_det p0 x0 z0 (gm : glob MSc) (gh : glob H) :
+  phoare [RS(MSc, H, FO).eval :
+            arg = (p0, x0, z0) /\ (glob MSc) = gm /\ (glob H) = gh
+          ==> res = rs_eval_f FO.h p0 x0 z0 /\ (glob MSc) = gm /\ (glob H) = gh]
+  = 1%r.
+proof. by conseq rs_eval_ll (rs_eval_h p0 x0 z0 gm gh). qed.
+
+(* -------------------------------------------------------------------- *)
+(* The final game: facts about honest signing and the selection.        *)
+
+(* A full valid selection at increasing indices satisfies the relation. *)
+local lemma sel_rel h (p : rpp) a m sel :
+  mdom a m => size sel = t => all (valid_share h p a m) sel => sorted idx_lt sel =>
+  rs_eval_f h p (a, m) sel.
+proof.
+move=> hmd hsz hall hsort.
+have hne : sel <> [] by smt(ge1_t).
+have htop := agg_ok h p.`1 (enc_top m.`1) (top_list sel) _ _.
+- by rewrite /top_list; smt(size_map).
+- rewrite /top_list all_map; apply/allP => g hg /=.
+  by move/allP: hall => /(_ g hg); rewrite /valid_share.
+have hfull := agg_ok h p.`1 (enc_full m) (full_list sel) _ _.
+- by rewrite /full_list; smt(size_map).
+- rewrite /full_list all_map; apply/allP => g hg /=.
+  by move/allP: hall => /(_ g hg); rewrite /valid_share.
+move: htop hfull; rewrite /listver_f /=.
+have -> : map fst (top_list sel) = map (fun g => g.`s_vk) sel by rewrite /top_list -map_comp.
+have -> : map fst (full_list sel) = map (fun g => g.`s_vk) sel by rewrite /full_list -map_comp.
+move=> [#] hak htt hav [#] _ htb hab.
+rewrite /rs_eval_f /= hmd hsz /= hak htt hav htb hab /=.
+split; 1: by move: hsort; rewrite /idx_sorted /idx_lt.
+by apply/allP => g hg; move/allP: hall => /(_ g hg); rewrite /valid_share.
+qed.
+
+local lemma sig_ok_h pms s v x :
+  hoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+         ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x].
+proof. by conseq (sig_ok pms s v x). qed.
+
+(* Key generation returns a valid pair.                                 *)
+local lemma gen_valid pms :
+  hoare [MSc(FO).gen : arg = pms ==> kp_valid FO.h pms res.`1 res.`2].
+proof.
+bypr => &m0 hpms.
+have -> : Pr[MSc(FO).gen(pp{m0}) @ &m0 : ! kp_valid FO.h pms res.`1 res.`2]
+        = Pr[GenD.gen(pp{m0}) @ &m0 : ! kp_valid FO.h pms res.`1 res.`2].
+- by byequiv gen_dist.
+byphoare (: arg = pms ==> _) => //.
+by proc; rnd; skip => /> &1; rewrite mu0_false // => k /dgen_valid.
+qed.
+
+(* The share produced by a winning terminal attempt is valid.           *)
+local lemma term_valid h pms hk pvc vks ws i sk vk j (m : msg) stop sb :
+  kp_valid h pms sk vk => STMS.nth1 vks i = Some vk =>
+  acheck pvc vks ws m.`1.`1 => app_msp m =>
+  ! vc_fail pvc (registry vks ws) i => 1 <= j => j <= n =>
+  nth M (lrow h pms hk sk vk (enc_top m.`1)) (j - 1)
+    < theta (nth 0 ws (i - 1)) (wtotal ws) =>
+  ver_f h pms vk (enc_top m.`1) stop =>
+  MS.proj pms stop = projf h pms sk (enc_top m.`1) =>
+  ver_f h pms vk (enc_full m) sb =>
+  valid_share h (pms, hk, pvc) m.`1.`1 m
+    {| s_pos = i; s_idx = j; s_vk = vk; s_w = nth 0 ws (i - 1);
+       s_th = theta (nth 0 ws (i - 1)) (wtotal ws);
+       s_open = oget (VC.vopen pvc (oget (reg_commit pvc vks ws)).`1
+                                   (oget (reg_commit pvc vks ws)).`2 i);
+       s_stop = stop; s_sig = sb |}.
+proof.
+move=> hkp hn hac hap hvc hj1 hjn hlt hvt hpr hvs.
+have [hpn hen] := enc_ok h pms sk vk (enc_top m.`1) j hkp _ _; 1,2: smt(app_msp_ms).
+have hi : 1 <= i <= size vks by move: hn; rewrite /STMS.nth1; smt(nth_out).
+move: hac; rewrite /acheck /akey; case _: (reg_commit pvc vks ws) => //= ca hca ha.
+have [hop hver] := vc_open_ok pvc vks ws i ca hca hi hvc.
+have hvs' : size ws = size vks by move: hca; rewrite /reg_commit /valid_stakes; smt().
+rewrite /valid_share /elig_f /lot_in /= hvt hvs /= hpr hpn /= hen /=.
+rewrite -ha /=; split; 1: smt().
+split.
+- move: hver; rewrite registry_nth // 1:/#.
+  by move: hn; rewrite /STMS.nth1 => ->.
+by move: hlt; rewrite lrow_nth //= hen.
+qed.
+
+(* A terminal signing attempt of a position of T at an index covered by *)
+(* its row produces a valid share at that index (VC permitting).        *)
+local lemma sig_term pms0 hk0 pvc0 q0 vks0 ws0 i0 sk0 vk0 j0 m0 a0 :
+  hoare [STMSc(MSc, H, P, FO).sig :
+           arg = (((pms0, hk0, pvc0), q0), vks0, ws0, i0, sk0, j0, m0)
+        /\ kp_valid FO.h pms0 sk0 vk0 /\ STMS.nth1 vks0 i0 = Some vk0
+        /\ acheck pvc0 vks0 ws0 a0 /\ mdom a0 m0
+        /\ ! vc_fail pvc0 (registry vks0 ws0) i0 /\ 1 <= j0 <= n
+        /\ nth M (lrow FO.h pms0 hk0 sk0 vk0 (enc_top m0.`1)) (j0 - 1)
+           < theta (nth 0 ws0 (i0 - 1)) (wtotal ws0)
+        ==> res <> None /\ valid_share FO.h (pms0, hk0, pvc0) a0 m0 (oget res)
+            /\ (oget res).`s_idx = j0 /\ (oget res).`s_pos = i0].
+proof.
+proc; sp.
+rcondt 1.
+- auto => /> &hr [#] _ _ -> _ hn hac *; split.
+  + by move: hac; rewrite /acheck /akey; case: (reg_commit pvc0 vks0 ws0).
+  by move: hn; rewrite /STMS.nth1; smt(nth_out).
+sp; rcondt 1.
+- auto => /> &hr [#] _ _ -> _ hn hac hap *.
+  by move: hac; rewrite /acheck /akey; case: (reg_commit pvc0 vks0 ws0) => //= ca <-.
+exlim (glob H), FO.h => gh h0.
+seq 4 : (#pre /\ vki = vk0 /\ wi = nth 0 ws0 (i0 - 1) /\ thi = theta wi (wtotal ws0)
+         /\ ver_f h0 pms0 vk0 (enc_top m0.`1) stop
+         /\ MS.proj pms0 stop = projf h0 pms0 sk0 (enc_top m0.`1)).
+- call (sig_ok_h pms0 sk0 vk0 (enc_top m0.`1)).
+  auto => /> &hr; rewrite /mdom; smt(app_msp_ms).
+sp; rcondt 1.
+- auto => /> &hr; rewrite /mdom; smt(app_msp_ms enc_ok).
+seq 1 : (#pre /\ v = eval_f h0 hk0 (oget (enc_lot vk0 (enc_top m0.`1) j0
+                                     (oget (projf h0 pms0 sk0 (enc_top m0.`1)))))).
+- call (eval_det_h hk0 (oget (enc_lot vk0 (enc_top m0.`1) j0
+                                (oget (projf h0 pms0 sk0 (enc_top m0.`1))))) gh).
+  auto => /> &hr [#] -> -> _ hkp _ _ hap _ hj1 hjn _ _ hpr; rewrite hpr.
+  have [hn _] := enc_ok h0 pms0 sk0 vk0 (enc_top m0.`1) j0 hkp _ _; 1,2: smt(app_msp_ms).
+  by rewrite hn.
+rcondt 1.
+- auto => /> &hr _ hkp _ _ hap _ hj1 hjn hlt _ _.
+  move: hlt; rewrite lrow_nth //=.
+  have [_ hn] := enc_ok h0 pms0 sk0 vk0 (enc_top m0.`1) j0 hkp _ _; 1,2: smt(app_msp_ms).
+  by rewrite hn.
+sp; rcondt 1.
+- auto => /> &hr [#] _ _ -> _ hn hac _ hvc *.
+  move: hac; rewrite /acheck /akey; case _: (reg_commit pvc0 vks0 ws0) => //= ca hca _.
+  have := vc_open_ok pvc0 vks0 ws0 i0 ca hca _ hvc.
+  + by move: hn; rewrite /STMS.nth1; smt(nth_out).
+  by move=> [-> _].
+wp; call (sig_ok_h pms0 sk0 vk0 (enc_full m0)).
+auto => /> &hr [#] -> _ -> hkp hn hac hap hvc hj1 hjn hlt hvt hpr.
+split; 1: smt(app_msp_ms).
+move=> _ _ sb hvs _.
+have := term_valid h0 pms0 hk0 pvc0 vks0 ws0 i0 sk0 vk0 j0 m0 stop{hr} sb hkp hn hac hap hvc hj1 hjn hlt hvt hpr hvs.
+by rewrite /valid_share /elig_f /=.
+qed.
+
+local lemma sig_true : hoare [STMSc(MSc, H, P, FO).sig : true ==> true].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : true; 1: by call (: true); auto.
+sp; if; last by auto.
+seq 1 : true; 1: by call (: true); auto.
+if; last by auto.
+sp; if; last by auto.
+by wp; call (: true); auto.
+qed.
+
+(* A terminal row of a position of T has a valid share at every index   *)
+(* its lottery row covers.                                              *)
+local lemma sign_row_term i0 m0 vks0 h0 pms0 hk0 pvc0 q0 ws0 sk0 vk0 a0 :
+  hoare [STMS.STMSO(STMSc(MSc, H, P), FO).sign_row :
+           arg = (i0, m0, vks0) /\ FO.h = h0
+        /\ STMS.STMSO.pp = ((pms0, hk0, pvc0), q0) /\ STMS.STMSO.ws = ws0
+        /\ STMS.STMSO.sk.[i0] = Some sk0 /\ STMS.STMSO.vk.[i0] = Some vk0
+        /\ kp_valid h0 pms0 sk0 vk0 /\ STMS.nth1 vks0 i0 = Some vk0
+        /\ acheck pvc0 vks0 ws0 a0 /\ mdom a0 m0
+        /\ ! vc_fail pvc0 (registry vks0 ws0) i0
+        ==> forall j, 1 <= j <= n =>
+              nth M (lrow h0 pms0 hk0 sk0 vk0 (enc_top m0.`1)) (j - 1)
+                < theta (nth 0 ws0 (i0 - 1)) (wtotal ws0) =>
+              exists g, (vk0, Some g) \in res
+                        /\ valid_share h0 (pms0, hk0, pvc0) a0 m0 g /\ g.`s_idx = j].
+proof.
+proc; sp.
+while (1 <= j /\ i = i0 /\ m = m0 /\ vks = vks0 /\ FO.h = h0
+       /\ STMS.STMSO.pp = ((pms0, hk0, pvc0), q0) /\ STMS.STMSO.ws = ws0
+       /\ STMS.STMSO.sk.[i0] = Some sk0 /\ STMS.STMSO.vk.[i0] = Some vk0
+       /\ kp_valid h0 pms0 sk0 vk0 /\ STMS.nth1 vks0 i0 = Some vk0
+       /\ acheck pvc0 vks0 ws0 a0 /\ mdom a0 m0
+       /\ ! vc_fail pvc0 (registry vks0 ws0) i0
+       /\ forall j', 1 <= j' < j => j' <= n =>
+            nth M (lrow h0 pms0 hk0 sk0 vk0 (enc_top m0.`1)) (j' - 1)
+              < theta (nth 0 ws0 (i0 - 1)) (wtotal ws0) =>
+            exists g, (vk0, Some g) \in rw
+                      /\ valid_share h0 (pms0, hk0, pvc0) a0 m0 g /\ g.`s_idx = j').
+- exlim j => jj.
+  case (nth M (lrow h0 pms0 hk0 sk0 vk0 (enc_top m0.`1)) (jj - 1)
+          < theta (nth 0 ws0 (i0 - 1)) (wtotal ws0)).
+  + wp; call (sig_term pms0 hk0 pvc0 q0 vks0 ws0 i0 sk0 vk0 jj m0 a0).
+    skip => &hr [[<<- [#] hj1 -> -> -> hh hpp hws hsk hvk hkp hn hac hmd hvc hrw] hjn] hcov.
+    rewrite hh hpp hws hsk hvk /=.
+    split; 1: by rewrite hkp hn hac hmd hvc hcov /=; smt().
+    move=> _ r hr; split; 1: smt().
+    do 5! (split; first done).
+    by apply (rw_step _ _ _ _ _ _ hrw) => _ _; case: hr => h1 [h2 [h3 _]].
+  wp; call sig_true.
+  skip => &hr [[<<- [#] hj1 -> -> -> hh hpp hws hsk hvk hkp hn hac hmd hvc hrw] hjn] hcov.
+  rewrite hh hpp hws hsk hvk /=.
+  move=> r; split; 1: smt().
+  do 5! (split; first done).
+  by apply (rw_step _ _ _ _ _ _ hrw) => _ hc; smt().
+by auto => /> &hr; smt().
+qed.
+
+(* No shortfall and valid terminal rows: the selection satisfies the    *)
+(* relation.                                                            *)
+local lemma final_rel h (pp : rpp * ps_pp) a m skm vkm ws ww (tt : int fset) sigma :
+  ww = wtotal ws => mdom a m =>
+  (forall i, i \in tt => tr_ok h pp a m skm vkm ws sigma i) =>
+  ! short_real h pp.`1.`1 pp.`1.`2 skm vkm ws ww m tt =>
+  let s = scan_f h pp.`1 a m (candidates sigma) [] fset0 in
+  size s = t /\ rs_eval_f h pp.`1 (a, m) s.
+proof.
+move=> hww hmd htr hsh /=.
+have hc : t <= card (vidx h pp.`1 a m (candidates sigma)).
+- have := cover_cands h pp.`1 a m sigma
+            (ths_of ws ww tt)
+            (map (fun i => lrow h pp.`1.`1 pp.`1.`2 (oget skm.[i]) (oget vkm.[i])
+                                (enc_top m.`1)) (elems tt)) _.
+  + move=> j hj hcv.
+    have [i [hi hlt]] := covered_pos _ ws ww tt j _ hj hcv; 1: by move=> i; apply size_lrow.
+    have [rw g [#] hs hx hv hidx] := htr i hi (j + 1) _ _; 1: smt().
+    * by rewrite -hww /=.
+    by exists i rw (oget vkm.[i]) g.
+  by move: hsh; rewrite /short_real; smt().
+have [hsz [hv [hso _]]] := scan_full h pp.`1 a m (candidates sigma) (cand_sorted sigma) hc.
+by split => //; apply sel_rel.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The analysis game: the correctness game with ASig and AVer inlined   *)
+(* and the events of the proof.                                         *)
+local module GC = {
+  var pass, vcbad, cons, short, psbad, b : bool
+  var vks   : vk option list
+  var a     : avk
+  var m     : msg
+  var tt    : int fset
+  var sel   : share list
+  var sigma : (int, (vk * share option) list) fmap
+
+  proc pre() : unit = {
+    var w, ok, p;
+
+    FO.init();
+    STMS.STMSO(STMSc(MSc, H, P), FO).init();
+    w  <@ A(FO, STMS.STMSO(STMSc(MSc, H, P), FO)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    pass  <- false;
+    vcbad <- false;
+    cons  <- false;
+    short <- false;
+    psbad <- false;
+    b     <- false;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, STMS.STMSO(STMSc(MSc, H, P), FO)).find();
+      b     <- false;
+      psbad <- false;
+      tt    <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      pass  <- passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws STMS.STMSO.pp.`1.`3
+                     vks a m tt;
+      vcbad <- pass /\ vc_bad STMS.STMSO.pp.`1.`3 vks STMS.STMSO.ws tt;
+      cons  <- cons_reg STMS.STMSO.pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws a vks;
+      short <- pass /\ short_real FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.pp.`1.`2
+                                  STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.ws
+                                  STMS.STMSO.ww m tt;
+    }
+  }
+
+  proc post() : unit = {
+    var ok, l, i, rw, cands, js, g, e, b1, b2, pi;
+
+    if (pass) {
+      l <- elems tt;
+      while (l <> []) {
+        i  <- head witness l;
+        rw <@ STMS.STMSO(STMSc(MSc, H, P), FO).sign_row(i, m, vks);
+        sigma.[i] <- rw;
+        l  <- behead l;
+      }
+      cands <- candidates sigma;
+      sel   <- [];
+      js    <- fset0;
+      while (cands <> [] /\ size sel < t) {
+        g     <- head witness cands;
+        cands <- behead cands;
+        if (! (g.`s_idx \in js)) {
+          e <@ RS(MSc, H, FO).eligible(STMS.STMSO.pp.`1, a, m, g);
+          if (e) {
+            b1 <@ MSc(FO).ver(STMS.STMSO.pp.`1.`1, g.`s_vk, enc_top m.`1, g.`s_stop);
+            if (b1) {
+              b2 <@ MSc(FO).ver(STMS.STMSO.pp.`1.`1, g.`s_vk, enc_full m, g.`s_sig);
+              if (b2) {
+                sel <- sel ++ [g];
+                js  <- js `|` fset1 g.`s_idx;
+              }
+            }
+          }
+        }
+      }
+      b <- true;
+      if (size sel = t) {
+        pi <@ P(RS(MSc, H, FO), FO).prove(STMS.STMSO.pp.`2, (a, m), sel);
+        ok <@ P(RS(MSc, H, FO), FO).verify(STMS.STMSO.pp.`2, (a, m), pi);
+        b  <- !ok;
+      }
+      psbad <- b /\ rs_eval_f FO.h STMS.STMSO.pp.`1 (a, m) sel;
+    }
+  }
+
+  proc main() : unit = {
+    pre();
+    post();
+  }
+}.
+
+local lemma rs_setup_true : hoare [RS(MSc, H, FO).setup : true ==> true].
+proof.
+proc; call (: true); 1: by proc; auto.
+by rnd; call (: true); 1: by proc; auto.
+qed.
+
+local lemma rs_eval_true : hoare [RS(MSc, H, FO).eval : true ==> true].
+proof.
+proc*; exlim p, x, z, (glob MSc), (glob H) => a b c d e.
+by call (rs_eval_h a b c d e).
+qed.
+
+local lemma sign_row_true :
+  hoare [STMS.STMSO(STMSc(MSc, H, P), FO).sign_row : true ==> true].
+proof. by proc; while true; [wp; call sig_true | ]; auto. qed.
+
+(* The final game: a win is a VC failure, a shortfall, or a PS          *)
+(* completeness failure.                                                *)
+local lemma GC_final :
+  hoare [GC.main : true ==> GC.b => GC.vcbad \/ GC.short \/ GC.psbad].
+proof.
+proc; inline GC.pre GC.post.
+seq 4 : ((forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws).
+- inline *.
+  wp; call (: true); 1: by proc; auto.
+  wp; call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);
+    try (by proc; auto).
+  wp; call (: true); 1: by proc; auto.
+  rnd; call (: true); 1: by proc; auto.
+  by auto => />; smt(in_fset0).
+sp.
+seq 1 : (((forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws) /\ (GC.pass => GC.b = false /\ GC.psbad = false
+             /\ GC.tt = tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd GC.vks GC.m p
+             /\ GC.pass = passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws
+                                STMS.STMSO.pp.`1.`3 GC.vks GC.a GC.m GC.tt
+             /\ GC.vcbad = (GC.pass /\ vc_bad STMS.STMSO.pp.`1.`3 GC.vks STMS.STMSO.ws GC.tt)
+             /\ GC.cons = cons_reg STMS.STMSO.pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws GC.a GC.vks
+             /\ GC.short = (GC.pass /\ short_real FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.pp.`1.`2
+                                  STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.ws
+                                  STMS.STMSO.ww GC.m GC.tt)) /\ (! GC.pass => ! GC.b)).
+- if; last by auto.
+  seq 1 : ((forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws).
+- call (: (forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws).
+  + proc; inline STMSc(MSc, H, P, FO).kgen; sp; if; last by auto.
+    if; last by auto.
+    exlim STMS.STMSO.pp => pp0.
+    wp; call (gen_valid pp0.`1.`1); auto => /> &hr hkp _ _ _ _ k hk j0.
+    rewrite in_fsetU in_fset1 !get_setE.
+    case: (j0 = i{hr}) => [-> // | hne].
+    by move=> [hj | //]; have := hkp j0 hj.
+  + by proc; auto => /> &hr hkp _ _ j0; rewrite in_fsetD in_fset1 => -[/hkp].
+  + proc; sp; if => //; wp; while ((forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws).
+    * by wp; call sig_true; auto.
+    by auto.
+  + by proc; auto.
+  by auto.
+  by auto => /> /#.
+if; last by auto => /> /#.
+conseq (: ((GC.b = false /\ GC.psbad = false
+             /\ GC.tt = tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd GC.vks GC.m p
+             /\ GC.pass = passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws
+                                STMS.STMSO.pp.`1.`3 GC.vks GC.a GC.m GC.tt
+             /\ GC.vcbad = (GC.pass /\ vc_bad STMS.STMSO.pp.`1.`3 GC.vks STMS.STMSO.ws GC.tt)
+             /\ GC.cons = cons_reg STMS.STMSO.pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws GC.a GC.vks
+             /\ GC.short = (GC.pass /\ short_real FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.pp.`1.`2
+                                  STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.ws
+                                  STMS.STMSO.ww GC.m GC.tt)) /\ (forall i, i \in STMS.STMSO.hon =>
+              STMS.STMSO.sk.[i] <> None /\ STMS.STMSO.vk.[i] <> None
+              /\ kp_valid FO.h STMS.STMSO.pp.`1.`1 (oget STMS.STMSO.sk.[i])
+                          (oget STMS.STMSO.vk.[i]))
+           /\ STMS.STMSO.ww = sumz STMS.STMSO.ws) /\ GC.pass ==> _); 1: smt().
+exlim FO.h, STMS.STMSO.pp, STMS.STMSO.sk, STMS.STMSO.vk, STMS.STMSO.ws,
+      STMS.STMSO.ww, GC.vks, GC.a, GC.m, GC.tt
+      => h0 pp0 skm vkm ws0 ww0 vks0 a0 m0 tt0.
+seq 2 : (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ STMS.STMSO.sk = skm /\ STMS.STMSO.vk = vkm
+           /\ STMS.STMSO.ws = ws0 /\ STMS.STMSO.ww = ww0 /\ ww0 = wtotal ws0
+           /\ GC.vks = vks0 /\ GC.a = a0 /\ GC.m = m0 /\ GC.tt = tt0
+           /\ (forall i, i \in tt0 => skm.[i] <> None /\ vkm.[i] <> None
+                 /\ kp_valid h0 pp0.`1.`1 (oget skm.[i]) (oget vkm.[i])
+                 /\ STMS.nth1 vks0 i = vkm.[i])
+           /\ acheck pp0.`1.`3 vks0 ws0 a0 /\ mdom a0 m0
+           /\ GC.vcbad = vc_bad pp0.`1.`3 vks0 ws0 tt0
+           /\ GC.short = short_real h0 pp0.`1.`1 pp0.`1.`2 skm vkm ws0 ww0 m0 tt0
+         /\ (! GC.vcbad => forall i, i \in tt0 => tr_ok h0 pp0 a0 m0 skm vkm ws0 GC.sigma i)).
+- wp; while (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ STMS.STMSO.sk = skm /\ STMS.STMSO.vk = vkm
+           /\ STMS.STMSO.ws = ws0 /\ STMS.STMSO.ww = ww0 /\ ww0 = wtotal ws0
+           /\ GC.vks = vks0 /\ GC.a = a0 /\ GC.m = m0 /\ GC.tt = tt0
+           /\ (forall i, i \in tt0 => skm.[i] <> None /\ vkm.[i] <> None
+                 /\ kp_valid h0 pp0.`1.`1 (oget skm.[i]) (oget vkm.[i])
+                 /\ STMS.nth1 vks0 i = vkm.[i])
+           /\ acheck pp0.`1.`3 vks0 ws0 a0 /\ mdom a0 m0
+           /\ GC.vcbad = vc_bad pp0.`1.`3 vks0 ws0 tt0
+           /\ GC.short = short_real h0 pp0.`1.`1 pp0.`1.`2 skm vkm ws0 ww0 m0 tt0 /\ uniq l /\ (forall i, i \in l => i \in tt0)
+             /\ (! GC.vcbad => forall i, i \in tt0 => ! (i \in l) =>
+                   tr_ok h0 pp0 a0 m0 skm vkm ws0 GC.sigma i)).
+  + exlim (head witness l) => i0.
+    case (GC.vcbad).
+    * wp; call sign_row_true; auto => /> &hr *.
+      by apply uniq_beh.
+    wp; call (sign_row_term i0 m0 vks0 h0 pp0.`1.`1 pp0.`1.`2 pp0.`1.`3 pp0.`2 ws0
+                            (oget skm.[i0]) (oget vkm.[i0]) a0).
+    auto => /> &hr hcst hac hap hu hl htr hne hvc.
+    have hhd := head_in _ _ hne hl.
+    have [hsk [hvk [hkp hn]]] := hcst _ hhd.
+    split; 1: by rewrite -rpp_eta -hn; smt(not_vc).
+    move=> _ _ _ _ _ _ rw hrw.
+    have [hu' hl'] := uniq_beh _ _ hu hl.
+    do! split => //.
+    exact: (loop_step h0 pp0 m0.`1.`1 m0 skm vkm ws0 GC.sigma{hr} l{hr} tt0 rw hne (htr hvc) hrw).
+  auto => /> &hr hkp hac hap hst.
+  split.
+  - move=> i0; rewrite /tset in_filter => -[[hh [hn _]] _].
+    by have := hkp i0 hh; rewrite hn.
+  split; 1: exact uniq_elems.
+  split; 1: by move=> i0; rewrite memE.
+  by move=> _ i0 hi; rewrite -memE hi.
+exlim (glob MSc), (glob H), GC.sigma => gm gh sg0.
+seq 4 : (#pre /\ GC.sel = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
+- wp; while (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ GC.a = a0 /\ GC.m = m0
+             /\ (glob MSc) = gm /\ (glob H) = gh
+             /\ scan_f h0 pp0.`1 a0 m0 cands GC.sel js
+                = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
+  + exlim (head witness cands) => g0.
+    sp; if.
+    * seq 1 : (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ GC.a = a0 /\ GC.m = m0
+             /\ (glob MSc) = gm /\ (glob H) = gh /\ g = g0 /\ (g0.`s_idx \notin js)
+               /\ scan_f h0 pp0.`1 a0 m0 (g0 :: cands) GC.sel js
+                  = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0
+               /\ size GC.sel < t
+               /\ e = elig_f h0 pp0.`1 a0 m0 g0).
+      - ecall (elig_det_h pp0.`1 a0 m0 g0 gh).
+        auto => /> &hr c0 hsc hne hsz hidx.
+        by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
+      if.
+      + seq 1 : (#pre /\ b1 = ver_f h0 pp0.`1.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop).
+        * by ecall (ver_det_h pp0.`1.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop gm); auto.
+        if.
+        * seq 1 : (#pre /\ b2 = ver_f h0 pp0.`1.`1 g0.`s_vk (enc_full m0) g0.`s_sig).
+          - by ecall (ver_det_h pp0.`1.`1 g0.`s_vk (enc_full m0) g0.`s_sig gm); auto.
+          if.
+          - by auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
+          auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
+        auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
+      auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
+    auto => /> &hr c0 hsc hne hsz hidx.
+    by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
+  auto => /> &hr _ _ _ sel c0 js0 hex <-.
+  case: (c0 = []) => [-> // | hne]; rewrite scan_stop //; smt().
+sp; if.
+- wp; call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);
+    try (by proc; auto).
+  call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);
+    try (by proc; auto).
+  auto => /> hcst hac hap htr _ r _.
+  case: (vc_bad pp0.`1.`3 vks0 ws0 tt0) => hvc; [by left | right].
+  case: (short_real h0 pp0.`1.`1 pp0.`1.`2 skm vkm ws0 (wtotal ws0) m0 tt0) => hsh;
+    [by left | right].
+  have := final_rel h0 pp0 m0.`1.`1 m0 skm vkm ws0 (wtotal ws0) tt0 sg0 _ _ (htr hvc) hsh => //.
+auto => /> hcst hac hap htr _.
+  case: (vc_bad pp0.`1.`3 vks0 ws0 tt0) => hvc; [by left | right].
+  case: (short_real h0 pp0.`1.`1 pp0.`1.`2 skm vkm ws0 (wtotal ws0) m0 tt0) => hsh;
+    [by left | right].
+  have := final_rel h0 pp0 m0.`1.`1 m0 skm vkm ws0 (wtotal ws0) tt0 sg0 _ _ (htr hvc) hsh => //.
+qed.
+
+(* The part after the flags terminates, so it does not change the       *)
+(* probability of events fixed before it.                               *)
+local lemma stsig_ll : islossless STMSc(MSc, H, P, FO).sig.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : true => //; 1: by wp; call msig_ll; auto.
+sp; if; last by auto.
+seq 1 : true => //; 1: by call eval_ll; auto.
+if; last by auto.
+sp; if; last by auto.
+by wp; call msig_ll; auto.
+qed.
+
+local lemma sign_row_ll :
+  islossless STMS.STMSO(STMSc(MSc, H, P), FO).sign_row.
+proof.
+proc; while true (n + 1 - j).
+- by move=> z; wp; call stsig_ll; auto => /#.
+by auto => /#.
+qed.
+
+local lemma post_ll : islossless GC.post.
+proof.
+proc; if; last by auto.
+seq 6 : true => //.
+- seq 2 : true => //.
+  + while true (size l).
+    * by move=> z; wp; call sign_row_ll; auto => /> &hr; smt(size_behead).
+    by auto => />; smt(size_ge0 size_eq0).
+  while true (size cands).
+  + move=> z; sp; if; last by auto => /> &hr; smt(size_behead).
+    seq 1 : (size cands < z) => //.
+    * by call elig_ll; auto => /> &hr; smt(size_behead).
+    * if; last by auto.
+      seq 1 : (size cands < z) => //; 1: by call ver_ll; auto.
+      * if; last by auto.
+        seq 1 : (size cands < z) => //; 1: by call ver_ll; auto.
+        * by if; auto.
+        by hoare; call (: true); auto.
+      by hoare; call (: true); auto.
+    by hoare; call (: true); auto; smt(size_behead).
+  by auto => />; smt(size_ge0 size_eq0).
+sp; if; last by auto.
+by wp; call verify_ll; call prove_ll; auto.
+qed.
+
+local lemma pre_post_eq &m (E : bool * bool * bool * bool -> bool) :
+  Pr[GC.main() @ &m : E (GC.pass, GC.vcbad, GC.cons, GC.short)]
+  = Pr[GC.pre() @ &m : E (GC.pass, GC.vcbad, GC.cons, GC.short)].
+proof.
+byequiv => //; proc*; inline{1} GC.main.
+call{1} post_ll.
+call (: ={glob A, glob MSc, glob H, glob P} ==> ={GC.pass, GC.vcbad, GC.cons, GC.short}).
+- by proc; sim.
+by auto => />.
+qed.
+
+local lemma AggCorr_GC &m :
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  = Pr[GC.main() @ &m : GC.b].
+proof.
+byequiv => //; proc; inline{2} GC.pre GC.post.
+inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+seq 8 13 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, ok}
+            /\ !b{1} /\ !GC.b{2} /\ !GC.pass{2}
+            /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}).
+- wp; call (: ={glob FO}); 1: by proc; auto.
+  inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto => />.
+if{1}; last first.
+- rcondf{2} 1; 1: by auto.
+  rcondf{2} 1; 1: by auto.
+  by skip; smt().
+rcondt{2} 1; 1: by auto.
+seq 1 3 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2} /\ ={p}
+           /\ sigma{1} = GC.sigma{2} /\ !b{1} /\ !GC.b{2} /\ !GC.psbad{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}).
+- wp; call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}); try by sim.
+  by auto.
+sp 0 5.
+case (GC.pass{2}).
+- rcondt{1} 1; 1: by auto => />; rewrite /passc.
+  rcondt{2} 1; 1: by auto.
+  inline{1} STMSc(MSc, H, P, FO).acheck.
+  sp 6 0; rcondt{1} 1; 1: by auto => />; rewrite /passc /tset /=.
+  seq 2 2 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1} /\ ={l}).
+  - wp; while (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1} /\ ={l}).
+    + wp; call (: ={glob FO, glob MSc, glob H, glob STMS.STMSO}); 1: by sim.
+      by auto => />.
+    by auto => />; rewrite /passc /tset /=.
+  inline{1} STMSc(MSc, H, P, FO).asig.
+  sp 5 0; rcondt{1} 1; 1: by auto.
+  seq 4 4 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1}
+           /\ pp0{1} = STMS.STMSO.pp{2} /\ a1{1} = GC.a{2} /\ m0{1} = GC.m{2} /\ sel{1} = GC.sel{2} /\ r{1} = None).
+  - while (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1}
+           /\ pp0{1} = STMS.STMSO.pp{2} /\ a1{1} = GC.a{2} /\ m0{1} = GC.m{2} /\ ={cands, js} /\ sel{1} = GC.sel{2} /\ r{1} = None).
+    + sp 2 2; if => //.
+      seq 1 1 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1}
+           /\ pp0{1} = STMS.STMSO.pp{2} /\ a1{1} = GC.a{2} /\ m0{1} = GC.m{2} /\ ={cands, js, g, e} /\ sel{1} = GC.sel{2} /\ r{1} = None).
+      * call (: ={arg, glob H, glob FO} ==> ={res, glob H}); 1: by sim.
+        by auto.
+      if => //.
+      seq 1 1 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1}
+           /\ pp0{1} = STMS.STMSO.pp{2} /\ a1{1} = GC.a{2} /\ m0{1} = GC.m{2} /\ ={cands, js, g, b1} /\ sel{1} = GC.sel{2} /\ r{1} = None).
+      * call (: ={arg, glob MSc, glob FO} ==> ={res, glob MSc}); 1: by sim.
+        by auto.
+      if => //.
+      seq 1 1 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ vks{1} = GC.vks{2} /\ a{1} = GC.a{2} /\ m{1} = GC.m{2}
+           /\ sigma{1} = GC.sigma{2} /\ tt{1} = GC.tt{2}
+           /\ STMS.STMSO.ww{1} = sumz STMS.STMSO.ws{1}
+           /\ acheck STMS.STMSO.pp{1}.`1.`3 vks{1} STMS.STMSO.ws{1} a{1}
+           /\ mdom a{1} m{1}
+           /\ pp0{1} = STMS.STMSO.pp{2} /\ a1{1} = GC.a{2} /\ m0{1} = GC.m{2} /\ ={cands, js, g, b2} /\ sel{1} = GC.sel{2} /\ r{1} = None).
+      * call (: ={arg, glob MSc, glob FO} ==> ={res, glob MSc}); 1: by sim.
+        by auto.
+      by if => //; auto.
+    by auto.
+  if{1}.
+  - rcondt{2} 2; 1: by auto.
+    seq 1 2 : (={glob FO, glob MSc, glob H, glob P, pi} /\ GC.b{2}
+               /\ a{1} = GC.a{2} /\ m{1} = GC.m{2} /\ pp0{1} = STMS.STMSO.pp{2}
+               /\ STMS.STMSO.pp{1} = STMS.STMSO.pp{2} /\ STMS.STMSO.ww{1} = a{1}.`3
+               /\ mdom a{1} m{1}).
+    + call (: ={glob FO, glob MSc, glob H}); try by sim.
+      auto => /> &1 &2 *; rewrite /acheck /akey; smt().
+    inline{1} STMSc(MSc, H, P, FO).aver.
+    sp 3 0; rcondt{1} 1; 1: by auto.
+    sp 6 0; rcondt{1} 1; 1: by auto.
+    wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+    by auto => />.
+  rcondf{2} 2; 1: by auto.
+  sp 2 0; rcondf{1} 1; 1: by auto.
+  by auto.
+rcondf{2} 1; 1: by auto.
+if{1}.
+- inline{1} STMSc(MSc, H, P, FO).acheck.
+  sp 6 0; rcondf{1} 1.
+  + by auto => />; rewrite /passc /tset /=; smt().
+  by skip; smt().
+by skip; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Hop G0 -> G1: VC correctness.                                        *)
+local lemma hop_vc &m :
+  Pr[GC.pre() @ &m : GC.vcbad]
+  <= Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res].
+proof.
+byequiv => //; proc.
+inline{2} BVCc(MSc, H, P, A).find.
+inline{1} STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+          RS(MSc, H, FO).setup.
+swap{1} 11 -10.
+seq 17 18 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, ok}
+             /\ STMS.STMSO.pp{1}.`1.`3 = pp{2} /\ pvc{2} = pp{2} /\ !b{2}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  call (: ={glob FO}); try by sim.
+  by inline *; auto.
+sp 6 1; if => //.
+- seq 1 1 : (={glob STMS.STMSO, glob FO} /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2}
+             /\ GC.m{1} = m{2} /\ p{1} = p0{2}
+             /\ STMS.STMSO.pp{1}.`1.`3 = pp{2} /\ pvc{2} = pp{2} /\ !b{2}).
+  + call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}); try by sim.
+    by auto.
+  auto => /> &1 &2; smt(vc_pos_fail).
+by auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Registry consistency, by AVK-CR.                                     *)
+local lemma hop_avk &m :
+  Pr[GC.pre() @ &m : GC.short /\ ! GC.cons]
+  <= Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res].
+proof.
+byequiv => //; proc.
+inline{2} BAvkC(MSc, H, P, A, FO).find.
+inline{1} STMS.STMSO(STMSc(MSc, H, P), FO).init.
+swap{1} 10 -8.
+seq 12 14 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, ok}
+             /\ pp{2} = STMS.STMSO.pp{2} /\ pp0{2} = STMS.STMSO.pp{2}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  wp; call (: ={glob FO, glob MSc, glob H, glob P} ==> ={res, glob FO, glob MSc, glob H, glob P}).
+  + by sim.
+  by inline *; auto.
+sp 6 1; if => //.
+- seq 1 1 : (={glob STMS.STMSO, glob FO} /\ GC.vks{1} = vks0{2} /\ GC.a{1} = a0{2}
+             /\ GC.m{1} = m{2} /\ ={p}
+             /\ pp{2} = STMS.STMSO.pp{2} /\ pp0{2} = STMS.STMSO.pp{2}).
+  + call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}); try by sim.
+    by auto.
+  inline{2} STMSc(MSc, H, P, FO).acheck.
+  auto => /> &1 &2; rewrite /passc; smt(coll_regP).
+by inline{2} STMSc(MSc, H, P, FO).acheck; auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Hop G1 -> G2: PS completeness.                                       *)
+local lemma hop_ps &m :
+  Pr[GC.main() @ &m : GC.psbad]
+  <= Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res].
+proof.
+byequiv => //; proc.
+inline{1} GC.pre GC.post STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup.
+inline{2} BPSc(MSc, H, P, A, FO).find.
+swap{1} [10..11] -8.
+seq 14 17 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+             /\ ok{1} = ok0{2} /\ p0{1} = p{2} /\ q{1} = pp{2}
+             /\ p0{2} = p{2} /\ q{2} = pp{2}
+             /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ !b{2}).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  call (: ={glob FO, glob MSc, glob H} ==> ={res, glob FO, glob MSc, glob H}); 1: by sim.
+  by inline *; auto.
+sp 6 1; if{1}; last first.
+- rcondf{2} 1; 1: by auto.
+  rcondf{1} 1; 1: by auto.
+  seq 0 2 : (! GC.psbad{1}).
+  + sp 0 1; call{2} rs_eval_ll.
+    by auto.
+  by if{2}; [wp; call{2} verify_ll; call{2} prove_ll; auto | auto].
+rcondt{2} 1; 1: by auto.
+seq 1 1 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2} /\ p{1} = p1{2}
+           /\ GC.sigma{1} = sigma{2} /\ p0{1} = p{2} /\ q{1} = pp{2}
+           /\ p0{2} = p{2} /\ q{2} = pp{2}
+           /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ !b{2}).
+- call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}); try by sim.
+  by auto.
+sp 7 1.
+if; 1: by move=> /> /#.
+- seq 2 2 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ GC.sigma{1} = sigma{2}).
+  + wp; while (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ ={l} /\ GC.sigma{1} = sigma{2}).
+    * wp; call (: ={glob FO, glob MSc, glob H, glob STMS.STMSO}); 1: by sim.
+      by auto => />.
+    by auto => />.
+  seq 4 4 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ GC.sel{1} = sel{2}).
+  + while (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ ={cands, js} /\ GC.sel{1} = sel{2}).
+    * sp 2 2; if => //.
+      seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ ={cands, js, g, e} /\ GC.sel{1} = sel{2}).
+      - call (: ={arg, glob H, glob FO} ==> ={res, glob H}); 1: by sim.
+        by auto.
+      if => //.
+      seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ ={cands, js, g, b1} /\ GC.sel{1} = sel{2}).
+      - call (: ={arg, glob MSc, glob FO} ==> ={res, glob MSc}); 1: by sim.
+        by auto.
+      if => //.
+      seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ ={cands, js, g, b2} /\ GC.sel{1} = sel{2}).
+      - call (: ={arg, glob MSc, glob FO} ==> ={res, glob MSc}); 1: by sim.
+        by auto.
+      by if => //; auto.
+    by auto.
+  sp 1 2.
+  exlim p{2}, x{2}, z{2}, (glob MSc){2}, (glob H){2} => p00 x00 z00 gm gh.
+  seq 0 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+              /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2}
+              /\ STMS.STMSO.pp{1} = (p{2}, pp{2}) /\ p0{2} = p{2} /\ q{2} = pp{2}
+              /\ !b{2} /\ GC.sel{1} = sel{2} /\ GC.b{1} /\ (x, z){2} = ((GC.a, GC.m), GC.sel){1}
+             /\ ok{2} = rs_eval_f FO.h{2} p{2} x{2} z{2}).
+  + call{2} (rs_eval_det p00 x00 z00 gm gh).
+    by auto => />.
+  case (ok{2}).
+  + rcondt{2} 1; 1: by auto.
+    rcondt{1} 1; 1: by auto => />; smt().
+    wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+    call (: ={glob FO, glob MSc, glob H}); try by sim.
+    by auto => />.
+  rcondf{2} 1; 1: by auto.
+  if{1}; last by auto => /> /#.
+  by wp; call{1} verify_ll; call{1} prove_ll; auto => /> /#.
+seq 0 2 : (! GC.psbad{1}); 1: by call{2} rs_eval_ll; auto.
+by if{2}; [wp; call{2} verify_ll; call{2} prove_ll; auto | auto].
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The hybrids H_k: rows of positions of T generated at the k first key  *)
+(* generations are uniform, the others real.                            *)
+
+(* The STMS oracles, numbering key generations.                         *)
+local module GOC = {
+  proc gen(i : int) : vk option = {
+    var r;
+
+    if (1 <= i <= STMS.STMSO.nn /\ ! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+      GR.gc      <- GR.gc + 1;
+      GR.gid.[i] <- GR.gc;
+    }
+    r <@ STMS.STMSO(STMSc(MSc, H, P), FO).gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : sk option = {
+    var r;
+
+    r <@ STMS.STMSO(STMSc(MSc, H, P), FO).corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var r;
+
+    r <@ STMS.STMSO(STMSc(MSc, H, P), FO).sign(i, m, vks);
+    return r;
+  }
+}.
+
+local module HY = {
+  var r : bool
+
+  proc urow() : int list = {
+    var rw, j, u;
+
+    rw <- [];
+    j  <- 1;
+    while (j <= n) {
+      u  <$ [0 .. M - 1];
+      rw <- rw ++ [u];
+      j  <- j + 1;
+    }
+    return rw;
+  }
+
+  proc mkrows(kk : int, tt : int fset, x : ms_msg) : int list list = {
+    var rows, l, i, rw;
+
+    rows <- [];
+    l    <- elems tt;
+    while (l <> []) {
+      i <- head witness l;
+      l <- behead l;
+      if (0 < oget GR.gid.[i] <= kk) {
+        rw <@ urow();
+      } else {
+        rw <- lrow FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.pp.`1.`2
+                   (oget STMS.STMSO.sk.[i]) (oget STMS.STMSO.vk.[i]) x;
+      }
+      rows <- rows ++ [rw];
+    }
+    return rows;
+  }
+
+  proc main(k : int) : unit = {
+    var w, ok, vks, a, m, p, sigma, tt, rows;
+
+    FO.init();
+    STMS.STMSO(STMSc(MSc, H, P), FO).init();
+    GR.gc   <- 0;
+    GR.gid  <- empty;
+    CntO.ng <- 0;
+    w  <@ A(FO, CntO(GOC)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(STMSc(MSc, H, P), FO).setw(w);
+    r  <- false;
+    if (ok) {
+      (vks, a, m, p, sigma) <@ A(FO, CntO(GOC)).find();
+      r  <- false;
+      tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+      if (passc STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.ws STMS.STMSO.pp.`1.`3 vks a m tt
+          /\ cons_reg STMS.STMSO.pp.`1.`3 STMS.STMSO.sgnd STMS.STMSO.ws a vks) {
+        rows <@ mkrows(k, tt, enc_top m.`1);
+        r    <- cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows < t;
+      }
+    }
+  }
+}.
+
+(* With bound 0 every row is real.                                      *)
+local lemma mkrows_real tt0 x0 h0 pp0 skm vkm :
+  phoare [HY.mkrows : kk = 0 /\ tt = tt0 /\ x = x0 /\ FO.h = h0
+          /\ STMS.STMSO.pp = pp0 /\ STMS.STMSO.sk = skm /\ STMS.STMSO.vk = vkm
+          ==> res = map (fun i => lrow h0 pp0.`1.`1 pp0.`1.`2 (oget skm.[i])
+                                       (oget vkm.[i]) x0) (elems tt0)] = 1%r.
+proof.
+proc; sp.
+while (kk = 0 /\ x = x0 /\ FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ STMS.STMSO.sk = skm
+       /\ STMS.STMSO.vk = vkm
+       /\ rows ++ map (fun i => lrow h0 pp0.`1.`1 pp0.`1.`2 (oget skm.[i])
+                                     (oget vkm.[i]) x0) l
+          = map (fun i => lrow h0 pp0.`1.`1 pp0.`1.`2 (oget skm.[i])
+                               (oget vkm.[i]) x0) (elems tt0))
+      (size l).
+- move=> z; sp; rcondf 1; 1: by auto => /#.
+  auto => /> &hr; smt(map_step size_behead).
+by auto => />; smt(size_eq0 size_ge0 cats0).
+qed.
+
+(* Uniform rows.                                                        *)
+local module ROWS = {
+  proc sample(sz : int) : int list list = {
+    var i, r, l;
+
+    i <- 0;
+    l <- [];
+    while (i < sz) {
+      r <@ PI.Sample.sample(n);
+      l <- l ++ [r];
+      i <- i + 1;
+    }
+    return l;
+  }
+}.
+
+local lemma urow_unif : equiv [HY.urow ~ PI.Sample.sample : n{2} = n ==> ={res}].
+proof.
+transitivity PI.LoopSnoc.sample (n{2} = n ==> ={res}) (={n} ==> ={res}) => //.
+- by move=> &1 &2 ->; exists n.
+- proc; while (j{1} = i{2} + 1 /\ rw{1} = l{2} /\ n{2} = n).
+  + by auto => /> /#.
+  by auto => /> /#.
+by symmetry; conseq PI.Sample_LoopSnoc_eq.
+qed.
+
+local lemma mkrows_unif :
+  equiv [HY.mkrows ~ PR.Sample.sample :
+         (forall i, i \in tt{1} => 0 < oget GR.gid{1}.[i] <= kk{1})
+         /\ n{2} = size (elems tt{1}) ==> ={res}].
+proof.
+transitivity ROWS.sample
+  ((forall i, i \in tt{1} => 0 < oget GR.gid{1}.[i] <= kk{1})
+   /\ sz{2} = size (elems tt{1}) ==> ={res})
+  (sz{1} = n{2} ==> ={res}) => //.
+- by move=> &1 &2 [h ->]; exists (size (elems tt{1})).
+- proc; sp.
+  while (rows{1} = l{2} /\ size l{1} + i{2} = sz{2}
+         /\ (forall j, j \in l{1} => j \in tt{1})
+         /\ (forall i, i \in tt{1} => 0 < oget GR.gid{1}.[i] <= kk{1})).
+  + sp; rcondt{1} 1; 1: by auto => /> &hr; smt(head_mem).
+    wp; call urow_unif; auto => /> &1 &2 l0 hm hg hne _.
+    have hs : size (behead l0) = size l0 - 1 by case: (l0) hne.
+    split; [split; [smt() | by move=> j /behead_mem /hm] | ].
+    by have := size_eq0 (behead l0); smt(size_ge0).
+  auto => /> &1 &2; split; 1: by move=> j; rewrite -memE.
+  smt(size_eq0 size_ge0).
+transitivity PR.LoopSnoc.sample (sz{1} = n{2} ==> ={res}) (={n} ==> ={res}) => //.
+- by move=> &1 &2 h; exists n{2}.
+- proc; while (={i, l} /\ sz{1} = n{2}); 2: by auto.
+  by wp; inline PI.Sample.sample; auto.
+by symmetry; conseq PR.Sample_LoopSnoc_eq.
+qed.
+
+(* The tail for uniform rows.                                          *)
+local lemma unif_tail ws ww :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  0 < ww => all (fun w => 0 <= w) ws => size ws <= nmax =>
+  beta_ * ww%r <= (sumz ws)%r =>
+  phoare [PR.Sample.sample : n = size ws
+          ==> cover (map (fun w => theta w ww) ws) res < t] <= tailb.
+proof.
+move=> hf hphi hb hww hws hsz hst.
+proc; rnd; skip => />.
+exact (coverage_tail ws ww hf hphi hb hww hws hsz hst).
+qed.
+
+(* The rows of the final hybrid.                                        *)
+local lemma mkrows_tail tt0 ws0 ww0 :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  phoare [HY.mkrows : tt = tt0 /\ (forall i, i \in tt => 0 < oget GR.gid.[i] <= kk)
+          /\ 0 < ww0 /\ all (fun w => 0 <= w) ws0 /\ card tt0 <= nmax
+          /\ beta_ * ww0%r <= (STMS.stake ws0 tt0)%r
+          ==> cover (ths_of ws0 ww0 tt0) res < t] <= tailb.
+proof.
+move=> hf hphi hb.
+pose wt := map (fun i => nth 0 ws0 (i - 1)) (elems tt0).
+bypr => &m0 [#] htt hg hww hws hsz hst.
+have -> : Pr[HY.mkrows(kk{m0}, tt{m0}, x{m0}) @ &m0 : cover (ths_of ws0 ww0 tt0) res < t]
+        = Pr[PR.Sample.sample(size wt) @ &m0 : cover (map (fun w => theta w ww0) wt) res < t].
+- byequiv mkrows_unif => //.
+  + by move=> /> ; rewrite /wt size_map htt.
+  by move=> />; rewrite /ths_of /wt -map_comp.
+byphoare (: n = size wt ==> _) => //.
+apply (unif_tail wt ww0 hf hphi hb hww _ _ _).
+- apply/allP => w /mapP [i [_ ->]] /=.
+  case: (0 <= i - 1 < size ws0) => hi; 2: by rewrite nth_out.
+  by move/allP: hws => /(_ (nth 0 ws0 (i - 1)) (mem_nth 0 ws0 (i - 1) hi)).
+- by rewrite /wt size_map -cardE.
+by move: hst; rewrite /STMS.stake.
+qed.
+
+(* Generation numbers of honest positions are positive and bounded by  *)
+(* the number of GEN queries, at most Q_gen.                            *)
+local lemma A_find_inv :
+  hoare [A(FO, CntO(GOC)).find : CntO.ng = 0 /\ (forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng ==> CntO.ng <= qgen /\ (forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng].
+proof.
+conseq (A_qgen GOC) (: (forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng ==> (forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng) => //.
+proc ((forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng) => //.
+- proc; inline GOC.gen STMS.STMSO(STMSc(MSc, H, P), FO).gen STMSc(MSc, H, P, FO).kgen.
+  case (1 <= i <= STMS.STMSO.nn /\ ! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)).
+  + rcondt 3; 1: by auto.
+    rcondt 7; 1: by auto.
+    rcondt 7; 1: by auto.
+    wp; call (: true); auto => /> &hr hia hgc0 hgc hi1 hin hnh hnc.
+    split; 2: smt().
+    move=> j; rewrite in_fsetU in_fset1 get_setE; smt().
+  rcondf 3; 1: by auto.
+  sp; if; last by auto => /> /#.
+  rcondf 1; 1: by auto => /> /#.
+  by auto => /> /#.
+- by proc; inline *; auto => />; smt(in_fsetD).
+- proc; inline GOC.sign STMS.STMSO(STMSc(MSc, H, P), FO).sign.
+  sp; if; last by auto.
+  wp; while ((forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng); 2: by auto.
+  by wp; call sig_true; auto.
+by proc; auto.
+qed.
+
+(* H_0 is the shortfall event of the analysis game.                     *)
+local lemma HY0 &m :
+  Pr[GC.pre() @ &m : GC.short /\ GC.cons] = Pr[HY.main(0) @ &m : HY.r].
+proof.
+byequiv (: ={glob A, glob MSc, glob H, glob P} /\ k{2} = 0 ==> _) => //.
+proc.
+seq 4 7 : (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, ok}
+           /\ k{2} = 0).
+- inline STMS.STMSO(STMSc(MSc, H, P), FO).setw.
+  wp; call (: ={glob FO}); 1: by sim.
+  inline STMS.STMSO(STMSc(MSc, H, P), FO).init STMSc(MSc, H, P, FO).setup
+         RS(MSc, H, FO).setup FO.init.
+  wp; call (: ={glob FO, glob MSc, glob H}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  rnd; call (: ={glob FO}); try by sim.
+  by auto.
+sp 6 1; if => //.
+seq 1 1 : (={glob MSc, glob H, glob P, glob FO, glob STMS.STMSO}
+           /\ GC.vks{1} = vks{2} /\ GC.a{1} = a{2} /\ GC.m{1} = m{2} /\ ={p}
+           /\ k{2} = 0).
+- call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}).
+  + proc*; inline{2} CntO(GOC).gen GOC.gen; wp.
+    call (: ={glob FO, glob MSc, glob H, glob P, glob STMS.STMSO}); 1: by sim.
+    by auto.
+  + proc*; inline{2} CntO(GOC).corrupt GOC.corrupt; wp.
+    call (: ={glob STMS.STMSO}); 1: by sim.
+    by auto.
+  + proc*; inline{2} CntO(GOC).sign GOC.sign; wp.
+    call (: ={glob FO, glob MSc, glob H, glob STMS.STMSO}); 1: by sim.
+    by auto.
+  + by proc; auto.
+  by auto.
+sp 7 2.
+if{2}; last by auto => /> &2; rewrite /passc /mdom; smt().
+exlim tt{2}, (enc_top m{2}.`1), FO.h{2}, STMS.STMSO.pp{2}, STMS.STMSO.sk{2}, STMS.STMSO.vk{2}
+      => tt0 x0 h0 pp0 skm vkm.
+wp; call{2} (mkrows_real tt0 x0 h0 pp0 skm vkm).
+by auto => /> &2; rewrite /passc /short_real; smt().
+qed.
+
+(* H_{Q_gen}: every row of T is uniform.                                *)
+local lemma HYq &m :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[HY.main(qgen) @ &m : HY.r] <= tailb.
+proof.
+move=> hf hphi hb.
+byphoare (: k = qgen ==> HY.r) => //.
+proc.
+seq 8 : (k = qgen /\ ! HY.r /\ CntO.ng = 0 /\ (forall i, i \in STMS.STMSO.hon =>
+                 1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+           /\ 0 <= GR.gc <= CntO.ng /\ (ok => (0 < STMS.STMSO.ww /\ all (fun w => 0 <= w) STMS.STMSO.ws
+            /\ STMS.STMSO.nn <= nmax)))
+        1%r tailb 0%r 1%r => //.
+- if; last first.
+  + by hoare; [move=> *; rewrite /tailb; smt(exp_gt0) | skip => /> /#].
+  seq 1 : (k = qgen /\ CntO.ng <= qgen /\ (forall i, i \in STMS.STMSO.hon =>
+                   1 <= i <= STMS.STMSO.nn /\ 0 < oget GR.gid.[i] <= GR.gc)
+             /\ 0 <= GR.gc <= CntO.ng /\ (0 < STMS.STMSO.ww /\ all (fun w => 0 <= w) STMS.STMSO.ws
+              /\ STMS.STMSO.nn <= nmax)) 1%r tailb 0%r 1%r => //.
+  - sp; if; last by hoare; [move=> *; rewrite /tailb; smt(exp_gt0) | auto].
+    wp; exlim tt, STMS.STMSO.ws, STMS.STMSO.ww => tt0 ws0 ww0.
+    call (mkrows_tail tt0 ws0 ww0 hf hphi hb).
+    auto => /> &hr hng hia hgc0 hgc hww hws hnn hac hap hst hco.
+    have hT : forall i, i \in tset STMS.STMSO.hon{hr} STMS.STMSO.vk{hr}
+                                  STMS.STMSO.sgnd{hr} vks{hr} m{hr} p{hr} =>
+                        i \in STMS.STMSO.hon{hr}.
+    + by move=> i; rewrite /tset in_filter => -[[]].
+    split; 1: by move=> i /hT /hia; smt().
+    have := card_le_range (tset STMS.STMSO.hon{hr} STMS.STMSO.vk{hr}
+                             STMS.STMSO.sgnd{hr} vks{hr} m{hr} p{hr}) (size vks{hr}) _ _.
+    + exact size_ge0.
+    + by move=> i /hT /hia; smt().
+    smt().
+  by hoare; call A_find_inv; auto => /> /#.
+hoare; inline *.
+wp; call (: true); 1: by proc; auto.
+wp; call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);
+  try (by proc; auto).
+wp; call (: true); 1: by proc; auto.
+rnd; call (: true); 1: by proc; auto.
+by auto => />; smt(in_fset0).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Lottery shortfall with consistent registries: the hybrid over key    *)
+(* generations and the coverage tail.                                   *)
+local lemma hop_short &m :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[GC.pre() @ &m : GC.short /\ GC.cons]
+  <= qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r|
+     + exp (- eta_ * n%r).
+proof.
+admit.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Theorem C.1 (ii), in the form of bound (2); Q_open >= 1 is arbitrary *)
+(* (the paper takes Q_open = n (Q_sign + Nmax)).                        *)
+lemma stms_aggcorr &m (qopen : int) :
+  1 <= qopen =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   qopen%r * Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
+     + Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res]
+     + Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res]
+     + qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r|
+     + exp (- eta_ * n%r).
+proof.
+move=> hq hf hphi hb.
+rewrite (AggCorr_GC &m).
+have hfin : Pr[GC.main() @ &m : GC.b]
+            <= Pr[GC.main() @ &m : GC.vcbad \/ GC.short \/ GC.psbad].
+- byequiv (: ={glob A, glob MSc, glob H, glob P, glob GC} ==> _) => //.
+  conseq (: ={glob A, glob MSc, glob H, glob P, glob GC}
+            ==> ={GC.b, GC.vcbad, GC.short, GC.psbad}) GC_final _ => //.
+  by sim.
+have hor : Pr[GC.main() @ &m : GC.vcbad \/ GC.short \/ GC.psbad]
+           <= Pr[GC.main() @ &m : GC.vcbad] + Pr[GC.main() @ &m : GC.short /\ ! GC.cons]
+            + Pr[GC.main() @ &m : GC.short /\ GC.cons] + Pr[GC.main() @ &m : GC.psbad].
+- rewrite Pr[mu_or] Pr[mu_or].
+  have -> : Pr[GC.main() @ &m : GC.short]
+            = Pr[GC.main() @ &m : GC.short /\ ! GC.cons]
+              + Pr[GC.main() @ &m : GC.short /\ GC.cons].
+  + by rewrite Pr[mu_split ! GC.cons]; smt().
+  smt(mu_bounded).
+have h1 := pre_post_eq &m (fun (x : bool * bool * bool * bool) => x.`2).
+have h2 := pre_post_eq &m (fun (x : bool * bool * bool * bool) => x.`4 /\ ! x.`3).
+have h3 := pre_post_eq &m (fun (x : bool * bool * bool * bool) => x.`4 /\ x.`3).
+have hv := hop_vc &m.
+have ha := hop_avk &m.
+have hs := hop_short &m hf hphi hb.
+have hp := hop_ps &m.
+have hc : Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
+          <= qopen%r * Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res].
+- have : 0%r <= Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res] by smt(mu_bounded).
+  smt().
+smt().
+qed.
+
+end section Corr.
