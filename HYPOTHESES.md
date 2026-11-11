@@ -8,6 +8,20 @@ it comes from and the reason the proof needs it.
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` (App. B.1, B.2).
 
+## Global parameters and distributions
+
+| Axiom | File | Why |
+|---|---|---|
+| `ge1_t`, `t_le_n` | STMSDef, STMSConstruction | `1 <= t <= n` (Sec. 3): a certificate has at least one share, and at most one per lottery index |
+| `ge1_nmax` | VectorCommitment, STMSDef, STMSConstruction | `Nmax >= 1`: the registry capacity |
+| `ge2_M` | STMSConstruction | the hash range `[0..M-1]` has at least two values |
+| `alpha_bounds`, `beta_bounds` | STMSDef, STMSConstruction | `0 <= alpha < 1`, `0 < beta <= 1` (Sec. 3) |
+| `ge1_qgen` | STMSCorr | `Q_gen >= 1` in bound (2) |
+| `op [lossless] dh` | STMSUF | the oracle distribution is lossless (the oracle is always defined) |
+| `op [lossless] VC.dsetup` | VectorCommitment | VC setup terminates |
+
+All are satisfiable constraints on abstract constants.
+
 ## Common to parts (ii) and (iii): determinism (Step 0)
 
 | Hypothesis | Statement | Why |
@@ -16,6 +30,14 @@ drawn once from an arbitrary distribution `dh` (App. B.1, B.2).
 | `eval_det` | `H(FO).eval` terminates and returns `eval_f FO.h k x`, `glob H` unchanged | Hash.Eval is deterministic (App. B.3) |
 
 ## Part (iii): aggregate-signature unforgeability (`stms_uf`, `proof/STMSUF.eca`)
+
+The reductions `BBatch`, `BMS` and `Blot` (and their helpers `SigF`,
+`FwdO`, `SigU`, `FwdU`) send every oracle query to their oracle
+parameter `O` and run `SimR`, the simulator without the analysis flags.
+The flags (`GF.ext`, `GF.creg`, `GF.copen`, `GF.ind`, `GF.cnt`) read
+`FO.h`, so only the analysis game (`Sim`) computes them; the lemma
+`Sim_runR_eq` relates the two simulators. `BVC` samples its own oracle,
+as the VC games have none.
 
 | Hypothesis | Statement | Why |
 |---|---|---|
@@ -31,11 +53,36 @@ construction (`enc_top_inj`, `enc_full_inj`, `enc_top_full`,
 
 ## Part (ii): aggregate-signature correctness (`stms_aggcorr`, `proof/STMSCorr.eca`)
 
+### Honest parameters and valid key pairs
+
+`pp_ok h pms` (abstract) means that `pms` are honest MS parameters for the
+oracle `h`, e.g. in the support of MS.Setup. `kp_valid h pms sk vk`
+(abstract) means a valid key pair.
+
+| Hypothesis | Statement |
+|---|---|
+| `msetup_ok` | `hoare [MSc(FO).setup : true ==> pp_ok FO.h res]` |
+| `dgen_valid` | `pp_ok h pms => k \in dgen h pms => kp_valid h pms k.1 k.2` |
+| `kp_pp` | `kp_valid h pms s v => pp_ok h pms` |
+
+*Paper:* the correctness notions (Definition B.2) are over honestly
+generated parameters and keys.
+
+*Why:* `sig_ok`, `enc_ok` and `agg_ok` below are needed only for honest
+parameters and valid keys. Restricting them this way keeps them
+satisfiable by a scheme whose verification rejects malformed parameters.
+An instantiation can take
+`kp_valid h pms s v = pp_ok h pms /\ (s, v) \in dgen h pms`, which makes
+`dgen_valid` and `kp_pp` immediate. `kp_pp` is used once, in the GEN
+oracle of the hybrid coupling, to recover `pp_ok` from the validity of the
+reserved key.
+
 ### Key generation is stateless sampling
 
 `gen_dist`: `MSc(FO).gen` is equivalent to sampling `dgen FO.h pms`, and
-leaves `glob MSc` unchanged. `dgen_valid`: every pair in the support of
-`dgen` is a valid key pair (`kp_valid`). `dgen_ll`: `dgen` is lossless.
+leaves `glob MSc` unchanged. `dgen_ll`: `dgen` is lossless. Both hold for
+all parameters: a PPT algorithm terminates on any input, and statelessness
+is a property of the code.
 
 *Paper:* proof of (ii), reduction B_rand,k: "generating the reserved key
 before its position is requested preserves the honest distribution".
@@ -54,8 +101,8 @@ phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
         ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r
 ```
 
-For a valid key pair and an admissible message, honest signing terminates
-and returns a signature that
+For a valid key pair (hence honest parameters, by `kp_pp`) and an
+admissible message, honest signing terminates and returns a signature that
 
 1. verifies under the public key: *perfect individual correctness*
    (Definition B.2). The final game of the proof needs every terminal
@@ -75,17 +122,21 @@ and returns a signature that
      the signatures B_rand computes for later generations give exactly
      `lrow`, whatever their coins and the scheme state.
 
-### `enc_ok`: honest projections encode at every lottery index
+### `enc_ok`: honest projections of encoded topics encode at every lottery index
 
 ```
-kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
-  projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None
+kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
+  projf h pms s (enc_top tp) <> None
+  /\ enc_lot v (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None
 ```
 
 In the model, both the projection (`MS.proj`, returning `sproj option`)
 and the lottery encoding `<vk, x, j, sigma_f>_L` (`enc_lot`, returning
-`lin option`) may fail. `enc_ok` says that neither fails for an honest
-key, an admissible message, and an index in `[1..n]`.
+`lin option`) may fail. `enc_ok` says that neither fails for a valid key,
+an admissible encoded topic `x = <tp>_T`, and an index in `[1..n]`. It
+says nothing about other messages: the lottery encoding takes an encoded
+topic and "fails on any other input" (App. C.1), so the hypothesis is
+stated for encoded topics only.
 
 *Paper:* proof of (ii), B_rand,k: "Each challenge uses a valid encoded
 input, so total hash evaluation ensures that it returns a range value"
@@ -101,12 +152,11 @@ input, so total hash evaluation ensures that it returns a range value"
   by encoding failure invalidates that premise.
 
 It holds for the Jubjub/Schnorr prototype, whose encoding is total on
-well-typed inputs. It is only used for encoded topics `x = <tp>_T` and
-could be restricted to them.
+encoded topics.
 
 ### `agg_ok`: perfect aggregate correctness
 
-`l <> [] => all (individually valid) l => listver_f h pms x l`.
+`pp_ok h pms => l <> [] => all (individually valid) l => listver_f h pms x l`.
 
 *Paper:* hypothesis of (ii), "perfect aggregate correctness, which covers
 adversarially supplied valid signatures". The scan of ASig may select
@@ -164,6 +214,10 @@ takes `Q_open = n (Q_sign + Nmax)`) follows.
 
 ## Notes on the paper
 
+- Game UnGrind's CORRUPT listing (App. D.1, lines 18-19) omits the updates
+  of the corrupted set C and the honest set H. The model
+  (`proof/STMSConstruction.eca`, `UGO.corrupt`) follows the prose, which
+  moves the position from H to C.
 - Game UnGrind's SetW has no capacity check `N <= Nmax`; the reduction
   B_lot of (iii) performs the STMS check before forwarding, as the paper
   says, so the proof is unaffected.

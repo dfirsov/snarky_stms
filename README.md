@@ -13,7 +13,7 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
   multisignature, keyed lottery hash, vector commitment to the registry,
   proof system for the eligibility relation `RS_STMS`.
 - **Component notions** (App. B): MS correctness, batch soundness, AGG-UF,
-  PROJ-UNIQUE / PROJ-PRED / PROJ-CANON, hash randomness (RandExt), VC binding,
+  PROJ-UNIQUE / PROJ-PRED, hash randomness (RandExt), VC binding,
   straight-line PS extraction.
 - **Main reductions** (Theorem C.1 (i)–(iv)) and the lottery grinding
   resistance notion `α-UnGrind` (App. D).
@@ -28,6 +28,12 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 | `proof/ProofSystem.eca` | App. B.7 | relation schemes, proof systems; completeness; straight-line extraction from the H_PS trace |
 | `proof/STMSDef.eca` | §3, App. C.2 | generic STMS syntax; adaptive game with α-UF-CMA, β-AGG-CORR, AVK-CORR, AVK-CR |
 | `proof/STMSConstruction.eca` | §4, App. C.1, B.5, D.1 | `STMS[MS, Hash, VC, PS]`, relation `RS_STMS`, RandExt, UnGrind, commitment binding |
+| `proof/STMSAvk.eca` | Thm. C.1 (i), (iv) | AVK-CORR from VC correctness (`avk_corr`); AVK-CR from VC binding (`avk_cr`) |
+| `proof/STMSUF.eca` | Thm. C.1 (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_uf`) |
+| `proof/STMSCorr.eca` | Thm. C.1 (ii) | β-AGG-CORR from VC correctness, PS completeness, AVK-CR, hash randomness and the coverage tail (`stms_aggcorr`) |
+
+Every hypothesis of these theorems, with its source in the paper and the
+reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
 
 ## Modeling decisions
 
@@ -45,8 +51,9 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
   hypothesis, not part of the syntax.
 - **Concrete security**: `n`, `t`, `Nmax`, `M`, `α`, `β`, `φ` are theory
   constants; there is no asymptotic layer.
-- **Game conventions**: an oracle query whose (public) check fails returns
-  `None` and changes nothing; "SetW once, first" is enforced by a two-stage
+- **Game conventions**: an oracle query whose check fails returns
+  `None` and changes nothing (in RandExt the encoding check depends on the
+  hidden signature, where the paper ends the run with `b' = 0`); "SetW once, first" is enforced by a two-stage
   adversary whose first stage only queries the random oracle. Guessing games
   count a failed final check as `b' = 0`.
 - The construction is the **two-signature** variant of §4 (topic signature for
