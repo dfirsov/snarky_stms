@@ -415,8 +415,12 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
 (* the topic-signature projection and the lottery encoding of the       *)
 (* construction, and full-signature reveals.                            *)
 (*                                                                      *)
-(* Guessing-game convention (App. B.1): when the final check fails the  *)
-(* run counts as b' = 0.                                                *)
+(* Guessing-game convention (App. B.1): a failed check of an oracle or  *)
+(* of the finalizer ends the run as if the adversary had output b' = 0, *)
+(* so the run returns [b = 0].  A failed oracle check sets the flag fl; *)
+(* from then on the oracles answer None without effect and the          *)
+(* adversary's output is ignored, which is equivalent to ending the run *)
+(* at that query.                                                       *)
 (* ==================================================================== *)
 module type REOracles = {
   proc reveal(m : ms_msg) : sig option
@@ -437,39 +441,54 @@ module REO (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
   var jj    : int fset             (* challenged indices J              *)
   var mstar : ms_msg option        (* target message m*                 *)
   var zstar : sproj option         (* projection of the target          *)
+  var fl    : bool                 (* a check failed: the run has ended *)
 
+  (* REVEAL(m), lines 6-8.                                              *)
   proc reveal(m : ms_msg) : sig option = {
     var s, r;
 
     r <- None;
-    if (MS.msp pms m) {
-      q <- q `|` fset1 m;
-      s <@ MSc(RO).sig(pms, sk, m);
-      r <- Some s;
+    if (! fl) {
+      if (MS.msp pms m) {
+        q <- q `|` fset1 m;
+        s <@ MSc(RO).sig(pms, sk, m);
+        r <- Some s;
+      } else {
+        fl <- true;
+      }
     }
     return r;
   }
 
+  (* CHALLENGE(m, j), lines 9-19.                                       *)
   proc challenge(m : ms_msg, j : int) : int option = {
     var s, l, v, r;
 
     r <- None;
-    if (MS.msp pms m /\ 1 <= j <= n /\ ! (j \in jj)) {
-      if (mstar = None) {
-        mstar <- Some m;
-        s     <@ MSc(RO).sig(pms, sk, m);
-        zstar <- MS.proj pms s;
-      }
-      if (mstar = Some m) {
-        jj <- jj `|` fset1 j;
-        l  <- if zstar = None then None else enc_lot vk m j (oget zstar);
-        if (l <> None) {
-          v <@ H(RO).eval(hk, oget l);
-          if (b) {
-            v <$ [0 .. M - 1];
-          }
-          r <- Some v;
+    if (! fl) {
+      if (MS.msp pms m /\ 1 <= j <= n /\ ! (j \in jj)) {
+        if (mstar = None) {
+          mstar <- Some m;
+          s     <@ MSc(RO).sig(pms, sk, m);
+          zstar <- MS.proj pms s;
         }
+        if (mstar = Some m) {
+          jj <- jj `|` fset1 j;
+          l  <- if zstar = None then None else enc_lot vk m j (oget zstar);
+          if (l <> None) {
+            v <@ H(RO).eval(hk, oget l);
+            if (b) {
+              v <$ [0 .. M - 1];
+            }
+            r <- Some v;
+          } else {
+            fl <- true;
+          }
+        } else {
+          fl <- true;
+        }
+      } else {
+        fl <- true;
       }
     }
     return r;
@@ -485,13 +504,14 @@ module RandExt (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_Ran
     REO.jj    <- fset0;
     REO.mstar <- None;
     REO.zstar <- None;
+    REO.fl    <- false;
     RO.init();
     REO.hk    <@ H(RO).gen();
     REO.pms   <@ MSc(RO).setup();
     k         <@ MSc(RO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
     b' <@ A(RO, REO(MSc, H, RO)).guess(REO.hk, REO.pms, REO.vk);
-    return if REO.mstar <> None /\ oget REO.mstar \in REO.q
+    return if REO.fl \/ (REO.mstar <> None /\ oget REO.mstar \in REO.q)
            then !REO.b else b' = REO.b;
   }
 }.

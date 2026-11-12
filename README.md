@@ -51,11 +51,15 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   hypothesis, not part of the syntax.
 - **Concrete security**: `n`, `t`, `Nmax`, `M`, `α`, `β`, `φ` are theory
   constants; there is no asymptotic layer.
-- **Game conventions**: an oracle query whose check fails returns
-  `None` and changes nothing (in RandExt the encoding check depends on the
-  hidden signature, where the paper ends the run with `b' = 0`); "SetW once, first" is enforced by a two-stage
-  adversary whose first stage only queries the random oracle. Guessing games
-  count a failed final check as `b' = 0`.
+- **Game conventions**: in the STMS, MS and VC games an oracle query whose
+  check fails returns `None` and changes nothing. In the guessing game
+  RandExt a failed check ends the run as if the adversary had output
+  `b' = 0` (App. B.1): an absorbing flag `REO.fl` silences the oracles and
+  the finalizer returns `[b = 0]`. The proof of (ii) works with a local
+  variant that continues after a failed check and shows that the two agree
+  on B_rand, which makes no failing query (`RandExt_C`). "SetW once, first"
+  is enforced by a two-stage adversary whose first stage only queries the
+  random oracle. Guessing games count a failed final check as `b' = 0`.
 - The construction is the **two-signature** variant of §4 (topic signature for
   eligibility, full-message signature for the body).
 - Positions are one-based, as in the paper.
@@ -70,4 +74,6 @@ and the ROM/Schnorr instantiations.
 make check
 ```
 
-Developed against EasyCrypt `r2026.09`.
+Developed against EasyCrypt `r2026.09`. `make check` also compiles the
+rewinding library in `deps/rewinding` (Firsov and Unruh; see its README),
+used for Lemma D.3.
