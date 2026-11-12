@@ -2,7 +2,7 @@
 
 This file lists every hypothesis (EasyCrypt `declare axiom` inside a
 section, which becomes a premise of the generalized theorem, or a global
-`axiom`) of the formalization of Theorems C.1 and B.1, with the place in
+`axiom`) of the formalization of Theorems C.1 and B.1 and Lemmas D.1 and D.3, with the place in
 the paper it comes from and the reason the proof needs it.
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
@@ -347,6 +347,83 @@ changes:
 
 Both `eval_det` (part (ii)) and `eval_ro` (B.1) are premises. They are
 consistent exactly when `eval_f h k x = hval h (hq k x)`.
+
+## Lemma D.1: the aggregate key as a commitment (`com_binding`, `proof/STMSAvk.eca`)
+
+```
+Pr[ComBinding(B)] <= Pr[AVK-CR(STMS, B')]                (com_binding)
+Pr[ComBinding(B)] <= Pr[VC-Binding(B_bind(B'))]           (com_binding_vc, with C.1(iv))
+```
+
+`ComBinding` is Definition D.2 for `Com(ppVC, VK, w) = STMS.AKey(VK, w)`
+and `Com.Setup = VC.Setup`. `B'` (`BCom`) runs B on the VC parameters of
+the STMS parameters and submits `AKey(VK, w)` of B's first opening.
+
+| Hypothesis | Statement | Paper |
+|---|---|---|
+| `ro_init_ll`, `msetup_ll`, `hgen_ll`, `psetup_ll` | the rest of STMS.Setup terminates | "the setup convention of Section 2 ensures that the other setup calls succeed" |
+
+`com_binding_vc` also needs VC perfect correctness, as `avk_cr` (C.1(iv)).
+
+## Lemma D.3: fixing from binding (`fixing`, `proof/LotteryRO.eca`)
+
+```
+exists E,  Pr[Fix(B).main(E)]  <=  sqrt (Q_dec * Pr[ComBinding(C(B))])
+```
+
+### Game Fix (Definition D.3)
+
+- **Adversary.** A stoppable machine: `init(ppVC)` and `next(answer)`
+  return either one query or the submission `FIX(l, VK, w)`, plus
+  `getState`/`setState` (interface `Adv_Fix`). The game runs the loop
+  (`FRun`), so a saved state can be resumed at a declaration. This is the
+  form of the Firsov–Unruh forking lemma; it is semantically every
+  interactive algorithm.
+- **Queries.** `SAMPLE(m)` (uniform on `[0, m)`; `m <= 0` ends the run with
+  output 0), `DECLARE(c)`, and the declared oracle family O. All calls and
+  answers are recorded in the transcript T.
+- **Oracle model.** O is Omega, the non-lottery part of the component
+  oracle `FO.h`; `env = (Omega, ppVC)`. The lottery oracle H is not part of
+  O or env.
+- **Selector.** `pre[k] = (ppVC, k, decl[k], T, s)` where s is B's state
+  when `DECLARE` returns ok. The minimum over E of the paper becomes an
+  existential: the lemma exhibits one E (a most likely valid opening of the
+  continuation from each saved state) with the bound.
+
+Differences from the paper's definition:
+
+- **No `COIN`.** B may sample internally. For a deterministic B its state
+  is a function of the transcript, so E sees exactly the paper's
+  information and the advantage is the paper's. For a B that samples its
+  coins in advance, E sees them; Lemma D.3 holds for every saved state, so
+  it is proved for this larger class. Theorem D.1 needs only that E does
+  not see later lottery answers, which come from `SAMPLE` after the
+  declaration.
+- **Stoppable form.** In EasyCrypt, "every adversary" is every module of
+  the interface. Composing with Theorem D.1 will require the UnGrind
+  adversary to be stoppable and rewindable in the same way, because B_fix
+  declares at a lottery query inside A's run and the replay resumes there.
+
+### Hypotheses (premises of `fixing`)
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `B_rew` | `getState` returns an encoding `f (glob B)` and leaves the state unchanged; `setState (f g)` sets the state to `g`; `setState` terminates | "the replay restores the adversary state". The form is the `RewProp` hypothesis of the rewinding library |
+| `B_qdec` | B makes at most `Q_dec` declarations | the bound `Q_dec` of the lemma |
+| `B_ll` | the interaction loop with B terminates from any state | PPT. C replays from the declaration B submitted to, the proof's second continuation from a fixed declaration l. When these differ both runs lose, but relating two unrelated runs in pRHL needs them to terminate |
+| `0 <= qdec` | | |
+
+### Proof
+
+C runs B once, saving `pre[k]` at each declaration. If B submits a valid
+opening y to a declaration l, C restores the saved state of l and runs one
+continuation; a second valid opening y' differs from y with the
+probability the paper computes. The proof splits each run at the l-th
+declaration and turns the prefix and the continuation into distributions
+with the reflection lemma of the rewinding library. For each saved state,
+with E the most likely valid opening, `b^2 <= d`
+(`b2_le_d`, `proof/FixMath.ec`). Then Jensen (`E_sq_le`) and
+Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
 
 ## Notes on the paper
 

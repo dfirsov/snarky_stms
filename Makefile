@@ -2,11 +2,11 @@ EC ?= easycrypt
 DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
         deps/rewinding/Reflect.ec deps/rewinding/SquareConvex.ec \
         deps/rewinding/FiniteApproximation.ec deps/rewinding/JensensInf.ec \
-        deps/rewinding/RewWithInit.ec
+        deps/rewinding/RewWithInit.ec proof/FixMath.ec
 SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/STMSCorr.eca \
-       proof/HashRandRO.eca
+       proof/HashRandRO.eca proof/LotteryRO.eca
 
 .PHONY: check
 check:
