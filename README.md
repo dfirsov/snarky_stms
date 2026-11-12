@@ -17,6 +17,8 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
   straight-line PS extraction.
 - **Main reductions** (Theorem C.1 (i)–(iv)) and the lottery grinding
   resistance notion `α-UnGrind` (App. D).
+- **Hash randomness in the random-oracle model** (Theorem B.1):
+  `Adv^RandExt <= Q_lot · Adv^PROJ-PRED`, with the reduction B explicit.
 
 ## Layout
 
@@ -31,6 +33,7 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 | `proof/STMSAvk.eca` | Thm. C.1 (i), (iv) | AVK-CORR from VC correctness (`avk_corr`); AVK-CR from VC binding (`avk_cr`) |
 | `proof/STMSUF.eca` | Thm. C.1 (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_uf`) |
 | `proof/STMSCorr.eca` | Thm. C.1 (ii) | β-AGG-CORR from VC correctness, PS completeness, AVK-CR, hash randomness and the coverage tail (`stms_aggcorr`) |
+| `proof/HashRandRO.eca` | Thm. B.1 | the component oracle split into the lottery oracle H and the family Ω; RandExt from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`) |
 
 Every hypothesis of these theorems, with its source in the paper and the
 reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
@@ -40,8 +43,11 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
 - **Oracles.** All components share one random oracle `in_t -> out_t` with
   domain separation (App. B.2). The proof-system oracle `H_PS` is the slice
   selected by `ps_dom`; `PS.Traced` records exactly that slice for the extractor.
-  The adversary gets the whole oracle. Splitting into independent oracles for
-  the ROM proofs is left to the instantiation (`SplitRO`).
+  The adversary gets the whole oracle. For Theorem B.1, `HashRandRO.eca`
+  fixes the oracle domain and range to disjoint unions: the lottery oracle H
+  (finite domain, uniform on `[0, M)`) and an independent family Ω drawn
+  from an arbitrary distribution (`dh_split`). The proof turns the eager H
+  into a lazy one with `PROM.FinEager`.
 - **Vector commitment** stays abstract and standard-model: setup is a
   distribution, `commit`/`vopen`/`verify` are operators (commitment and openings
   deterministic). Hence STMS `AKey`/`ACheck` are operators too.
@@ -64,9 +70,16 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   eligibility, full-message signature for the body).
 - Positions are one-based, as in the paper.
 
-Not yet defined (needed only for the ROM bounds): projection canonicity
-(Def. D.4), commitment fixing (Def. D.3, the rewinding argument of Lemma D.3),
-and the ROM/Schnorr instantiations.
+Not yet defined (needed only for the ROM bounds of App. D): projection
+canonicity (Def. D.4), commitment fixing (Def. D.3, the rewinding argument
+of Lemma D.3). The Merkle VC and proof-system instantiations are out of
+scope.
+
+**Open item.** Part (ii) with Theorem B.1 plugged in (the term
+`Q_gen · Q_lot · Adv^PROJ-PRED`, App. C.4) is not composed formally yet.
+B_rand runs MS and Hash itself, while `B1`, like every adversary in the
+development, quantifies over adversaries whose state is disjoint from the
+scheme. See [`HYPOTHESES.md`](HYPOTHESES.md).
 
 ## Checking
 

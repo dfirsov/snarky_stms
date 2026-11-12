@@ -2,8 +2,8 @@
 
 This file lists every hypothesis (EasyCrypt `declare axiom` inside a
 section, which becomes a premise of the generalized theorem, or a global
-`axiom`) of the formalization of Theorem C.1, with the place in the paper
-it comes from and the reason the proof needs it.
+`axiom`) of the formalization of Theorems C.1 and B.1, with the place in
+the paper it comes from and the reason the proof needs it.
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` (App. B.1, B.2).
@@ -218,6 +218,95 @@ Q_open factor (guessing the failing attempt) is needed only for
 randomized openings; the stated bound with any `Q_open >= 1` (the paper
 takes `Q_open = n (Q_sign + Nmax)`) follows.
 
+## Theorem B.1: hash randomness in the random-oracle model (`B1`, `proof/HashRandRO.eca`)
+
+```
+2 Pr[RandExt(MSc, H, FO, A)] - 1  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, B(H, A))]
+```
+
+The left-hand side is the signed advantage of Definition B.10, for the
+RandExt game of the construction (lottery encoding `enc_lot`, topic
+projections, full-signature reveals). `B` is the reduction of the paper:
+- one GEN query and no CORRUPT;
+- reveals forwarded to SIGN;
+- challenges answered with uniform values;
+- H sampled lazily;
+- one of the at most `Q_lot` recorded queries parsed and decoded.
+
+It outputs bottom when there is no target, no recorded query, or a parse
+or decoding failure. Bottom is modeled as the handle `h0 + 1`, which B
+never generates, so the PROJ-PRED finalizer rejects it.
+
+### The split oracle (global, in `proof/HashRandRO.eca`)
+
+The theory clones `STMSCorr` with the component oracle's domain and range
+fixed to disjoint unions: `in_t = HQ of hin | OQ of oin` and
+`out_t = HR of int | OR of oout`. Queries `HQ a` go to the lottery
+oracle H, queries `OQ b` go to the auxiliary family Omega.
+
+| Axiom | Statement | Why |
+|---|---|---|
+| `HinFin` (clone of `FinType`) | the domain `hin` of H is finite | H is evaluated on bounded-length strings. The proof replaces the eager H (part of the fixed function `FO.h`) by a lazily sampled one with `PROM.FinEager`, which needs a finite domain |
+| `dh_split` | `dh = dmap (dH * dO) combine`: the H part is uniform on `[0, M)` at every point (`dH`, the uniform function distribution), independent of the Omega part, which is drawn from an arbitrary lossless `dO` | "Fix a random oracle H with range R and a family Omega of public auxiliary random oracles sampled independently of H" |
+
+### Section hypotheses (premises of `B1`)
+
+| Hypothesis | Statement | Paper |
+|---|---|---|
+| `hpar_hq` | `hpar (hq k z) = Some (k, z)` | the outer encoding `<hk, z>` is injective, with parsing |
+| `dec_enc` | `enc_lot v x j z = Some l => dec l = Some z` | the decoder `dec` inverts the lottery encoding |
+| `eval_ro` | `H(FO).eval(k, x)` terminates, returns `hval FO.h (hq k x)` (the H part at `HQ <k, x>`), state unchanged | `Hash.Eval(hk, z) = H(<hk, z>)` |
+| `hgen_noH`, `setup_noH`, `gen_noH`, `sig_noH` | each of `H.gen`, `MSc.setup`, `MSc.gen`, `MSc.sig` gives the same result and state on two oracles with the same Omega part | "Hash.Gen does not query H"; "the algorithms of MS do not query H" |
+| `msetup_ok`, `mgen_ok` | setup outputs honest parameters (`pp_ok`); key generation under honest parameters outputs a valid pair (`kp_valid`) | "for every honestly generated (pp, sk, vk)" |
+| `sig_proj` | for a valid key pair and an admissible message, signing terminates, its projection is `projf FO.h pms s x`, and it leaves `glob MSc` unchanged | common-projection hypothesis; MS algorithms are stateless |
+| `enc_pub` | for a valid key pair, an admissible `x` and `j` in `[1..n]`: `projf <> None /\ enc_lot v x j (oget projf) <> None` holds exactly when `encp pms x` | see below |
+| `msig_ll`, `msetup_ll`, `mgen_ll`, `hgen_ll` | the algorithms terminate | PPT |
+| `A_ll` | A terminates for terminating oracles | PPT |
+| `ge0_qlot`, `A_qlot` | `0 <= Q_lot`; with its queries counted by the wrapper `QH` (any oracles), A makes at most `Q_lot` distinct queries to H | "Q_lot on distinct queries to H in the complete game, excluding internal challenge evaluations": the challenges, MS and Hash.Gen do not query H through A's oracle |
+
+*Why the hypotheses are needed:*
+
+- `noH`: the proof keeps an independent "phantom" H part in `FO.h` for the
+  MS and Hash.Gen calls and gives the adversary and the challenges a
+  separate H (first eager, then lazy). This step is only sound if those
+  algorithms ignore H.
+- `sig_proj`: B cannot sign the target. The proof removes the signature
+  computed at the first challenge (game G2) and recomputes its projection
+  from `projf`. The prediction finalizer signs the target once more, after
+  the run. Both steps need every honest signature to have projection
+  `projf`, and need signing not to change the scheme state that later
+  reveals use. `projf` is the same operator as in part (ii).
+- `enc_pub`: the paper assumes `enc(vk, m, j, Proj(sigma)) <> bot` for
+  every admissible `m`, so the check `v <> bot` of a challenge never
+  fails, and B does not need the hidden projection to answer it.
+  - The lottery encoding of App. C.1 takes encoded topics only. For an
+    admissible MS message that is not an encoded topic, the literal
+    hypothesis does not hold.
+  - `enc_pub` generalizes it: the check fails exactly off a public
+    predicate `encp`. The paper's case is `encp = MS.msp`; for the
+    construction, `encp = tmsp` (admissible encoded topics), as in
+    `enc_ok` of part (ii).
+  - B then evaluates the check as `encp`.
+- `A_ll`: three steps are up-to-bad arguments, which need the adversary to
+  terminate:
+  - stopping the run when a reveal names the target, or the first
+    challenge names a revealed message (`RandExt_GE`);
+  - replacing H by an independent H' in the challenges (`D_G1`);
+  - the eager-to-lazy switch.
+
+### Adversary class and composition with part (ii)
+
+As everywhere in the development, A's state is disjoint from the scheme
+(`MSc`, `H`). So `B1` cannot yet be instantiated with A := B_rand of
+part (ii). B_rand runs MS and Hash itself, which EasyCrypt's module
+restrictions forbid for the same `MSc`, `H`. The paper's composed
+correctness term `Q_gen * Q_lot * Adv^PROJ-PRED` (App. C.4) is therefore
+not machine-checked yet.
+
+Making the adversary a functor over the scheme fixes the restriction, but
+then the up-to-bad rule requires A to terminate for *every* scheme, which
+B_rand does not. See the open items in `README.md`.
+
 ## Notes on the paper
 
 - Game UnGrind's CORRUPT listing (App. D.1, lines 18-19) omits the updates
@@ -227,3 +316,19 @@ takes `Q_open = n (Q_sign + Nmax)`) follows.
 - Game UnGrind's SetW has no capacity check `N <= Nmax`; the reduction
   B_lot of (iii) performs the STMS check before forwarding, as the paper
   says, so the proof is unaffected.
+- Proof of Theorem B.1 (App. B.5, pp. 23-24):
+  - "Adv = 2 Pr[G0] - 1/2" (p. 23) should read "2 Pr[G0] - 1".
+  - "Adv = 2 Pr[G0] - Pr[G1] <= Pr[E]" (p. 24) should read
+    "2 (Pr[G0] - Pr[G1])". With Pr[G1] = 1/2 and
+    Pr[G1 sets bad] = Pr[E] / 2 this still gives the stated bound.
+  - The formal proof fixes the hidden bit instead:
+    `2 Pr[G0] - 1 = Pr[G0, b = 0 : b' = 0] - Pr[G0, b = 1 : b' = 0]`.
+    The b = 1 game equals the game with uniform challenges; the b = 0
+    game differs from that game only after the bad event (lemma
+    `adv_GU`). The result is the same bound,
+    `Adv <= Pr[bad] <= Q_lot * Adv^PROJ-PRED`.
+  - The claim "in the case b = 1 the challenges return uniform values in
+    both games, so the two games coincide" needs a lazy-sampling step. In
+    G0 the discarded evaluation H(y_j) still fixes H at y_j. The formal
+    proof makes this evaluation a `sample` of the lazy oracle, which is a
+    no-op (`PROM.RO_LRO`).
