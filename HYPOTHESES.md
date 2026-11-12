@@ -202,9 +202,11 @@ to avoid formalizing the Chernoff bound (agreed scope decision).
 
 ### Advantage of B_rand
 
-The term `qgen * (2 Pr[RandExt(B_rand)] - 1)` uses the signed advantage
-of Definition B.10, not its absolute value. The hybrid argument proves the
-identity `Pr[H_0] = Pr[H_qgen] + qgen * (2 Pr[RandExt(B_rand)] - 1)`.
+The term `qgen * (2 Pr[RandExt(B_rand)] - 1)` omits the absolute value
+of Definition B.10 (`Adv^RandExt = |2 Pr[RandExt] - 1|`). The signed
+quantity is at most `Adv^RandExt`, so this bound implies the paper's. The
+hybrid argument proves the identity
+`Pr[H_0] = Pr[H_qgen] + qgen * (2 Pr[RandExt(B_rand)] - 1)`.
 
 ### Premises of `stms_aggcorr`
 
@@ -221,10 +223,10 @@ takes `Q_open = n (Q_sign + Nmax)`) follows.
 ## Theorem B.1: hash randomness in the random-oracle model (`B1`, `proof/HashRandRO.eca`)
 
 ```
-2 Pr[RandExtA(MSc, H, FO, A)] - 1  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, A))]
+|2 Pr[RandExtA(MSc, H, FO, A)] - 1|  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, A))]
 ```
 
-The left-hand side is the signed advantage of Definition B.10, for the
+The left-hand side is the advantage of Definition B.10, for the
 RandExt game of the construction (lottery encoding `enc_lot`, topic
 projections, full-signature reveals).
 
@@ -435,16 +437,13 @@ Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
   B_lot of (iii) performs the STMS check before forwarding, as the paper
   says, so the proof is unaffected.
 - Proof of Theorem B.1 (App. B.5, pp. 23-24):
-  - "Adv = 2 Pr[G0] - 1/2" (p. 23) should read "2 Pr[G0] - 1".
-  - "Adv = 2 Pr[G0] - Pr[G1] <= Pr[E]" (p. 24) should read
-    "2 (Pr[G0] - Pr[G1])". With Pr[G1] = 1/2 and
-    Pr[G1 sets bad] = Pr[E] / 2 this still gives the stated bound.
-  - The formal proof fixes the hidden bit instead:
+  - The formal proof fixes the hidden bit instead of comparing G0 and G1
+    with a random bit:
     `2 Pr[G0] - 1 = Pr[G0, b = 0 : b' = 0] - Pr[G0, b = 1 : b' = 0]`.
     The b = 1 game equals the game with uniform challenges; the b = 0
-    game differs from that game only after the bad event (lemma
-    `adv_GU`). The result is the same bound,
-    `Adv <= Pr[bad] <= Q_lot * Adv^PROJ-PRED`.
+    game differs from that game only after the bad event, in both
+    directions (lemma `adv_GU`). The result is the paper's bound,
+    `|2 Pr[G0] - 1| <= Pr[bad] <= Q_lot * Adv^PROJ-PRED`.
   - The claim "in the case b = 1 the challenges return uniform values in
     both games, so the two games coincide" needs a lazy-sampling step. In
     G0 the discarded evaluation H(y_j) still fixes H at y_j. The formal

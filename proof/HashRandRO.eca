@@ -1507,9 +1507,10 @@ call (: ={FO.h}); 1: by sim.
 by wp; rnd; rnd; auto.
 qed.
 
-(* Collecting: the signed RandExt advantage is at most Pr[GU : bad].    *)
+(* Collecting: the RandExt advantage |2 Pr[win] - 1| of Definition B.10 *)
+(* is at most Pr[GU : bad].                                             *)
 local lemma adv_GU &m :
-  2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r
+  `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
   <= Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
 proof.
 have hll : islossless GE.main.
@@ -1541,6 +1542,29 @@ have h2 : Pr[GE.main(false) @ &m : !res]
                      !res \/ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]).
   + by byequiv D_G1 => // /#.
   by rewrite Pr[mu_or]; smt(mu_bounded).
+(* The other direction: G1 differs from G0 (b = 0) only after bad.     *)
+have h2' : Pr[GL(CVu).main() @ &m : !res]
+           <= Pr[GE.main(false) @ &m : !res]
+            + Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+- rewrite (GE_LRO false (fun r => !r) &m) /=.
+  have <- : Pr[GL(CVp).main() @ &m : !res] = Pr[GL(CVu).main() @ &m : !res].
+  + by byequiv G1_GU => //; smt().
+  have <- : Pr[GL(CVp).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+            = Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+  + by byequiv G1_GU => //; smt().
+  have : Pr[GL(CVp).main() @ &m : !res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+         <= Pr[HRO.MainD(D, HRO.LRO).distinguish(false) @ &m : !res].
+  + byequiv (_ : ={glob A, glob MSc, glob H} /\ arg{2} = false
+                 ==> (!res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log){1} => !res{2}) => //.
+    by symmetry; conseq D_G1 => /#.
+  move=> hle.
+  have -> : Pr[GL(CVp).main() @ &m : !res]
+            = Pr[GL(CVp).main() @ &m : !res /\ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+            + Pr[GL(CVp).main() @ &m : !res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+  + by rewrite Pr[mu_split (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log)].
+  have : Pr[GL(CVp).main() @ &m : !res /\ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+         <= Pr[GL(CVp).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log] by rewrite Pr[mu_sub].
+  smt().
 have h3 : Pr[GE.main(true) @ &m : !res] = Pr[GL(CVu).main() @ &m : !res].
 - rewrite (GE_LRO true (fun r => !r) &m) /=.
   by byequiv D1_GU.
@@ -2047,7 +2071,7 @@ by wp; call{2} msig_ll; auto => /> /#.
 qed.
 
 lemma B1 &m :
-  2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r
+  `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
   <= qlot%r * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
 proof.
 have h1 := adv_GU &m.
