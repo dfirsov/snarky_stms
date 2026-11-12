@@ -33,9 +33,10 @@ type oin, oout.      (* domain and range of the auxiliary oracles Omega  *)
 type rin  = [ HQ of hin | OQ of oin ].
 type rout = [ HR of int | OR of oout ].
 
-clone include STMSCorr with
-  type in_t  <- rin,
-  type out_t <- rout.
+(* The size M of the hash range [0, M) of the construction; the lottery *)
+(* oracle H below takes values in it.                                   *)
+op M : int.
+axiom M_ge2 : 2 <= M.
 
 clone FinType as HinFin with type t = hin.
 
@@ -104,8 +105,25 @@ op dH = HFE.MUniFinFun.dfun dHout.
 op [lossless] dO : (oin -> oout) distr.
 
 (* The component oracle is the pair (H, Omega), sampled independently.  *)
-axiom dh_split :
+op dh = dmap (dH `*` dO) (fun (p : (hin -> int) * (oin -> oout)) => combine p.`1 p.`2).
+
+lemma dh_split :
   dh = dmap (dH `*` dO) (fun (p : (hin -> int) * (oin -> oout)) => combine p.`1 p.`2).
+proof. by []. qed.
+
+lemma dh_lossless : is_lossless dh.
+proof.
+apply dmap_ll; apply dprod_ll; split; 2: exact dO_ll.
+by apply HFE.MUniFinFun.dfun_ll => x; rewrite /dHout; apply dinter_ll; smt(M_ge2).
+qed.
+
+clone include STMSCorr with
+  type in_t  <- rin,
+  type out_t <- rout,
+  op   M     <- M,
+  op   dh    <- dh
+proof ge2_M by exact: M_ge2,
+      dh_ll by exact: dh_lossless.
 
 (* -------------------------------------------------------------------- *)
 (* Encodings                                                            *)

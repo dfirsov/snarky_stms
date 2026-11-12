@@ -79,7 +79,8 @@ op short_real h pms hk (skm : (int, sk) fmap) (vkm : (int, vk) fmap)
 op valid_share h (p : rpp) (a : avk) (m : msg) (g : share) =
      elig_f h p a m g
   /\ ver_f h p.`1 g.`s_vk (enc_top m.`1) g.`s_stop
-  /\ ver_f h p.`1 g.`s_vk (enc_full m) g.`s_sig.
+  /\ ver_f h p.`1 g.`s_vk (enc_full m) g.`s_sig
+  /\ share_ok g.
 
 op scan_f h (p : rpp) (a : avk) (m : msg) (cs : share list) (sel : share list)
           (js : int fset) : share list =
@@ -194,9 +195,9 @@ by move=> _; apply ih => // g' g'' hg' hg''; apply hle => //=; rewrite hg''.
 qed.
 
 lemma cand_mem (sigma : (int, (vk * share option) list) fmap) i rw x g :
-  sigma.[i] = Some rw => (x, Some g) \in rw => g \in candidates sigma.
+  sigma.[i] = Some rw => (x, Some g) \in rw => share_ok g => g \in candidates sigma.
 proof.
-move=> hi hx; rewrite /candidates mem_sort mem_undup -flattenP.
+move=> hi hx hok; rewrite /candidates mem_sort mem_filter hok /= mem_undup -flattenP.
 exists (pmap (fun (p : vk * share option) => p.`2) rw); split.
 - apply/mapP; exists rw; split => //.
   by rewrite -memE mem_frng rngE /=; exists i.
@@ -205,7 +206,7 @@ qed.
 
 lemma cand_sorted (sigma : (int, (vk * share option) list) fmap) :
   sorted idx_le (candidates sigma).
-proof. by rewrite /candidates; apply sort_sorted; rewrite /idx_le => x y /#. qed.
+proof. by have := cand_sorted_idx sigma; rewrite /idx_le. qed.
 
 (* With at least t valid indices among sorted candidates, the scan      *)
 (* selects t valid shares at strictly increasing indices.               *)
@@ -307,7 +308,8 @@ proof.
 move=> hc; apply cover_vidx => j hj hcv.
 have [i rw x g [#] hi hx hv hidx] := hc j hj hcv.
 rewrite /vidx mem_oflist -hidx; apply map_f.
-by rewrite mem_filter hv /=; apply (cand_mem _ i rw x).
+rewrite mem_filter hv /=; apply (cand_mem _ i rw x) => //.
+by move: hv; rewrite /valid_share.
 qed.
 
 (* Position i has a valid terminal share at each index its row covers.  *)
@@ -1055,7 +1057,7 @@ proc; sp; if; last by auto => /> /#.
 seq 2 : (akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ (a, m) = x0 /\ p = p0 /\ z = z0 /\ !b
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - ecall (asig_det_h p0.`1 (top_list z0) gm).
   ecall (akey_det_h p0.`1 (map (fun g => g.`s_vk) z0) gm).
@@ -1067,7 +1069,7 @@ seq 3 : (b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - while (0 <= i <= t
          /\ b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
@@ -1076,15 +1078,15 @@ seq 3 : (b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
   + wp; ecall (elig_det_h p a m (nth witness z i) gh).
-    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hs hgm hgh hbb hlt.
+    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hok hs hgm hgh hbb hlt.
     split => // _ r h0 [-> ->] /=.
     rewrite (take_nth witness) 1:/# -cats1 all_cat /=.
     smt().
   wp; ecall (aver_det_h p0.`1 (oget akms) (enc_top m.`1) (oget ttop) gm).
-  skip => /> &hr _ _ hsz _ _ _; split; 1: by rewrite take0; smt(ge1_t).
+  skip => /> &hr _ _ hsz _ _ _ _; split; 1: by rewrite take0; smt(ge1_t).
   move=> i0 hn hi0 hit.
   have := cat_take_drop i0 z0; smt(all_cat take_size).
 if; last by auto => /> /#.
@@ -1095,7 +1097,7 @@ seq 2 : (tbod = asig_f FO.h p0.`1 (full_list z0) /\ !b
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - wp; ecall (asig_det_h p0.`1 (full_list z0) gm).
   by skip => /> /#.
@@ -1134,6 +1136,7 @@ have -> : map fst (top_list sel) = map (fun g => g.`s_vk) sel by rewrite /top_li
 have -> : map fst (full_list sel) = map (fun g => g.`s_vk) sel by rewrite /full_list -map_comp.
 move=> [#] hak htt hav [#] _ htb hab.
 rewrite /rs_eval_f /= hmd hsz /= hak htt hav htb hab /=.
+split; 1: by apply/allP => g hg; move/allP: hall => /(_ g hg); rewrite /valid_share.
 split; 1: by move: hsort; rewrite /idx_sorted /idx_lt.
 by apply/allP => g hg; move/allP: hall => /(_ g hg); rewrite /valid_share.
 qed.
@@ -1178,7 +1181,11 @@ have hi : 1 <= i <= size vks by move: hn; rewrite /STMS.nth1; smt(nth_out).
 move: hac; rewrite /acheck /akey; case _: (reg_commit pvc vks ws) => //= ca hca ha.
 have [hop hver] := vc_open_ok pvc vks ws i ca hca hi hvc.
 have hvs' : size ws = size vks by move: hca; rewrite /reg_commit /valid_stakes; smt().
+have hvst : valid_stakes vks ws by move: hca; rewrite /reg_commit; case: (valid_stakes vks ws).
 rewrite /valid_share /elig_f /lot_in /= hvt hvs /= hpr hpn /= hen /=.
+split; last first.
+- rewrite /share_ok /=; apply theta_range; 1,2: smt().
+  by apply mem_nth; smt().
 rewrite -ha /=; split; 1: smt().
 split.
 - move: hver; rewrite registry_nth // 1:/#.
@@ -1238,7 +1245,7 @@ auto => /> &hr [#] -> _ -> hkp hn hac hap hvc hj1 hjn hlt hvt hpr.
 split; 1: smt(app_msp_ms).
 move=> _ _ sb hvs _.
 have := term_valid h0 pms0 hk0 pvc0 vks0 ws0 i0 sk0 vk0 j0 m0 stop{hr} sb hkp hn hac hap hvc hj1 hjn hlt hvt hpr hvs.
-by rewrite /valid_share /elig_f /=.
+by rewrite /valid_share /elig_f /share_ok /=; smt().
 qed.
 
 local lemma sig_true : hoare [STMSc(MSc, H, P, FO).sig : true ==> true].
@@ -1555,7 +1562,8 @@ seq 4 : (#pre /\ GC.sel = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
 - wp; while (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ GC.a = a0 /\ GC.m = m0
              /\ (glob MSc) = gm /\ (glob H) = gh
              /\ scan_f h0 pp0.`1 a0 m0 cands GC.sel js
-                = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
+                = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0
+             /\ all share_ok cands).
   + exlim (head witness cands) => g0.
     sp; if.
     * seq 1 : (FO.h = h0 /\ STMS.STMSO.pp = pp0 /\ GC.a = a0 /\ GC.m = m0
@@ -1563,10 +1571,15 @@ seq 4 : (#pre /\ GC.sel = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
                /\ scan_f h0 pp0.`1 a0 m0 (g0 :: cands) GC.sel js
                   = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0
                /\ size GC.sel < t
-               /\ e = elig_f h0 pp0.`1 a0 m0 g0).
+               /\ e = elig_f h0 pp0.`1 a0 m0 g0
+               /\ share_ok g0 /\ all share_ok cands).
       - ecall (elig_det_h pp0.`1 a0 m0 g0 gh).
-        auto => /> &hr c0 hsc hne hsz hidx.
-        by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
+        auto => /> &hr c0 hsc hok hne hsz hidx.
+        have hc : c0 = head witness c0 :: behead c0 by rewrite head_behead.
+        have [hh hb] : share_ok (head witness c0) /\ all share_ok (behead c0)
+          by move: hok; rewrite {1}hc.
+        split; 1: by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
+        by move: hh; rewrite /share_ok; smt().
       if.
       + seq 1 : (#pre /\ b1 = ver_f h0 pp0.`1.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop).
         * by ecall (ver_det_h pp0.`1.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop gm); auto.
@@ -1578,9 +1591,14 @@ seq 4 : (#pre /\ GC.sel = scan_f h0 pp0.`1 a0 m0 (candidates sg0) [] fset0).
           auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
         auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
       auto => /> &hr; rewrite /valid_share /elig_f /=; smt().
-    auto => /> &hr c0 hsc hne hsz hidx.
-    by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
-  auto => /> &hr _ _ _ _ sel c0 js0 hex <-.
+    auto => /> &hr c0 hsc hok hne hsz hidx.
+    have hc : c0 = head witness c0 :: behead c0 by rewrite head_behead.
+    have [_ hb] : share_ok (head witness c0) /\ all share_ok (behead c0)
+      by move: hok; rewrite {1}hc.
+    split; 1: by rewrite -hsc (scan_step _ _ _ _ c0) //= hidx.
+    by [].
+  auto => /> &hr _ _ _ _; split; 1: by apply/allP => g /cand_ok.
+  move=> sel c0 js0 hex <- _.
   case: (c0 = []) => [-> // | hne]; rewrite scan_stop //; smt().
 sp; if.
 - wp; call (: true); try (by apply rs_setup_true); try (by apply rs_eval_true);

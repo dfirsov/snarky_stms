@@ -72,7 +72,7 @@ op rs_eval_f h (p : rpp) (x : avk * msg) (z : share list) =
   let ak = akey_f h p.`1 (map (fun g => g.`s_vk) z) in
   let tt = asig_f h p.`1 (top_list z) in
   let tb = asig_f h p.`1 (full_list z) in
-     mdom a m /\ size z = t /\ idx_sorted z
+     mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
   /\ ak <> None /\ tt <> None
   /\ aver_f h p.`1 (oget ak) (enc_top m.`1) (oget tt)
   /\ all (elig_f h p a m) z
@@ -367,7 +367,7 @@ lemma batch_win h (p : rpp) a m z c :
   /\ listver_f h p.`1 (batch_out m z c).`1 (batch_out m z c).`2.
 proof.
 rewrite /rs_eval_f /ind_f /top_bad /batch_out /listver_f /=.
-move=> -[#] hmd hsz _ hak htt hav _ htb hab hind hc.
+move=> -[#] hmd hsz _ _ hak htt hav _ htb hab hind hc.
 have [hmt hmf] := app_msp_ms p.`1 m _; 1: by move: hmd; rewrite /mdom.
 have hne : z <> [] by smt(ge1_t).
 have hk1 : map fst (top_list z) = map (fun g => g.`s_vk) z by rewrite /top_list -map_comp.
@@ -601,7 +601,7 @@ lemma unauth_win h (p : rpp) vks a m zo cu sg ws nn ww ext creg copen ind cnt
 proof.
 rewrite /sim_post => -[#] hsz _ hac _ hmd -> -> -> _ -> hcu hdom hsg.
 pose z := odflt [] zo; move=> [_ hrs] hcreg hco hnc.
-move: (hrs); rewrite /rs_eval_f /= => -[#] _ hszt _ hak htt hav hall _ _.
+move: (hrs); rewrite /rs_eval_f /= => -[#] _ hszt _ _ hak htt hav hall _ _.
 have [hmt _] := app_msp_ms p.`1 m _; 1: by move: hmd; rewrite /mdom.
 have [g [hgz hgn]] : exists g, g \in z /\ ! (g.`s_pos \in cu).
 - apply/negbNE/negP => hne; apply/hnc/allP => g hg /=.
@@ -707,7 +707,7 @@ lemma counted_win h (p : rpp) vks a m zo cu sg ws nn ww ext creg copen ind cnt
 proof.
 rewrite /sim_post => -[#] hsz _ hac hww hmd -> -> -> -> -> hcu hst hws hsg hdown.
 pose z := odflt [] zo; move=> [_ hrs] hcreg hco hind hcnt /=.
-move: (hrs); rewrite /rs_eval_f /= => -[#] _ hszt hsort _ _ _ hall _ _.
+move: (hrs); rewrite /rs_eval_f /= => -[#] _ hszt _ hsort _ _ _ hall _ _.
 move: hac (hcreg); rewrite /acheck /akey /reg_commit.
 case: (valid_stakes vks ws) => hvs //.
 case _: (VC.commit p.`3 (registry vks ws)) => // ca hca /= ha _.
@@ -1156,7 +1156,7 @@ proc; sp; if; last by auto => /> /#.
 seq 2 : (akms = akey_f FO.h p0.`1 (map (fun g => g.`s_vk) z0)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ (a, m) = x0 /\ p = p0 /\ z = z0 /\ !b
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - ecall (asig_det_h p0.`1 (top_list z0) gm).
   ecall (akey_det_h p0.`1 (map (fun g => g.`s_vk) z0) gm).
@@ -1168,7 +1168,7 @@ seq 3 : (b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - while (0 <= i <= t
          /\ b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
@@ -1177,15 +1177,15 @@ seq 3 : (b = (aver_f FO.h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
   + wp; ecall (elig_det_h p a m (nth witness z i) gh).
-    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hs hgm hgh hbb hlt.
+    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hok hs hgm hgh hbb hlt.
     split => // _ r h0 [-> ->] /=.
     rewrite (take_nth witness) 1:/# -cats1 all_cat /=.
     smt().
   wp; ecall (aver_det_h p0.`1 (oget akms) (enc_top m.`1) (oget ttop) gm).
-  skip => /> &hr _ _ hsz _ _ _; split; 1: by rewrite take0; smt(ge1_t).
+  skip => /> &hr _ _ hsz _ _ _ _; split; 1: by rewrite take0; smt(ge1_t).
   move=> i0 hn hi0 hit.
   have := cat_take_drop i0 z0; smt(all_cat take_size).
 if; last by auto => /> /#.
@@ -1196,7 +1196,7 @@ seq 2 : (tbod = asig_f FO.h p0.`1 (full_list z0) /\ !b
          /\ ttop = asig_f FO.h p0.`1 (top_list z0)
          /\ akms <> None /\ ttop <> None
          /\ (a, m) = x0 /\ p = p0 /\ z = z0
-         /\ mdom a m /\ size z = t /\ idx_sorted z
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
          /\ (glob MSc) = gm /\ (glob H) = gh).
 - wp; ecall (asig_det_h p0.`1 (full_list z0) gm).
   by skip => /> /#.

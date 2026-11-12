@@ -3,24 +3,58 @@
 This file lists every hypothesis (EasyCrypt `declare axiom` inside a
 section, which becomes a premise of the generalized theorem, or a global
 `axiom`) of the formalization of Theorems C.1 and B.1 and Lemmas D.1 and D.3, with the place in
-the paper it comes from and the reason the proof needs it.
+the paper it comes from and the reason the proof needs it. The global
+axioms have a model (see "Global axioms").
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` (App. B.1, B.2).
 
-## Global parameters and distributions
+## Global axioms
+
+Global axioms are assumed by every theorem, so the file
+`proof/Consistency.ec` checks that they have a model. It clones the top
+theory `LotteryRO`, which includes all the others, with concrete
+parameters, and proves every axiom below for them. The model is
+degenerate (`n = t = Nmax = 1`, `M = 2`, `phi` the identity) and shows
+consistency only. In particular, the premise `t/n < phi(beta) - Nmax/M`
+of `coverage_tail` fails in it, so it does not test the Chernoff bound.
+EasyCrypt does not report the axioms that a clone leaves unproved, so the
+list was compiled by hand from `proof/*` and from the library theories
+they clone (only `FinType` contributes one).
+
+### Constraints on the parameters
 
 | Axiom | File | Why |
 |---|---|---|
 | `ge1_t`, `t_le_n` | STMSDef, STMSConstruction | `1 <= t <= n` (Sec. 3): a certificate has at least one share, and at most one per lottery index |
 | `ge1_nmax` | VectorCommitment, STMSDef, STMSConstruction | `Nmax >= 1`: the registry capacity |
-| `ge2_M` | STMSConstruction | the hash range `[0..M-1]` has at least two values |
+| `ge2_M` | STMSConstruction (given by `M_ge2` in HashRandRO) | the hash range `[0..M-1]` has at least two values |
+| `phi_range` | STMSConstruction | the stake function maps `[0,1]` to `[0,1]` (Sec. 4.1, "Fix a stake function phi : [0,1] -> [0,1]"); honest thresholds `floor(M phi(w/W))` therefore lie in `{0..M}` and pass share parsing |
 | `alpha_bounds`, `beta_bounds` | STMSDef, STMSConstruction | `0 <= alpha < 1`, `0 < beta <= 1` (Sec. 3) |
 | `ge1_qgen` | STMSCorr | `Q_gen >= 1` in bound (2) |
-| `op [lossless] dh` | STMSUF | the oracle distribution is lossless (the oracle is always defined) |
 | `op [lossless] VC.dsetup` | VectorCommitment | VC setup terminates |
+| `op [lossless] dO` | HashRandRO | the auxiliary oracles Omega are always defined |
 
-All are satisfiable constraints on abstract constants.
+### Interfaces of abstract operators
+
+| Axiom | File | Why |
+|---|---|---|
+| `enc_top_inj`, `enc_full_inj`, `enc_top_full` | STMSConstruction | the tagged encodings `<x>_T`, `<m>_B` are injective and the tags separate them (App. C.1, "Encodings") |
+| `enc_lot_idx`, `enc_lot_inj` | STMSConstruction | the lottery encoding `<vk, x, j, z>_L` fails outside `j in [1..n]` and is injective where defined |
+| `app_msp_ms` | STMSConstruction | encoded application messages are admissible MS messages |
+| `enc_lex_total`, `enc_lex_anti`, `enc_lex_trans` | STMSConstruction | the lexicographic order on canonical share encodings is a total order; the canonical encoding is injective on the tuple of share fields (`share_fields`), so the order is stated on these tuples. It breaks ties among candidates at the same index (App. C.1, "Enumeration in aggregation") |
+| `VC.commit_size`, `VC.verify_pos` | VectorCommitment | Commit takes vectors of length `1..Nmax`; Verify rejects positions outside `[1..Nmax]` (App. B.6) |
+| `HinFin.enum_spec` (clone of `FinType`) | HashRandRO | the domain of the lottery oracle H is finite (see "The split oracle") |
+
+### Mathematical facts
+
+| Axiom | File | Why |
+|---|---|---|
+| `coverage_tail` | STMSCorr | the coverage bound of part (ii): equations (6) and (8) with the lower Chernoff tail. See "Coverage tail" below |
+
+The oracle distribution of Theorem B.1 is a definition, not an axiom:
+`dh = dmap (dH * dO) combine` in `HashRandRO` (lemma `dh_split`), and its
+losslessness `dh_ll`, an axiom of `STMSUF`, is proved there.
 
 ## Common to parts (ii) and (iii): determinism (Step 0)
 
@@ -41,7 +75,7 @@ as the VC games have none.
 
 | Hypothesis | Statement | Why |
 |---|---|---|
-| `setup_plus_sim` | the augmented PS setup outputs the honest PS parameters with the same component state | Definition B.14 (simulation of setup by the extractor's setup) |
+| `setup_plus_sim` | the augmented PS setup outputs the honest PS parameters with the same component state | Definition B.14 (simulation of setup by the extractor's setup). The extractor `X` cannot access `glob P` (module restriction), so the hypothesis also makes `P.setup` leave `glob P` unchanged: the PS keeps no state between its algorithms. This is the paper's syntax, in which PS.Setup outputs `pp` and Prove and Verify receive it as input (App. B.7) |
 | `setup_tr`, `gen_tr`, `msig_tr`, `hgen_tr` | `MSc.setup/gen/sig` and `H.gen` on the traced oracle leave the PS trace unchanged | domain separation of H_PS (App. B.2): the MS/AGG-UF/BATCH/UnGrind challengers run these algorithms untraced, while the analysis game runs them traced |
 | `extract_ll`, `verify_ll` | the extractor and the PS verifier terminate | PPT |
 | `VC.perfectly_correct` | premise of `stms_uf` | assumed in Theorem C.1(iii) |
@@ -266,10 +300,10 @@ fixed to disjoint unions: `in_t = HQ of hin | OQ of oin` and
 `out_t = HR of int | OR of oout`. Queries `HQ a` go to the lottery
 oracle H, queries `OQ b` go to the auxiliary family Omega.
 
-| Axiom | Statement | Why |
+| Axiom or definition | Statement | Why |
 |---|---|---|
 | `HinFin` (clone of `FinType`) | the domain `hin` of H is finite | H is evaluated on bounded-length strings. The proof replaces the eager H (part of the fixed function `FO.h`) by a lazily sampled one with `PROM.FinEager`, which needs a finite domain |
-| `dh_split` | `dh = dmap (dH * dO) combine`: the H part is uniform on `[0, M)` at every point (`dH`, the uniform function distribution), independent of the Omega part, which is drawn from an arbitrary lossless `dO` | "Fix a random oracle H with range R and a family Omega of public auxiliary random oracles sampled independently of H" |
+| `dh` (definition, lemma `dh_split`) | `dh = dmap (dH * dO) combine`: the H part is uniform on `[0, M)` at every point (`dH`, the uniform function distribution), independent of the Omega part, which is drawn from an arbitrary lossless `dO` | "Fix a random oracle H with range R and a family Omega of public auxiliary random oracles sampled independently of H" |
 
 ### Section hypotheses (premises of `B1`)
 

@@ -10,7 +10,7 @@
 (* full-message signature, which binds the body.                        *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr DBool DInterval.
-require MultiSig HashScheme VectorCommitment ProofSystem STMSDef.
+require MultiSig HashScheme VectorCommitment ProofSystem STMSDef StdOrder.
 
 (* ==================================================================== *)
 (* Parameters                                                           *)
@@ -49,7 +49,10 @@ axiom ge1_nmax : 1 <= nmax.
 op M : int.
 axiom ge2_M : 2 <= M.
 
+(* The stake function phi : [0,1] -> [0,1] (Section 4.1).              *)
 op phi : real -> real.
+
+axiom phi_range (r : real) : 0%r <= r <= 1%r => 0%r <= phi r <= 1%r.
 
 (* Security-game parameters.                                            *)
 op alpha : real.
@@ -185,6 +188,33 @@ op registry (vks : vk option list) (ws : int list) : entry list =
 op reg_commit (pvc : vc_pp) (vks : vk option list) (ws : int list) =
   if valid_stakes vks ws then VC.commit pvc (registry vks ws) else None.
 
+(* A stake of a nonnegative stake vector is at most the total.         *)
+lemma le_wtotal (ws : int list) w :
+  all (fun x => 0 <= x) ws => w \in ws => w <= wtotal ws.
+proof.
+rewrite /wtotal; elim: ws => //= x ws ih [hx hws] [->> | hw].
+- by have := sumz_ge0 ws _ => //; smt(allP).
+by have := ih hws hw; smt().
+qed.
+
+(* Registry entries of valid stake vectors pass share parsing.          *)
+lemma theta_range (ws : int list) w :
+  all (fun x => 0 <= x) ws => 0 < wtotal ws => w \in ws =>
+  0 <= w /\ 0 <= theta w (wtotal ws) <= M.
+proof.
+move=> hall hpos hw.
+have hw0 : 0 <= w by move/allP: hall => /(_ w hw).
+have hwW := le_wtotal ws w hall hw.
+have hr : 0%r <= w%r / (wtotal ws)%r <= 1%r.
+- split; 1: smt().
+  by rewrite StdOrder.RealOrder.ler_pdivr_mulr; smt().
+have [hp0 hp1] := phi_range _ hr.
+have hM : 0%r <= M%r * phi (w%r / (wtotal ws)%r) <= M%r by smt(ge2_M).
+rewrite /theta hw0 /=; split.
+- have := floor_gt (M%r * phi (w%r / (wtotal ws)%r)); smt().
+have := floor_le (M%r * phi (w%r / (wtotal ws)%r)); smt().
+qed.
+
 (* STMS.AKey (Section 4.2, lines 26-31).                                *)
 op akey (pvc : vc_pp) (vks : vk option list) (ws : int list) : avk option =
   omap (fun (ca : com * aux) => (ca.`1, size vks, wtotal ws))
@@ -196,13 +226,78 @@ op acheck (pvc : vc_pp) vks ws (a : avk) = akey pvc vks ws = Some a.
 (* Strictly increasing lottery indices.                                 *)
 op idx_sorted (z : share list) = sorted (fun g1 g2 => g1.`s_idx < g2.`s_idx) z.
 
-(* Candidate shares of a response family, distinct, ordered by lottery *)
-(* index; the tie order is the fixed enumeration order of the family.  *)
+(* Share parsing (App. C.1, "Registry and shares"): w_I is a           *)
+(* nonnegative integer and theta_I lies in {0, ..., M}.  The relation   *)
+(* rejects witnesses with a malformed share, and aggregation ignores    *)
+(* malformed shares.                                                    *)
+op share_ok (g : share) = 0 <= g.`s_w /\ 0 <= g.`s_th <= M.
+
+(* The lexicographic order on canonical share encodings.  The encoding  *)
+(* is canonical and injective on the tuple of share fields, so this is  *)
+(* a total order enc_lex on field tuples, abstract because the encoding *)
+(* is.                                                                  *)
+type share_enc = int * int * vk * int * int * opening * sig * sig.
+
+op share_fields (g : share) : share_enc =
+  (g.`s_pos, g.`s_idx, g.`s_vk, g.`s_w, g.`s_th, g.`s_open, g.`s_stop, g.`s_sig).
+
+op enc_lex : share_enc -> share_enc -> bool.
+
+axiom enc_lex_total (e1 e2 : share_enc) : enc_lex e1 e2 \/ enc_lex e2 e1.
+axiom enc_lex_anti  (e1 e2 : share_enc) : enc_lex e1 e2 => enc_lex e2 e1 => e1 = e2.
+axiom enc_lex_trans (e1 e2 e3 : share_enc) :
+  enc_lex e1 e2 => enc_lex e2 e3 => enc_lex e1 e3.
+
+op share_lex (g1 g2 : share) = enc_lex (share_fields g1) (share_fields g2).
+
+lemma share_fields_inj (g1 g2 : share) : share_fields g1 = share_fields g2 => g1 = g2.
+proof. by case: g1; case: g2 => /> . qed.
+
+lemma share_lex_total (g1 g2 : share) : share_lex g1 g2 \/ share_lex g2 g1.
+proof. exact: enc_lex_total. qed.
+
+lemma share_lex_anti (g1 g2 : share) :
+  share_lex g1 g2 => share_lex g2 g1 => g1 = g2.
+proof. by move=> h1 h2; apply share_fields_inj; apply enc_lex_anti. qed.
+
+lemma share_lex_trans (g1 g2 g3 : share) :
+  share_lex g1 g2 => share_lex g2 g3 => share_lex g1 g3.
+proof. exact: enc_lex_trans. qed.
+
+(* Aggregation order (App. C.1, "Enumeration in aggregation"): by       *)
+(* numeric index, then lexicographically by canonical share encoding.   *)
+op cand_le (g1 g2 : share) =
+  g1.`s_idx < g2.`s_idx \/ (g1.`s_idx = g2.`s_idx /\ share_lex g1 g2).
+
+(* Candidate shares of a response family: the distinct well-formed      *)
+(* shares, ignoring outer key labels, in aggregation order.             *)
 op candidates (sigma : (int, (vk * share option) list) fmap) : share list =
-  sort (fun (g1 g2 : share) => g1.`s_idx <= g2.`s_idx)
-       (undup (flatten (map (fun (rw : (vk * share option) list) =>
-                                pmap (fun (p : vk * share option) => p.`2) rw)
-                            (elems (frng sigma))))).
+  sort cand_le
+       (filter share_ok
+         (undup (flatten (map (fun (rw : (vk * share option) list) =>
+                                 pmap (fun (p : vk * share option) => p.`2) rw)
+                              (elems (frng sigma)))))).
+
+(* The aggregation order is total and refines the order by index.       *)
+lemma cand_le_total (g1 g2 : share) : cand_le g1 g2 \/ cand_le g2 g1.
+proof. by rewrite /cand_le; smt(share_lex_total). qed.
+
+lemma cand_sorted_idx (sigma : (int, (vk * share option) list) fmap) :
+  sorted (fun (g1 g2 : share) => g1.`s_idx <= g2.`s_idx) (candidates sigma).
+proof.
+have hp : forall (x : share) s, path cand_le x s =>
+            path (fun (g1 g2 : share) => g1.`s_idx <= g2.`s_idx) x s.
+- move=> x s; elim: s x => //= y s ih x [hxy hp].
+  by rewrite (ih y hp) /=; move: hxy; rewrite /cand_le /#.
+have := sort_sorted cand_le (filter share_ok (undup (flatten (map (fun (rw : (vk * share option) list) =>
+          pmap (fun (p : vk * share option) => p.`2) rw) (elems (frng sigma)))))) cand_le_total.
+rewrite /candidates.
+by case: (sort cand_le _) => //= x s /hp.
+qed.
+
+lemma cand_ok (sigma : (int, (vk * share option) list) fmap) g :
+  g \in candidates sigma => share_ok g.
+proof. by rewrite /candidates mem_sort mem_filter. qed.
 
 (* ==================================================================== *)
 (* The generic STMS syntax and games (Section 3), for this construction *)
@@ -272,7 +367,7 @@ module RS (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
 
     (a, m) <- x;
     b <- false;
-    if (mdom a m /\ size z = t /\ idx_sorted z) {
+    if (mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z) {
       akms <@ MSc(RO).akey(p.`1, map (fun g => g.`s_vk) z);
       ttop <@ MSc(RO).asig(p.`1, map (fun g => (g.`s_vk, g.`s_stop)) z);
       if (akms <> None /\ ttop <> None) {

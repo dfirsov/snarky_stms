@@ -43,6 +43,7 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 | `proof/HashRandRO.eca` | Thm. B.1, App. C.4 | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`); part (ii) composed with it (`stms_aggcorr_ro`) |
 | `proof/LotteryRO.eca` | Def. D.3, Lemma D.3 | Game Fix with a resumable adversary; the binding adversary C that replays from a saved declaration; fixing from binding (`fixing`) |
 | `proof/FixMath.ec` | Lemma D.3 | probability facts of that proof: a most likely opening exists, b² ≤ d, Jensen, Cauchy–Schwarz |
+| `proof/Consistency.ec` | — | a model of all global axioms: `LotteryRO` cloned with concrete parameters, every axiom proved |
 
 Every hypothesis of these theorems, with its source in the paper and the
 reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
@@ -55,7 +56,7 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   The adversary gets the whole oracle. For Theorem B.1, `HashRandRO.eca`
   fixes the oracle domain and range to disjoint unions: the lottery oracle H
   (finite domain, uniform on `[0, M)`) and an independent family Ω drawn
-  from an arbitrary distribution (`dh_split`). The proof turns the eager H
+  from an arbitrary distribution (the definition of `dh`). The proof turns the eager H
   into a lazy one with `PROM.FinEager`.
 - **Vector commitment** stays abstract and standard-model: setup is a
   distribution, `commit`/`vopen`/`verify` are operators (commitment and openings
@@ -77,6 +78,13 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   random oracle. Guessing games count a failed final check as `b' = 0`.
 - The construction is the **two-signature** variant of §4 (topic signature for
   eligibility, full-message signature for the body).
+- **Share parsing and aggregation order** (App. C.1, "Registry and shares"
+  and "Enumeration in aggregation"): a share is well formed when
+  `w_I >= 0` and `theta_I in {0..M}` (`share_ok`). The relation rejects a
+  witness with a malformed share, and aggregation skips malformed shares.
+  Aggregation scans the distinct well-formed shares by index, then by the
+  lexicographic order of their canonical encodings, an abstract total
+  order (`enc_lex`).
 - Positions are one-based, as in the paper.
 
 Not yet defined (needed only for the ROM bounds of App. D): projection
