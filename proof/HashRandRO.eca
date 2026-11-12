@@ -6,6 +6,9 @@
 (* for the hash-randomness game RandExt of the construction (with the   *)
 (* lottery encoding enc_lot and topic-signature projections), when the  *)
 (* lottery hash is Hash.Eval(hk, z) = H(<hk, z>) for a random oracle H. *)
+(* The adversary may run the public MS and Hash algorithms (RandExtA,   *)
+(* lemma B1).  At the end, part (ii) composed with it: the term         *)
+(* Q_gen Q_lot Adv^PROJ-PRED of App. C.4 (lemma stms_aggcorr_ro).        *)
 (*                                                                      *)
 (* Oracle model.  As in parts (ii) and (iii) the component oracle is    *)
 (* the fixed function FO.h drawn once from dh.  Here its domain and     *)
@@ -147,6 +150,95 @@ module QH (RO : MS.Oracle) : MS.Oracle = {
 }.
 
 (* -------------------------------------------------------------------- *)
+(* Hash randomness with the public algorithms as oracles.               *)
+(*                                                                      *)
+(* In the paper the adversary may run the public algorithms of MS and   *)
+(* Hash itself; their oracle queries are then queries of the adversary  *)
+(* ("Q_lot counts distinct queries to H in the complete game").  Here   *)
+(* the adversary receives them as oracles MA (the procedures of MS) and *)
+(* HA (those of Hash), which the game implements with the scheme under  *)
+(* attack.  This is what allows a reduction such as B_rand of part (ii),*)
+(* which runs MS.Gen, MS.Sig, Hash.Eval and the proof system itself, to *)
+(* be an adversary of this game: it is a functor of MA and HA and does  *)
+(* not use the modules MSc and H directly.                              *)
+module type MSAlg = {
+  proc setup() : ms_pp
+  proc gen(pp : ms_pp) : sk * vk
+  proc check(pp : ms_pp, vk : vk) : bool
+  proc sig(pp : ms_pp, sk : sk, m : ms_msg) : sig
+  proc ver(pp : ms_pp, vk : vk, m : ms_msg, s : sig) : bool
+  proc akey(pp : ms_pp, vks : vk list) : ms_apk option
+  proc asig(pp : ms_pp, l : (vk * sig) list) : ms_asig option
+  proc aver(pp : ms_pp, avk : ms_apk, m : ms_msg, t : ms_asig) : bool
+}.
+
+module type HAlg = {
+  proc gen() : hk
+  proc eval(k : hk, x : lin) : int
+}.
+
+module type HGen = {
+  proc gen() : hk
+}.
+
+module type Adv_RandExtA (RO : MS.Oracle) (O : REOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess(k : hk, pms : ms_pp, v : vk) : bool
+}.
+
+module RandExtA (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_RandExtA) = {
+  proc main() : bool = {
+    var k, b';
+
+    REO.b     <$ {0,1};
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    RO.init();
+    REO.hk    <@ H(RO).gen();
+    REO.pms   <@ MSc(RO).setup();
+    k         <@ MSc(RO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(RO, REO(MSc, H, RO), MSc(RO), H(RO)).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl \/ (REO.mstar <> None /\ oget REO.mstar \in REO.q)
+           then !REO.b else b' = REO.b;
+  }
+}.
+
+(* Hash with Eval(hk, z) = H(<hk, z>) through the oracle RO.  Used to   *)
+(* count the queries to H made through Hash.Eval (hypothesis Q_lot).    *)
+module HAo (HG : HGen) (RO : MS.Oracle) : HAlg = {
+  proc gen = HG.gen
+
+  proc eval(k : hk, x : lin) : int = {
+    var y;
+
+    y <@ RO.get(HQ (hq k x));
+    return ofHR y;
+  }
+}.
+
+(* An adversary of the original game RandExt, which does not use MA and *)
+(* HA.                                                                   *)
+module Ign (A : Adv_RandExt) (RO : MS.Oracle) (O : REOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess = A(RO, O).guess
+}.
+
+lemma RandExt_Ign (MSc <: MS.Scheme {-REO, -FO}) (H <: LH.Scheme {-REO, -FO, -MSc})
+                  (A <: Adv_RandExt {-REO, -FO, -MSc, -H}) &m :
+  Pr[RandExt(MSc, H, FO, A).main() @ &m : res]
+  = Pr[RandExtA(MSc, H, FO, Ign(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob MSc, glob H, glob A} ==> ={res}) => //; proc.
+call (: ={glob MSc, glob H, glob REO, FO.h}); 1..3: by sim.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+by inline *; auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
 (* The reduction B against PROJ-PRED (proof of Theorem B.1).            *)
 (* -------------------------------------------------------------------- *)
 op h0 = 0.   (* the handle B generates *)
@@ -262,6 +354,34 @@ module B (H : LH.Scheme) (A : Adv_RandExt) (RO : MS.Oracle) (O : MS.GOracles) = 
   }
 }.
 
+(* B for adversaries with algorithm oracles: it runs the MS algorithms  *)
+(* of A on the oracle of the prediction game (they do not query H), and *)
+(* Hash.Gen and Hash.Eval as B does (Eval through its simulation of H).  *)
+module BA (MSc : MS.Scheme) (H : LH.Scheme) (A : Adv_RandExtA) (RO : MS.Oracle)
+          (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : int * ms_msg * sproj = {
+    var b', a, kl, ok;
+
+    BV.pms   <- pp;
+    BV.vk    <@ O.gen(h0);
+    BV.hk    <@ H(RO).gen();
+    BV.q     <- fset0;
+    BV.jj    <- fset0;
+    BV.mstar <- None;
+    BV.fl    <- false;
+    BV.hm    <- empty;
+    BV.log   <- [];
+    b' <@ A(BH(RO), BR(O), MSc(RO), HAo(H(RO), BH(RO))).guess(BV.hk, BV.pms, BV.vk);
+    BV.k <$ [0 .. max 0 (size BV.log - 1)];
+    a  <- nth witness BV.log BV.k;
+    kl <- hpar a;
+    ok <- BV.mstar <> None /\ encp BV.pms (oget BV.mstar) /\ BV.log <> []
+          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ dec (oget kl).`2 <> None;
+    return (if ok then h0 else h0 + 1, odflt witness BV.mstar,
+            odflt witness (dec (oget kl).`2));
+  }
+}.
+
 (* ==================================================================== *)
 (* Analysis                                                             *)
 (* ==================================================================== *)
@@ -271,7 +391,7 @@ declare module MSc <: MS.Scheme
   {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV}.
 declare module H <: LH.Scheme
   {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc}.
-declare module A <: Adv_RandExt
+declare module A <: Adv_RandExtA
   {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc, -H}.
 
 (* -------------------------------------------------------------------- *)
@@ -302,6 +422,21 @@ declare axiom gen_noH :
 declare axiom sig_noH :
   equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
          ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
 
 (* Honest parameters and keys.                                          *)
 declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
@@ -328,16 +463,30 @@ declare axiom msig_ll   : islossless MSc(FO).sig.
 declare axiom msetup_ll : islossless MSc(FO).setup.
 declare axiom mgen_ll   : islossless MSc(FO).gen.
 declare axiom hgen_ll   : islossless H(FO).gen.
+declare axiom mcheck_ll : islossless MSc(FO).check.
+declare axiom mver_ll   : islossless MSc(FO).ver.
+declare axiom makey_ll  : islossless MSc(FO).akey.
+declare axiom masig_ll  : islossless MSc(FO).asig.
+declare axiom maver_ll  : islossless MSc(FO).aver.
 
-declare axiom A_ll (RO <: MS.Oracle {-A}) (O <: REOracles {-A}) :
+declare axiom A_ll (RO <: MS.Oracle {-A}) (O <: REOracles {-A}) (MA <: MSAlg {-A})
+                   (HA <: HAlg {-A}) :
   islossless RO.get => islossless O.reveal => islossless O.challenge =>
-  islossless A(RO, O).guess.
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless A(RO, O, MA, HA).guess.
 
-(* The adversary makes at most Q_lot >= 0 distinct queries to H.       *)
+(* The adversary makes at most Q_lot >= 0 distinct queries to H in the  *)
+(* complete game, including those of the algorithms it runs: Hash.Eval  *)
+(* queries H at <hk, z>, the MS algorithms and Hash.Gen query only      *)
+(* Omega.                                                                *)
 declare axiom ge0_qlot : 0 <= qlot.
 
 declare axiom A_qlot (RO <: MS.Oracle {-A, -QH}) (O <: REOracles {-A, -QH}) :
-  hoare [A(QH(RO), O).guess : QH.qs = fset0 ==> card QH.qs <= qlot].
+  hoare [A(QH(RO), O, MSc(FO), HAo(H(FO), QH(RO))).guess
+         : QH.qs = fset0 ==> card QH.qs <= qlot].
 
 (* -------------------------------------------------------------------- *)
 (* G0 with the hidden bit fixed.  A reveal of the target and a first    *)
@@ -418,7 +567,7 @@ local module GE = {
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
-    b' <@ A(FO, RE2).guess(REO.hk, REO.pms, REO.vk);
+    b' <@ A(FO, RE2, MSc(FO), H(FO)).guess(REO.hk, REO.pms, REO.vk);
     return if REO.fl then false else b';
   }
 }.
@@ -459,17 +608,48 @@ proc; sp; if => //; if; 2: by auto.
 qed.
 
 local lemma RandExt_GE &m :
-  Pr[RandExt(MSc, H, FO, A).main() @ &m : res]
+  Pr[RandExtA(MSc, H, FO, A).main() @ &m : res]
   = Pr[GE.main(true) @ &m : res] / 2%r + Pr[GE.main(false) @ &m : !res] / 2%r.
 proof.
-have -> : Pr[RandExt(MSc, H, FO, A).main() @ &m : res] = Pr[TB.Rand(MB0).f(dbool, ()) @ &m : res].
+have -> : Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] = Pr[TB.Rand(MB0).f(dbool, ()) @ &m : res].
 - byequiv => //; proc; inline TB.Rand(MB0).f MB0.main GE.main.
   wp.
   call (: REO.fl,
           ={REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar, REO.zstar,
             glob MSc, glob H, FO.h} /\ ! REO.fl{1} /\ nd REO.mstar{1} REO.q{1},
           REO.fl{1} \/ ! nd REO.mstar{1} REO.q{1}).
-  + by move=> RO O h1 h2 h3; exact (A_ll RO O h3 h1 h2).
+  + by move=> RO O MA HA hg he hs hgn hc hsg hv hak has hav hr hch hget;
+    exact (A_ll RO O MA HA hget hr hch hs hgn hc hsg hv hak has hav hg he).
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call hgen_ll; auto.
+  + by move=> &1; proc*; call hgen_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call eval_ll; auto.
+  + by move=> &1; proc*; call eval_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call msetup_ll; auto.
+  + by move=> &1; proc*; call msetup_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mgen_ll; auto.
+  + by move=> &1; proc*; call mgen_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mcheck_ll; auto.
+  + by move=> &1; proc*; call mcheck_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call msig_ll; auto.
+  + by move=> &1; proc*; call msig_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mver_ll; auto.
+  + by move=> &1; proc*; call mver_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call makey_ll; auto.
+  + by move=> &1; proc*; call makey_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call masig_ll; auto.
+  + by move=> &1; proc*; call masig_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call maver_ll; auto.
+  + by move=> &1; proc*; call maver_ll; auto.
   + proc; sp 1 1; rcondt{1} 1; 1: by auto. rcondt{2} 1; 1: by auto.
     if{2}.
     * rcondt{1} 1; 1: by auto.
@@ -590,14 +770,14 @@ local module GE' = {
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
-    b' <@ A(FO, RE2).guess(REO.hk, REO.pms, REO.vk);
+    b' <@ A(FO, RE2, MSc(FO), H(FO)).guess(REO.hk, REO.pms, REO.vk);
     return if REO.fl then false else b';
   }
 }.
 
 local lemma GE_GE' : equiv [GE.main ~ GE'.main : ={arg, glob A, glob MSc, glob H} ==> ={res}].
 proof.
-proc; call (: ={glob MSc, glob H, glob REO, FO.h}); 1..3: by sim.
+proc; call (: ={glob MSc, glob H, glob REO, FO.h}); 1..13: by sim.
 wp; call (: ={FO.h}); 1: by sim.
 call (: ={FO.h}); 1: by sim.
 call (: ={FO.h}); 1: by sim.
@@ -704,7 +884,7 @@ local module D (G : HRO.RO) = {
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
-    b' <@ A(AOx(G), RO2(CVb(G))).guess(REO.hk, REO.pms, REO.vk);
+    b' <@ A(AOx(G), RO2(CVb(G)), MSc(FO), HAo(H(FO), AOx(G))).guess(REO.hk, REO.pms, REO.vk);
     return if REO.fl then false else b';
   }
 }.
@@ -727,6 +907,22 @@ wp.
 call (: ={glob MSc, glob H, REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
           REO.mstar, REO.zstar, REO.fl}
         /\ omeq FO.h{1} FO.h{2} /\ (forall a, FO.h{1} (HQ a) = HR (HFE.FunRO.f{2} a))).
+(* Hash.Gen, Hash.Eval and the MS algorithms *)
+- by proc*; call hgen_noH; auto.
+- proc*; inline{2} HAo(H(FO), AOx(HFE.FunRO)).eval AOx(HFE.FunRO).get.
+  rcondt{2} ^if; 1: by auto.
+  inline{2} HFE.FunRO.get; wp.
+  exlim (glob H){1}, k{1}, x{1} => gh kk xx.
+  call{1} (eval_ro kk xx gh); auto => /> &1 &2.
+  by move=> _ hf; rewrite /hval hf.
+- by proc*; call setup_noH; auto.
+- by proc*; call gen_noH; auto.
+- by proc*; call check_noH; auto.
+- by proc*; call sig_noH; auto.
+- by proc*; call ver_noH; auto.
+- by proc*; call akey_noH; auto.
+- by proc*; call asig_noH; auto.
+- by proc*; call aver_noH; auto.
 - proc; sp; if; 1, 3: by auto.
   if; 1, 3: by auto.
   by wp; call sig_noH; auto.
@@ -834,7 +1030,7 @@ local module GL (CV : CVal) = {
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
-    b' <@ A(AOx(ALog), RO2(CV)).guess(REO.hk, REO.pms, REO.vk);
+    b' <@ A(AOx(ALog), RO2(CV), MSc(FO), HAo(H(FO), AOx(ALog))).guess(REO.hk, REO.pms, REO.vk);
     return if REO.fl then false else b';
   }
 }.
@@ -1035,6 +1231,61 @@ move=> hhp hms hzs hj he a; rewrite mem_set => -[/hhp [_ [_ [j' l' [hj' hr]]]] |
 by rewrite hms hzs /=; exists j l; rewrite in_fsetU in_fset1 he.
 qed.
 
+(* The adversary's queries in the up-to-bad step D_G1.                  *)
+local lemma AOx_D_G1 :
+  equiv [AOx(HRO.LRO).get ~ AOx(ALog).get :
+         ! (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2} \/ REO.fl{2})
+         /\ ={x} /\ ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+            REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+          /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+          /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+          /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}
+         ==> if badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2} \/ REO.fl{2}
+             then badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}
+                  \/ (REO.fl{1} /\ REO.fl{2})
+             else ={res} /\ ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+            REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+          /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+          /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+          /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}].
+proof.
+proc; if; 1: by auto.
++ inline *; sp 1 1.
+  if{2}.
+  * case (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} (Glog.log{2} ++ [a{2}])).
+    - by wp; rnd; wp; skip => /> /#.
+    wp; rnd; wp; skip => /> &1 &2 _ _ hlog hhp _ _ hnl hnb r _.
+    have hna : ! (ofHQ x{2} \in Glog.hp{2}).
+    - by apply (hp_notin _ _ _ _ _ _ _ _ hhp hnb); rewrite mem_cat.
+    have hnm : ! (ofHQ x{2} \in HRO.RO.m{2}) by rewrite hlog.
+    rewrite hnm mem_join hnm hna /= join_set //= joinE hna /=.
+    by move=> a0; rewrite mem_set mem_cat /= hlog.
+  wp; rnd; wp; skip => /> &1 &2 hnb _ hlog hhp _ hl r _.
+  have ha : ofHQ x{2} \in Glog.log{2} by smt().
+  have hna : ! (ofHQ x{2} \in Glog.hp{2}).
+  - by apply (hp_notin _ _ _ _ _ _ _ _ hhp _ ha); smt().
+  have hm : ofHQ x{2} \in HRO.RO.m{2} by rewrite hlog.
+  by rewrite hm /= mem_join hm /= join_get.
+by inline *; auto => /> /#.
+qed.
+
+local lemma HAo_LRO_ll : islossless HAo(H(FO), AOx(HRO.LRO)).eval.
+proof. by proc; call AOx_LRO_ll. qed.
+
+local lemma HAo_ALog_ll : islossless HAo(H(FO), AOx(ALog)).eval.
+proof. by proc; call AOx_ALog_ll. qed.
+
+local lemma HAo_fl (G <: HOr {-REO}) : hoare [HAo(H(FO), AOx(G)).eval : REO.fl ==> REO.fl].
+proof. by proc; call (AOx_fl G). qed.
+
+local lemma HAo_ALog_J (c : bool) :
+  hoare [HAo(H(FO), AOx(ALog)).eval :
+         (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))
+     ==> (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))].
+proof. by proc; call (ALog_J c). qed.
+
 local lemma D_G1 :
   equiv [HRO.MainD(D, HRO.LRO).distinguish ~ GL(CVp).main :
          arg{1} = false /\ ={glob A, glob MSc, glob H}
@@ -1050,7 +1301,41 @@ call (: badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl,
         /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2},
         badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}
         \/ (REO.fl{1} /\ REO.fl{2})).
-- by move=> RO O h1 h2 h3; exact (A_ll RO O h3 h1 h2).
+- by move=> RO O MA HA hg he hs hgn hc hsg hv hak has hav hr hch hget;
+  exact (A_ll RO O MA HA hget hr hch hs hgn hc hsg hv hak has hav hg he).
+(* Hash.Gen, Hash.Eval, MS *)
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call hgen_ll; auto.
+- by move=> &1; proc*; call hgen_ll; auto.
+- by proc; wp; call AOx_D_G1; auto => /> /#.
+- move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
+  + by conseq HAo_LRO_ll => /#.
+  by conseq HAo_LRO_ll (HAo_fl HRO.LRO) => /#.
+- by move=> &1; conseq HAo_ALog_ll (HAo_ALog_J REO.fl{1}) => /#.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call msetup_ll; auto.
+- by move=> &1; proc*; call msetup_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mgen_ll; auto.
+- by move=> &1; proc*; call mgen_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mcheck_ll; auto.
+- by move=> &1; proc*; call mcheck_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call msig_ll; auto.
+- by move=> &1; proc*; call msig_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mver_ll; auto.
+- by move=> &1; proc*; call mver_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call makey_ll; auto.
+- by move=> &1; proc*; call makey_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call masig_ll; auto.
+- by move=> &1; proc*; call masig_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call maver_ll; auto.
+- by move=> &1; proc*; call maver_ll; auto.
 (* REVEAL *)
 - proc; sp; if; 1: by auto.
   + if; 1: by auto.
@@ -1111,24 +1396,7 @@ call (: badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl,
   by conseq (RO2_ch_ll (CVb(HRO.LRO)) CVb_ll) (RO2_ch_fl (CVb(HRO.LRO))) => /#.
 - by move=> &1; conseq (RO2_ch_ll CVp CVp_ll) (RO2p_J REO.fl{1}) => /#.
 (* H and Omega *)
-- proc; if; 1: by auto.
-  + inline *; sp 1 1.
-    if{2}.
-    * case (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} (Glog.log{2} ++ [a{2}])).
-      - by wp; rnd; wp; skip => /> /#.
-      wp; rnd; wp; skip => /> &1 &2 _ _ hlog hhp _ _ hnl hnb r _.
-      have hna : ! (ofHQ x{2} \in Glog.hp{2}).
-      - by apply (hp_notin _ _ _ _ _ _ _ _ hhp hnb); rewrite mem_cat.
-      have hnm : ! (ofHQ x{2} \in HRO.RO.m{2}) by rewrite hlog.
-      rewrite hnm mem_join hnm hna /= join_set //= joinE hna /=.
-      by move=> a0; rewrite mem_set mem_cat /= hlog.
-    wp; rnd; wp; skip => /> &1 &2 hnb _ hlog hhp _ hl r _.
-    have ha : ofHQ x{2} \in Glog.log{2} by smt().
-    have hna : ! (ofHQ x{2} \in Glog.hp{2}).
-    - by apply (hp_notin _ _ _ _ _ _ _ _ hhp _ ha); smt().
-    have hm : ofHQ x{2} \in HRO.RO.m{2} by rewrite hlog.
-    by rewrite hm /= mem_join hm /= join_get.
-  by inline *; auto => /> /#.
+- by conseq AOx_D_G1.
 - move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
   + by conseq AOx_LRO_ll => /#.
   by conseq AOx_LRO_ll (AOx_fl HRO.LRO) => /#.
@@ -1154,6 +1422,16 @@ proc.
 call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
           REO.zstar, REO.fl, REO.b, FO.h, HRO.RO.m, Glog.log}
         /\ hp_inv Glog.hp{1} REO.mstar{1} REO.zstar{1} REO.hk{1} REO.vk{1} REO.jj{1}).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc; inline *; sp; if; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
 - proc; sp; if; 1, 3: by auto.
   if; 1, 3: by auto.
   by wp; call (: ={FO.h}); [sim | auto].
@@ -1197,6 +1475,16 @@ proc; inline D(HRO.LRO).distinguish HRO.LRO.init HRO.RO.init.
 wp.
 call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
           REO.zstar, REO.fl, FO.h, HRO.RO.m} /\ REO.b{1}).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc; inline *; sp; if; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
 - proc; sp; if; 1, 3: by auto.
   if; 1, 3: by auto.
   by wp; call (: ={FO.h}); [sim | auto].
@@ -1221,11 +1509,12 @@ qed.
 
 (* Collecting: the signed RandExt advantage is at most Pr[GU : bad].    *)
 local lemma adv_GU &m :
-  2%r * Pr[RandExt(MSc, H, FO, A).main() @ &m : res] - 1%r
+  2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r
   <= Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
 proof.
 have hll : islossless GE.main.
-- proc; call (A_ll FO RE2 _ RE2_rev_ll _).
+- proc; call (A_ll FO RE2 (MSc(FO)) (H(FO)) _ RE2_rev_ll _ msetup_ll mgen_ll mcheck_ll
+                msig_ll mver_ll makey_ll masig_ll maver_ll hgen_ll eval_ll).
   + by proc; auto.
   + proc; sp; if => //; if; 2: by auto.
     seq 1 : true => //.
@@ -1331,7 +1620,7 @@ local module G2 = {
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
     (REO.sk, REO.vk) <- k;
-    b' <@ A(QH(AOx(ALog)), RO3).guess(REO.hk, REO.pms, REO.vk);
+    b' <@ A(QH(AOx(ALog)), RO3, MSc(FO), HAo(H(FO), QH(AOx(ALog)))).guess(REO.hk, REO.pms, REO.vk);
     return if REO.fl then false else b';
   }
 }.
@@ -1409,6 +1698,19 @@ call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.
         /\ (REO.mstar{2} <> None =>
               MS.msp REO.pms{2} (oget REO.mstar{2})
            /\ REO.zstar{1} = projf FO.h{2} REO.pms{2} REO.sk{2} (oget REO.mstar{2}))).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- proc; inline{2} QH(AOx(ALog)).get; wp.
+  call (: ={arg, REO.fl, HRO.RO.m, Glog.log, FO.h} ==> ={res, HRO.RO.m, Glog.log}).
+  + by sim.
+  by auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
 - proc; sp; if; 1, 3: by auto.
   if; 1, 3: by auto.
   by wp; call (: ={FO.h}); [sim | auto].
@@ -1451,20 +1753,11 @@ qed.
 (* -------------------------------------------------------------------- *)
 (* The recorded queries are distinct queries of A to H, so at most      *)
 (* Q_lot of them.                                                       *)
-local lemma A_inv :
-  hoare [A(QH(AOx(ALog)), RO3).guess : QH.qs = fset0 /\ Glog.log = []
-         ==> card QH.qs <= qlot /\ (forall a, a \in Glog.log => HQ a \in QH.qs)
-             /\ uniq Glog.log].
+local lemma QH_inv :
+  hoare [QH(AOx(ALog)).get :
+         (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log
+     ==> (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log].
 proof.
-conseq (A_qlot (AOx(ALog)) RO3)
-       (: (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log
-          ==> (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
-proc ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
-- by proc; sp; if => //; if; [wp; call (: true) | ]; auto.
-- proc; sp; if => //; if; 2: by auto.
-  seq 1 : ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log).
-  + by if; auto.
-  by if => //; if; auto.
 proc; inline *; sp; if; 2: by auto => /> /#.
 wp; rnd; wp; skip => /> &hr [[qs [-> [_ [hsub hu]]]] | /#] hx.
 have hxe := isHQ_ofHQ x{hr} hx.
@@ -1473,6 +1766,34 @@ split.
   move=> a; rewrite mem_cat /= => -[/hsub ha | ->>]; rewrite in_fsetU in_fset1 ?ha //.
   by rewrite -hxe.
 by move=> _ r _; split => // a /hsub ha; rewrite in_fsetU ha.
+qed.
+
+local lemma A_inv :
+  hoare [A(QH(AOx(ALog)), RO3, MSc(FO), HAo(H(FO), QH(AOx(ALog)))).guess
+         : QH.qs = fset0 /\ Glog.log = []
+         ==> card QH.qs <= qlot /\ (forall a, a \in Glog.log => HQ a \in QH.qs)
+             /\ uniq Glog.log].
+proof.
+conseq (A_qlot (AOx(ALog)) RO3)
+       (: (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log
+          ==> (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
+proc ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
+- by proc*; call (: true); auto.
+- by proc; call QH_inv; auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc; sp; if => //; if; [wp; call (: true) | ]; auto.
+- proc; sp; if => //; if; 2: by auto.
+  seq 1 : ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log).
+  + by if; auto.
+  by if => //; if; auto.
+by conseq QH_inv.
 qed.
 
 local lemma G2_size : hoare [G2.main : true ==> size Glog.log <= qlot].
@@ -1585,13 +1906,27 @@ have [l [hl ha]] : exists l, enc_lot v m j z = Some l /\ nth witness lg i = hq k
 by rewrite ha hpar_hq /= (dec_enc v m j z l hl).
 qed.
 
+(* The adversary's queries in G3 and in B.                             *)
+local lemma QH_BH :
+  equiv [QH(AOx(ALog)).get ~ BH(FO).get :
+         ={x, FO.h} /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2} /\ Glog.log{1} = BV.log{2}
+         ==> ={res, FO.h} /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2}
+             /\ Glog.log{1} = BV.log{2}].
+proof.
+proc; inline *; if{2}.
+- rcondt{1} 3; 1: by auto.
+  by wp; rnd; wp; skip => />.
+rcondf{1} 3; 1: by auto.
+by auto => />.
+qed.
+
 local lemma G3_PP :
-  equiv [G3.main ~ MS.ProjPred(MSc, FO, B(H, A)).main :
+  equiv [G3.main ~ MS.ProjPred(MSc, FO, BA(MSc, H, A)).main :
          ={glob A, glob MSc, glob H}
          ==> hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1}
                  G3.k{1} => res{2}].
 proof.
-proc; inline G2.main MS.MSO(MSc, FO).init B(H, A, FO, MS.MSO(MSc, FO)).run.
+proc; inline G2.main MS.MSO(MSc, FO).init BA(MSc, H, A, FO, MS.MSO(MSc, FO)).run.
 inline MS.MSO(MSc, FO).gen.
 rcondt{2} 13.
 - move=> &1; wp; call (: true); 1: by proc.
@@ -1608,7 +1943,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
              /\ (REO.mstar{1} <> None =>
                    ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
              /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
-- call (: ={glob MSc, FO.h}
+- call (: ={glob MSc, glob H, FO.h}
           /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
           /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
           /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
@@ -1619,6 +1954,16 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
           /\ (REO.mstar{1} <> None =>
                 ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
           /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc; wp; call QH_BH; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
   + proc; inline MS.MSO(MSc, FO).sign; sp; if; 1, 3: by auto.
     if; 1, 3: by auto.
     rcondt{2} 5; 1: by auto => /> /#.
@@ -1630,7 +1975,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
     by move: hne hn; case: (BV.mstar{2}).
   + proc; sp; if; 1, 3: by auto.
     if; 1, 3: by auto.
-    seq 1 1 : (={m, j, r, glob MSc, FO.h}
+    seq 1 1 : (={m, j, r, glob MSc, glob H, FO.h}
                /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
                /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
                /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
@@ -1649,11 +1994,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
     if; 1: by auto.
     - by wp; rnd; auto => />.
     by auto => />.
-  + proc; inline *; if{2}.
-    * rcondt{1} 3; 1: by auto.
-      by wp; rnd; wp; skip => />.
-    rcondf{1} 3; 1: by auto.
-    by auto => />.
+  + by proc*; call QH_BH; auto.
   wp; call (: ={FO.h}); 1: by sim.
   wp; ecall (mgen_eqv MS.MSO.pp{2}).
   wp; call msetup_eqv.
@@ -1706,8 +2047,8 @@ by wp; call{2} msig_ll; auto => /> /#.
 qed.
 
 lemma B1 &m :
-  2%r * Pr[RandExt(MSc, H, FO, A).main() @ &m : res] - 1%r
-  <= qlot%r * Pr[MS.ProjPred(MSc, FO, B(H, A)).main() @ &m : res].
+  2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r
+  <= qlot%r * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
 proof.
 have h1 := adv_GU &m.
 have h2 : Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
@@ -1715,10 +2056,428 @@ have h2 : Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.l
 - by byequiv GU_G2.
 have h3 := guess &m.
 have h4 : Pr[G3.main() @ &m : hit FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log G3.k]
-          <= Pr[MS.ProjPred(MSc, FO, B(H, A)).main() @ &m : res].
+          <= Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
 - by byequiv G3_PP.
 have hq : 0%r <= qlot%r by smt(ge0_qlot).
 smt().
 qed.
 
 end section HashRand.
+
+(* ==================================================================== *)
+(* Composition with Theorem C.1(ii) (App. C.4): the hash-randomness     *)
+(* term of bound (2) is at most Q_gen Q_lot Adv^PROJ-PRED.              *)
+(*                                                                      *)
+(* B_rand runs MS and Hash itself, so it is not an adversary of Theorem *)
+(* B.1 for the same MS and Hash as a module (it uses them).  Brand2 is  *)
+(* B_rand with MS and Hash taken from the algorithm oracles MA and HA;  *)
+(* in RandExtA these oracles are the scheme, so both games are equal.   *)
+(* ==================================================================== *)
+module MSF (MA : MSAlg) (RO : MS.Oracle) = {
+  proc setup = MA.setup
+  proc gen   = MA.gen
+  proc check = MA.check
+  proc sig   = MA.sig
+  proc ver   = MA.ver
+  proc akey  = MA.akey
+  proc asig  = MA.asig
+  proc aver  = MA.aver
+}.
+
+module HF (HA : HAlg) (RO : LH.Oracle) = {
+  proc gen  = HA.gen
+  proc eval = HA.eval
+}.
+
+module Brand2 (P : PS.PS) (A : STMS.Adv_AggCorr) (RO : MS.Oracle) (O : REOracles)
+              (MA : MSAlg) (HA : HAlg) = {
+  proc guess = Brand(MSF(MA), HF(HA), P, A, RO, O).guess
+}.
+
+section Compose.
+
+declare module MSc <: MS.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV}.
+declare module H <: LH.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc}.
+declare module P <: PS.PS
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc, -H}.
+declare module A <: STMS.Adv_AggCorr
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc, -H, -P}.
+
+(* -------------------------------------------------------------------- *)
+(* The hypotheses of Theorem C.1(ii) (section Corr of STMSCorr.eca),    *)
+(* with the setup of the proof system terminating for every relation   *)
+(* (psetup_gen_ll below) instead of for RS only.                        *)
+
+(* Determinism of the MS verifiers and aggregation, and of Hash.Eval    *)
+(* (Step 0, as in part (iii)).                                          *)
+declare axiom ver_det pms k m s (g : glob MSc) :
+  phoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g] = 1%r.
+
+declare axiom akey_det pms ks (g : glob MSc) :
+  phoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+          ==> res = akey_f FO.h pms ks /\ (glob MSc) = g] = 1%r.
+
+declare axiom asig_det pms l (g : glob MSc) :
+  phoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+          ==> res = asig_f FO.h pms l /\ (glob MSc) = g] = 1%r.
+
+declare axiom aver_det pms ak m tt (g : glob MSc) :
+  phoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+          ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g] = 1%r.
+
+declare axiom eval_det k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r.
+
+(* Key generation samples a valid key pair from dgen and leaves the     *)
+(* state of the scheme unchanged (it can then be moved: "generating the *)
+(* reserved key before its position is requested preserves the honest  *)
+(* distribution").                                                      *)
+declare axiom gen_dist :
+  equiv [MSc(FO).gen ~ GenD.gen : ={arg, glob MSc, glob FO}
+         ==> ={res, glob MSc, glob FO}].
+
+(* MS.Setup outputs honest parameters, and under honest parameters key  *)
+(* generation outputs valid key pairs.                                  *)
+declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+
+declare axiom dgen_valid h pms k :
+  pp_ok h pms => k \in dgen h pms => kp_valid h pms k.`1 k.`2.
+
+(* Valid key pairs exist only under honest parameters.                  *)
+declare axiom kp_pp h pms s v : kp_valid h pms s v => pp_ok h pms.
+
+declare axiom dgen_ll h pms : is_lossless (dgen h pms).
+
+(* Perfect individual correctness and honest-projection uniqueness:     *)
+(* for a valid key pair and an admissible message, honest signing       *)
+(* terminates, the signature verifies (Definition B.2), and its         *)
+(* projection is projf, an operator of the key and message, the same    *)
+(* for all signing coins (hypothesis of Theorem C.1(ii)).  Needed:      *)
+(*  - terminal shares of T pass the individual checks of ASig and the   *)
+(*    eligibility test of the relation;                                 *)
+(*  - Short is defined with reference rows lrow (from projf), and the   *)
+(*    terminal shares, signed with fresh coins, have exactly these      *)
+(*    lottery values;                                                   *)
+(*  - the signatures computed inside CHALLENGE and by B_rand for later  *)
+(*    generations give the rows lrow.  See HYPOTHESES.md.               *)
+declare axiom sig_ok pms s v x :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r.
+
+(* Every honest projection on an encoded topic encodes at every lottery  *)
+(* index: neither the projection nor the lottery encoding               *)
+(* <vk, <tp>_T, j, sigma_f>_L fails ("each challenge uses a valid       *)
+(* encoded input", proof of (ii)).  Only encoded topics: the lottery    *)
+(* encoding fails on any other input (App. C.1).                        *)
+(* Needed: otherwise CHALLENGE returns bottom instead of a uniform      *)
+(* value, so B_rand does not bridge adjacent hybrids, and honest rows   *)
+(* could lose at an index, contradicting the premise of coverage_tail.  *)
+(* See HYPOTHESES.md.                                                   *)
+declare axiom enc_ok h pms s v (tp : topic) j :
+  kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
+  projf h pms s (enc_top tp) <> None
+  /\ enc_lot v (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None.
+
+
+
+(* Perfect aggregate correctness (covering adversarially supplied valid *)
+(* signatures): under honest parameters, a nonempty list of             *)
+(* individually valid pairs aggregates and verifies.                    *)
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+(* The components are PPT: MS signing and the PS prover and verifier    *)
+(* terminate.                                                           *)
+declare axiom msig_ll : islossless MSc(FO).sig.
+declare axiom prove_ll : islossless P(RS(MSc, H, FO), FO).prove.
+declare axiom verify_ll : islossless P(RS(MSc, H, FO), FO).verify.
+
+(* The setup algorithms terminate (PPT).  The hybrid step compares       *)
+(* Pr[b' = 1] and Pr[b' = 0] in the hash-randomness game, which needs   *)
+(* that game to terminate.                                              *)
+declare axiom hgen_ll   : islossless H(FO).gen.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+
+(* The adversary is PPT: it terminates, and makes at most Q_gen GEN     *)
+(* queries.                                                             *)
+declare axiom A_setw_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+  islossless RO.get => islossless A(RO, O).setw.
+
+declare axiom A_find_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO, O).find.
+
+declare axiom A_qgen (O <: STMS.GOracles {-A, -CntO}) :
+  hoare [A(FO, CntO(O)).find : CntO.ng = 0 /\ CntO.seen = fset0 ==> CntO.ng <= qgen].
+(* -------------------------------------------------------------------- *)
+(* The hypotheses of Theorem B.1 not already stated above.              *)
+declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
+declare axiom dec_enc v x j z l : enc_lot v x j z = Some l => dec l = Some z.
+
+declare axiom eval_ro k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = hval FO.h (hq k x) /\ (glob H) = g] = 1%r.
+
+declare axiom hgen_noH :
+  equiv [H(FO).gen ~ H(FO).gen : ={arg, glob H} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob H}].
+declare axiom setup_noH :
+  equiv [MSc(FO).setup ~ MSc(FO).setup : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom gen_noH :
+  equiv [MSc(FO).gen ~ MSc(FO).gen : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom sig_noH :
+  equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+
+declare axiom mgen_ok pms :
+  hoare [MSc(FO).gen : arg = pms /\ pp_ok FO.h pms ==> kp_valid FO.h pms res.`1 res.`2].
+
+declare axiom sig_proj pms s v x (g : glob MSc) :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          /\ (glob MSc) = g
+          ==> MS.proj pms res = projf FO.h pms s x /\ (glob MSc) = g] = 1%r.
+
+declare axiom enc_pub h pms s v x j :
+  kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
+  (projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None)
+  <=> encp pms x.
+
+declare axiom mcheck_ll : islossless MSc(FO).check.
+
+declare axiom ge0_qlot : 0 <= qlot.
+
+(* The proof system's setup terminates whatever relation it is given    *)
+(* (PPT; B_rand runs it on the relation built from the oracles).        *)
+declare axiom psetup_gen_ll (R <: PS.Relation {-P}) (RO <: PS.Oracle {-P}) :
+  islossless R.setup => islossless R.eval => islossless RO.get =>
+  islossless P(R, RO).setup.
+
+(* Q_lot bounds the distinct queries to H of the complete reduction     *)
+(* B_rand outside the challenge evaluations (App. C.4): those of A, of  *)
+(* the proof system's setup, and the Hash.Eval calls of B_rand.         *)
+declare axiom Brand_qlot (RO <: MS.Oracle {-QH, -A, -P, -GR, -STMS.STMSO})
+                         (O <: REOracles {-QH, -A, -P, -GR, -STMS.STMSO}) :
+  hoare [Brand2(P, A, QH(RO), O, MSc(FO), HAo(H(FO), QH(RO))).guess
+         : QH.qs = fset0 ==> card QH.qs <= qlot].
+
+(* -------------------------------------------------------------------- *)
+(* B_rand in RandExt is Brand2 in RandExtA.                              *)
+local lemma RandExt_Brand2 &m :
+  Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res]
+  = Pr[RandExtA(MSc, H, FO, Brand2(P, A)).main() @ &m : res].
+proof.
+byequiv (: ={glob MSc, glob H, glob P, glob A, glob GR, glob STMS.STMSO} ==> ={res}) => //.
+proc.
+call (: ={arg, glob MSc, glob H, glob P, glob A, glob REO, glob GR, glob STMS.STMSO, FO.h}
+        ==> ={res, glob MSc, glob H, glob P, glob A, glob REO, glob GR, glob STMS.STMSO,
+              FO.h}).
+- by proc; sim.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+by inline *; auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Termination.                                                         *)
+local lemma fo_get_ll : islossless FO.get.
+proof. by proc; auto. qed.
+
+local lemma mgen_ll : islossless MSc(FO).gen.
+proof.
+bypr => &m0 _.
+have -> : Pr[MSc(FO).gen(arg{m0}) @ &m0 : true] = Pr[GenD.gen(arg{m0}) @ &m0 : true].
+- by byequiv gen_dist.
+by byphoare => //; proc; rnd; skip => />; smt(dgen_ll).
+qed.
+
+local lemma mver_ll : islossless MSc(FO).ver.
+proof. by proc*; exlim pp, vk, m, s, (glob MSc) => a b c d g; call (ver_det a b c d g); auto. qed.
+
+local lemma makey_ll : islossless MSc(FO).akey.
+proof. by proc*; exlim pp, vks, (glob MSc) => a b g; call (akey_det a b g); auto. qed.
+
+local lemma masig_ll : islossless MSc(FO).asig.
+proof. by proc*; exlim pp, l, (glob MSc) => a b g; call (asig_det a b g); auto. qed.
+
+local lemma maver_ll : islossless MSc(FO).aver.
+proof. by proc*; exlim pp, avk, m, t, (glob MSc) => a b c d g; call (aver_det a b c d g); auto. qed.
+
+local lemma eval_ll : islossless H(FO).eval.
+proof. by proc*; exlim k, x, (glob H) => a b g; call (eval_ro a b g); auto. qed.
+
+(* The relation RS built from algorithm oracles terminates.              *)
+local lemma RS_setup_ll (MA <: MSAlg) (HA <: HAlg) (RO <: MS.Oracle) :
+  islossless MA.setup => islossless HA.gen =>
+  islossless RS(MSF(MA), HF(HA), RO).setup.
+proof.
+move=> hs hg; proc; call hg; rnd; call hs; auto => />.
+exact VC.dsetup_ll.
+qed.
+
+local lemma RS_elig_ll (MA <: MSAlg) (HA <: HAlg) (RO <: MS.Oracle) :
+  islossless HA.eval => islossless RS(MSF(MA), HF(HA), RO).eligible.
+proof.
+move=> he; proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+by wp; call he; auto.
+qed.
+
+local lemma RS_eval_ll (MA <: MSAlg) (HA <: HAlg) (RO <: MS.Oracle) :
+  islossless MA.akey => islossless MA.asig => islossless MA.aver =>
+  islossless HA.eval => islossless RS(MSF(MA), HF(HA), RO).eval.
+proof.
+move=> hak has hav he; proc; sp; if; last by auto.
+seq 2 : true => //; 1: by call has; call hak; auto.
+if; last by auto.
+seq 2 : true => //; 1: by wp; call hav; auto.
+seq 1 : true => //.
+- while true (t - i); 2: by auto => /> /#.
+  by move=> z; wp; call (RS_elig_ll MA HA RO he); auto => /> /#.
+if; last by auto.
+seq 2 : true => //; 1: by wp; call has; auto.
+by if; [call hav | ]; auto.
+qed.
+
+local lemma psetup_ll : islossless P(RS(MSc, H, FO), FO).setup.
+proof.
+apply (psetup_gen_ll (RS(MSc, H, FO)) FO).
+- by proc; call hgen_ll; rnd; call msetup_ll; auto => />; exact VC.dsetup_ll.
+- proc; sp; if; last by auto.
+  seq 2 : true => //; 1: by call masig_ll; call makey_ll; auto.
+  if; last by auto.
+  seq 2 : true => //; 1: by wp; call maver_ll; auto.
+  seq 1 : true => //.
+  + while true (t - i); 2: by auto => /> /#.
+    move=> z; wp; inline RS(MSc, H, FO).eligible.
+    sp; if; last by auto => /> /#.
+    sp; if; last by auto => /> /#.
+    sp; if; last by auto => /> /#.
+    by wp; call eval_ll; auto => /> /#.
+  if; last by auto.
+  seq 2 : true => //; 1: by wp; call masig_ll; auto.
+  by if; [call maver_ll | ]; auto.
+exact fo_get_ll.
+qed.
+
+local lemma Brand2_ll (RO <: MS.Oracle {-A, -P, -GR, -STMS.STMSO})
+                      (O <: REOracles {-A, -P, -GR, -STMS.STMSO})
+                      (MA <: MSAlg {-A, -P, -GR, -STMS.STMSO})
+                      (HA <: HAlg {-A, -P, -GR, -STMS.STMSO}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless Brand2(P, A, RO, O, MA, HA).guess.
+proof.
+move=> hro hrev hch hs hg hc hsg hv hak has hav hhg hhe.
+have fwd_gen : islossless FwdR(MSF(MA), HF(HA), P, RO, O).gen.
+- proc; sp; if; last by auto.
+  if; last by auto.
+  by sp; if; [auto | wp; call hg; auto].
+have fwd_cor : islossless FwdR(MSF(MA), HF(HA), P, RO, O).corrupt by proc; auto.
+have sigr : islossless SigR(HF(HA), RO, O).sig.
+- proc; sp; if; last by auto.
+  sp; if; last by auto.
+  seq 4 : true => //; 1: by call hrev; auto.
+  sp; if; last by auto.
+  seq 1 : true => //; 1: by call hhe; auto.
+  if; last by auto.
+  sp; if; last by auto.
+  by wp; call hrev; auto.
+have stsig : islossless STMSc(MSF(MA), HF(HA), P, RO).sig.
+- proc; sp; if; last by auto.
+  sp; if; last by auto.
+  seq 4 : true => //; 1: by wp; call hsg; auto.
+  sp; if; last by auto.
+  seq 1 : true => //; 1: by call hhe; auto.
+  if; last by auto.
+  sp; if; last by auto.
+  by wp; call hsg; auto.
+have fwd_sign : islossless FwdR(MSF(MA), HF(HA), P, RO, O).sign.
+- proc; sp; if; last by auto.
+  wp; while true (n + 1 - j); 2: by auto => /> /#.
+  by move=> z; wp; if; [call sigr | call stsig]; auto => /> /#.
+proc.
+seq 20 : true => //.
+- rnd; inline STMS.STMSO(STMSc(MSF(MA), HF(HA), P), RO).setw.
+  wp; call (A_setw_ll RO (FwdR(MSF(MA), HF(HA), P, RO, O)) hro).
+  wp; call (psetup_gen_ll (RS(MSF(MA), HF(HA), RO)) RO (RS_setup_ll MA HA RO hs hhg)
+              (RS_eval_ll MA HA RO hak has hav hhe) hro).
+  rnd; wp; rnd; auto => />.
+  smt(VC.dsetup_ll DBool.dbool_ll DInterval.dinter_ll ge1_qgen).
+if; last by auto.
+seq 2 : true => //.
+- wp; call (A_find_ll RO (FwdR(MSF(MA), HF(HA), P, RO, O)) hro fwd_gen fwd_cor fwd_sign).
+  by auto.
+if; last by auto.
+wp; while true (size l); 2: by auto => />; smt(size_eq0 size_ge0).
+move=> z; sp; if.
+- wp; while true (n + 1 - j).
+  + by move=> z'; auto => />; smt(DInterval.dinter_ll ge2_M).
+  by auto => />; smt(size_behead size_ge0).
+sp; if.
+- wp; while true (n + 1 - j).
+  + by move=> z'; wp; call hch; auto => /> /#.
+  by auto => />; smt(size_behead size_ge0).
+wp; while true (n + 1 - j).
+- by move=> z'; sp; if; [wp; call hhe | ]; auto => /> /#.
+by wp; call hsg; auto => />; smt(size_behead size_ge0).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Theorem C.1(ii) with Theorem B.1: bound (2) with the hash-randomness *)
+(* term replaced by Q_gen Q_lot Adv^PROJ-PRED (App. C.4).               *)
+lemma stms_aggcorr_ro &m (qopen : int) :
+  1 <= qopen =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - RealExp.exp (r * RealExp.ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   qopen%r * Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
+     + Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res]
+     + Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res]
+     + qgen%r * qlot%r
+       * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, Brand2(P, A))).main() @ &m : res]
+     + RealExp.exp (- eta_ * n%r).
+proof.
+move=> hq hf hphi hb.
+have h1 := stms_aggcorr MSc H P A ver_det akey_det asig_det aver_det eval_det gen_dist
+             msetup_ok dgen_valid kp_pp dgen_ll sig_ok enc_ok agg_ok msig_ll prove_ll
+             verify_ll hgen_ll msetup_ll psetup_ll A_setw_ll A_find_ll A_qgen
+             &m qopen hq hf hphi hb.
+have h2 := B1 MSc H (Brand2(P, A)) hpar_hq dec_enc eval_ro hgen_noH setup_noH gen_noH
+             sig_noH check_noH ver_noH akey_noH asig_noH aver_noH msetup_ok mgen_ok
+             sig_proj enc_pub msig_ll msetup_ll mgen_ll hgen_ll mcheck_ll mver_ll makey_ll
+             masig_ll maver_ll Brand2_ll ge0_qlot Brand_qlot &m.
+rewrite (RandExt_Brand2 &m) in h1.
+have hq0 : 1%r <= qgen%r by smt(ge1_qgen).
+smt().
+qed.
+
+end section Compose.
+

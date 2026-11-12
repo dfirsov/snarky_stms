@@ -18,7 +18,10 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 - **Main reductions** (Theorem C.1 (i)–(iv)) and the lottery grinding
   resistance notion `α-UnGrind` (App. D).
 - **Hash randomness in the random-oracle model** (Theorem B.1):
-  `Adv^RandExt <= Q_lot · Adv^PROJ-PRED`, with the reduction B explicit.
+  `Adv^RandExt <= Q_lot · Adv^PROJ-PRED`, with the reduction B explicit,
+  for adversaries that run the public MS and Hash algorithms; and part (ii)
+  with this bound plugged in (App. C.4): the correctness term
+  `Q_gen · Q_lot · Adv^PROJ-PRED`.
 
 ## Layout
 
@@ -33,7 +36,7 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 | `proof/STMSAvk.eca` | Thm. C.1 (i), (iv) | AVK-CORR from VC correctness (`avk_corr`); AVK-CR from VC binding (`avk_cr`) |
 | `proof/STMSUF.eca` | Thm. C.1 (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_uf`) |
 | `proof/STMSCorr.eca` | Thm. C.1 (ii) | β-AGG-CORR from VC correctness, PS completeness, AVK-CR, hash randomness and the coverage tail (`stms_aggcorr`) |
-| `proof/HashRandRO.eca` | Thm. B.1 | the component oracle split into the lottery oracle H and the family Ω; RandExt from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`) |
+| `proof/HashRandRO.eca` | Thm. B.1, App. C.4 | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`); part (ii) composed with it (`stms_aggcorr_ro`) |
 
 Every hypothesis of these theorems, with its source in the paper and the
 reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
@@ -75,11 +78,13 @@ canonicity (Def. D.4), commitment fixing (Def. D.3, the rewinding argument
 of Lemma D.3). The Merkle VC and proof-system instantiations are out of
 scope.
 
-**Open item.** Part (ii) with Theorem B.1 plugged in (the term
-`Q_gen · Q_lot · Adv^PROJ-PRED`, App. C.4) is not composed formally yet.
-B_rand runs MS and Hash itself, while `B1`, like every adversary in the
-development, quantifies over adversaries whose state is disjoint from the
-scheme. See [`HYPOTHESES.md`](HYPOTHESES.md).
+**Adversaries that run the public algorithms.** Adversaries are modules
+whose state is disjoint from the scheme, so they cannot call the scheme's
+procedures directly. Where the paper's adversary runs MS or Hash itself,
+the game hands it these algorithms as oracles: `RandExtA` gives the
+hash-randomness adversary MS and Hash. This is how B_rand of part (ii)
+becomes an adversary of Theorem B.1 (`Brand2`). See
+[`HYPOTHESES.md`](HYPOTHESES.md).
 
 ## Checking
 

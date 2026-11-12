@@ -221,21 +221,41 @@ takes `Q_open = n (Q_sign + Nmax)`) follows.
 ## Theorem B.1: hash randomness in the random-oracle model (`B1`, `proof/HashRandRO.eca`)
 
 ```
-2 Pr[RandExt(MSc, H, FO, A)] - 1  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, B(H, A))]
+2 Pr[RandExtA(MSc, H, FO, A)] - 1  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, A))]
 ```
 
 The left-hand side is the signed advantage of Definition B.10, for the
 RandExt game of the construction (lottery encoding `enc_lot`, topic
-projections, full-signature reveals). `B` is the reduction of the paper:
+projections, full-signature reveals).
+
+`RandExtA` is RandExt in which the adversary also receives the public
+algorithms as oracles: `MA` (the eight procedures of MS) and `HA`
+(`Hash.Gen`, `Hash.Eval`), implemented by the scheme under attack. In the
+paper the adversary runs these algorithms itself, and their queries to H
+count towards `Q_lot` ("distinct queries to H in the complete game"). An
+adversary of the original game is the special case that ignores `MA` and
+`HA` (`RandExt_Ign`). The oracles are what makes B_rand of part (ii) an
+adversary of this theorem (see "Composition with part (ii)" below).
+
+`BA` is the reduction of the paper:
 - one GEN query and no CORRUPT;
 - reveals forwarded to SIGN;
 - challenges answered with uniform values;
-- H sampled lazily;
+- H sampled lazily; A's `Hash.Eval` calls are answered as queries to it;
+- A's MS algorithm calls run on the prediction game's oracle (they do not
+  query H);
 - one of the at most `Q_lot` recorded queries parsed and decoded.
 
 It outputs bottom when there is no target, no recorded query, or a parse
 or decoding failure. Bottom is modeled as the handle `h0 + 1`, which B
 never generates, so the PROJ-PRED finalizer rejects it.
+
+`BA` runs the MS procedures of the module `MSc`, so it shares `glob MSc`
+with the PROJ-PRED challenger. For stateless MS (the paper's MS is a
+tuple of algorithms) this is local execution of public code. For an
+`MSc` with mutable state the PROJ-PRED term would be for an adversary that
+can touch that state. `sig_proj` already requires signing to be
+stateless; the other procedures are not constrained.
 
 ### The split oracle (global, in `proof/HashRandRO.eca`)
 
@@ -256,20 +276,21 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
 | `hpar_hq` | `hpar (hq k z) = Some (k, z)` | the outer encoding `<hk, z>` is injective, with parsing |
 | `dec_enc` | `enc_lot v x j z = Some l => dec l = Some z` | the decoder `dec` inverts the lottery encoding |
 | `eval_ro` | `H(FO).eval(k, x)` terminates, returns `hval FO.h (hq k x)` (the H part at `HQ <k, x>`), state unchanged | `Hash.Eval(hk, z) = H(<hk, z>)` |
-| `hgen_noH`, `setup_noH`, `gen_noH`, `sig_noH` | each of `H.gen`, `MSc.setup`, `MSc.gen`, `MSc.sig` gives the same result and state on two oracles with the same Omega part | "Hash.Gen does not query H"; "the algorithms of MS do not query H" |
+| `hgen_noH`, `setup_noH`, `gen_noH`, `sig_noH`, `check_noH`, `ver_noH`, `akey_noH`, `asig_noH`, `aver_noH` | `H.gen` and each of the eight MS procedures give the same result and state on two oracles with the same Omega part | "Hash.Gen does not query H"; "the algorithms of MS do not query H" |
 | `msetup_ok`, `mgen_ok` | setup outputs honest parameters (`pp_ok`); key generation under honest parameters outputs a valid pair (`kp_valid`) | "for every honestly generated (pp, sk, vk)" |
 | `sig_proj` | for a valid key pair and an admissible message, signing terminates, its projection is `projf FO.h pms s x`, and it leaves `glob MSc` unchanged | common-projection hypothesis; MS algorithms are stateless |
 | `enc_pub` | for a valid key pair, an admissible `x` and `j` in `[1..n]`: `projf <> None /\ enc_lot v x j (oget projf) <> None` holds exactly when `encp pms x` | see below |
-| `msig_ll`, `msetup_ll`, `mgen_ll`, `hgen_ll` | the algorithms terminate | PPT |
-| `A_ll` | A terminates for terminating oracles | PPT |
-| `ge0_qlot`, `A_qlot` | `0 <= Q_lot`; with its queries counted by the wrapper `QH` (any oracles), A makes at most `Q_lot` distinct queries to H | "Q_lot on distinct queries to H in the complete game, excluding internal challenge evaluations": the challenges, MS and Hash.Gen do not query H through A's oracle |
+| `msig_ll`, `msetup_ll`, `mgen_ll`, `hgen_ll`, `mcheck_ll`, `mver_ll`, `makey_ll`, `masig_ll`, `maver_ll` | the algorithms terminate | PPT |
+| `A_ll` | A terminates for terminating oracles (all thirteen procedures of `RO`, `O`, `MA`, `HA`) | PPT |
+| `ge0_qlot`, `A_qlot` | `0 <= Q_lot`; with `MA` the scheme, `Hash.Eval` made a query `HQ <hk, z>` to A's oracle (`HAo`), and the queries counted by the wrapper `QH` (any `RO`, `O`), A makes at most `Q_lot` distinct queries to H | "Q_lot on distinct queries to H in the complete game, excluding internal challenge evaluations": the challenges, MS and Hash.Gen do not query H |
 
 *Why the hypotheses are needed:*
 
 - `noH`: the proof keeps an independent "phantom" H part in `FO.h` for the
   MS and Hash.Gen calls and gives the adversary and the challenges a
   separate H (first eager, then lazy). This step is only sound if those
-  algorithms ignore H.
+  algorithms ignore H. The adversary may call any MS procedure through
+  `MA`, hence one hypothesis per procedure.
 - `sig_proj`: B cannot sign the target. The proof removes the signature
   computed at the first challenge (game G2) and recomputes its projection
   from `projf`. The prediction finalizer signs the target once more, after
@@ -294,18 +315,38 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
   - replacing H by an independent H' in the challenges (`D_G1`);
   - the eager-to-lazy switch.
 
-### Adversary class and composition with part (ii)
+## Composition with part (ii) (`stms_aggcorr_ro`, `proof/HashRandRO.eca`)
 
-As everywhere in the development, A's state is disjoint from the scheme
-(`MSc`, `H`). So `B1` cannot yet be instantiated with A := B_rand of
-part (ii). B_rand runs MS and Hash itself, which EasyCrypt's module
-restrictions forbid for the same `MSc`, `H`. The paper's composed
-correctness term `Q_gen * Q_lot * Adv^PROJ-PRED` (App. C.4) is therefore
-not machine-checked yet.
+```
+Pr[AggCorr]  <=  Q_open Adv^VC-Corr + Adv^PS-Complete + Adv^AVK-CR
+               + Q_gen * Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, Brand2(P, A)))]
+               + exp(-eta n)
+```
 
-Making the adversary a functor over the scheme fixes the restriction, but
-then the up-to-bad rule requires A to terminate for *every* scheme, which
-B_rand does not. See the open items in `README.md`.
+This is bound (2) of Theorem C.1(ii) with the hash-randomness term
+bounded by Theorem B.1, as in App. C.4.
+
+`Brand2(P, A)` is B_rand of part (ii) with MS and Hash taken from the
+algorithm oracles `MA`, `HA` (the forwarding functors `MSF`, `HF`), so it
+does not use the modules `MSc` and `H`. B_rand itself does, which
+EasyCrypt's module restrictions do not allow for an adversary of `B1`
+with the same `MSc` and `H`. In `RandExtA` the oracles are the scheme, so
+`RandExt(B_rand)` and `RandExtA(Brand2)` have the same success
+probability (`RandExt_Brand2`).
+
+The premises are those of part (ii) and of Theorem B.1, with these
+changes:
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `psetup_gen_ll` | `P(R, RO).setup` terminates for every terminating relation `R` and oracle `RO` (replaces `psetup_ll` of part (ii), which follows) | the up-to-bad steps of B.1 need the adversary to terminate for arbitrary oracles; Brand2 runs `P.setup` on the relation built from `MA`, `HA` |
+| `Brand_qlot` | with its queries counted by `QH`, `Brand2(P, A)` makes at most `Q_lot` distinct queries to H (`Hash.Eval` counted as above) | App. C.4: "Q_lot counts the distinct lottery-hash queries of the complete reduction outside the challenge evaluations". The count covers A's queries, the proof system's setup, and B_rand's own `Hash.Eval` calls; it is a hypothesis on the reduction, not derived from bounds on A |
+| `mcheck_ll` | `MSc.check` terminates | `A_ll` of B.1 for Brand2 (the other termination premises of B.1 follow from those of part (ii): `mgen_ll` from `gen_dist` and `dgen_ll`, `mver_ll`..`maver_ll` from the determinism hypotheses, `eval_ll` from `eval_ro`) |
+
+`A_ll` of Theorem B.1 is proved for Brand2 (`Brand2_ll`).
+
+Both `eval_det` (part (ii)) and `eval_ro` (B.1) are premises. They are
+consistent exactly when `eval_f h k x = hval h (hq k x)`.
 
 ## Notes on the paper
 
