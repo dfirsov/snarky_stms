@@ -420,7 +420,8 @@ lemma scan_stop h p a m cs sel js :
 proof. by case: cs => //= g cs hs; rewrite ltzNge hs. qed.
 
 (* ==================================================================== *)
-(* The coverage tail (equations (6) and (8) of the paper, combined).    *)
+(* The coverage tail (equation (6) of the paper and the product bound  *)
+(* before it, combined).                                               *)
 (* ==================================================================== *)
 op f : real.
 
@@ -4287,8 +4288,11 @@ smt().
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* Theorem C.1 (ii), in the form of bound (2); Q_open >= 1 is arbitrary *)
-(* (the paper takes Q_open = n (Q_sign + Nmax)).                        *)
+(* Theorem C.1 (ii) without perfect VC correctness and PS             *)
+(* completeness: bound (2) plus a VC-correctness and a PS-completeness  *)
+(* term, for any Q_open >= 1.  The paper now assumes both perfect       *)
+(* (Section 2, "Component correctness"); stms_aggcorr_perfect below is  *)
+(* bound (2) as stated.                                                 *)
 lemma stms_aggcorr &m (qopen : int) :
   1 <= qopen =>
   0%r < f < 1%r =>
@@ -4329,6 +4333,32 @@ have hc : Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
           <= qopen%r * Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res].
 - have : 0%r <= Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res] by smt(mu_bounded).
   smt().
+smt().
+qed.
+
+(* Theorem C.1 (ii) as stated, bound (2): under the standing perfect VC *)
+(* correctness and perfect PS completeness of Section 2 ("Component     *)
+(* correctness"), the VC and PS terms of stms_aggcorr vanish.  Perfect  *)
+(* completeness is pointwise: every admissible pair chosen by any       *)
+(* adversary that does not touch the prover or the oracle is proved and *)
+(* accepted.                                                            *)
+lemma stms_aggcorr_perfect &m :
+  VC.perfectly_correct =>
+  (forall (B <: PS.Adv_Complete {-P, -FO}),
+     hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]) =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res]
+     + qgen%r * (2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, A)).main() @ &m : res] - 1%r)
+     + exp (- eta_ * n%r).
+proof.
+move=> hvc hps hf hphi hb.
+have h := stms_aggcorr &m 1 _ hf hphi hb => //.
+have hv := VC.corr_perfect (BVCc(MSc, H, P, A)) &m hvc.
+have hp : Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res] = 0%r.
+- by byphoare (: true ==> res) => //; hoare; apply (hps (BPSc(MSc, H, P, A))).
 smt().
 qed.
 

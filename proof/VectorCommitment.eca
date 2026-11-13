@@ -76,6 +76,20 @@ pred perfectly_correct =
     exists c a p, commit pp y = Some (c, a) /\ vopen pp c a i = Some p /\
                   verify pp c i (nth witness y (i - 1)) p.
 
+(* Perfect correctness makes the correctness advantage zero for every   *)
+(* adversary (Definition B.11, "perfectly correct").                    *)
+lemma corr_perfect (A <: Adv_Corr) &m :
+  perfectly_correct => Pr[Corr(A).main() @ &m : res] = 0%r.
+proof.
+move=> hpc; byphoare (: true ==> res) => //; hoare; proc.
+seq 3 : (pp \in dsetup /\ !b).
+- by call (: true); rnd; auto.
+if; last by auto.
+auto => &h /> hpp _ hs1 hs2 hi1 hi2.
+have [c a p [#] ec eo ev] := hpc pp{h} y{h} i{h} hpp _ _; 1,2: by done.
+by rewrite ec /= eo /= ev.
+qed.
+
 (* -------------------------------------------------------------------- *)
 (* Position binding (Definition B.12).  The commitment may be chosen by *)
 (* the adversary.                                                       *)

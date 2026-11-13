@@ -8,7 +8,8 @@
 (* lottery hash is Hash.Eval(hk, z) = H(<hk, z>) for a random oracle H. *)
 (* The adversary may run the public MS and Hash algorithms (RandExtA,   *)
 (* lemma B1).  At the end, part (ii) composed with it: the term         *)
-(* Q_gen Q_lot Adv^PROJ-PRED of App. C.4 (lemma stms_aggcorr_ro).        *)
+(* Q_gen Q_lot Adv^PROJ-PRED of App. C.4 (lemmas stms_aggcorr_ro and    *)
+(* stms_aggcorr_ro_perfect).                                            *)
 (*                                                                      *)
 (* Oracle model.  As in parts (ii) and (iii) the component oracle is    *)
 (* the fixed function FO.h drawn once from dh.  Here its domain and     *)
@@ -2492,8 +2493,9 @@ by wp; call hsg; auto => />; smt(size_behead size_ge0).
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* Theorem C.1(ii) with Theorem B.1: bound (2) with the hash-randomness *)
-(* term replaced by Q_gen Q_lot Adv^PROJ-PRED (App. C.4).               *)
+(* Theorem C.1(ii) with Theorem B.1: stms_aggcorr with the             *)
+(* hash-randomness term replaced by Q_gen Q_lot Adv^PROJ-PRED (App.     *)
+(* C.4).                                                                *)
 lemma stms_aggcorr_ro &m (qopen : int) :
   1 <= qopen =>
   0%r < f < 1%r =>
@@ -2518,6 +2520,30 @@ have h2 := B1 MSc H (Brand2(P, A)) hpar_hq dec_enc eval_ro hgen_noH setup_noH ge
              masig_ll maver_ll Brand2_ll ge0_qlot Brand_qlot &m.
 rewrite (RandExt_Brand2 &m) in h1.
 have hq0 : 1%r <= qgen%r by smt(ge1_qgen).
+smt().
+qed.
+
+(* The same under the standing perfect VC correctness and perfect PS    *)
+(* completeness (Section 2, "Component correctness"): bound (2) as the  *)
+(* paper states it, with the hash-randomness term replaced as above.    *)
+lemma stms_aggcorr_ro_perfect &m :
+  VC.perfectly_correct =>
+  (forall (B <: PS.Adv_Complete {-P, -FO}),
+     hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]) =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - RealExp.exp (r * RealExp.ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, A)).main() @ &m : res]
+     + qgen%r * qlot%r
+       * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, Brand2(P, A))).main() @ &m : res]
+     + RealExp.exp (- eta_ * n%r).
+proof.
+move=> hvc hps hf hphi hb.
+have h := stms_aggcorr_ro &m 1 _ hf hphi hb => //.
+have hv := VC.corr_perfect (BVCc(MSc, H, P, A)) &m hvc.
+have hp : Pr[PS.Complete(RS(MSc, H), P, FO, BPSc(MSc, H, P, A)).main() @ &m : res] = 0%r.
+- by byphoare (: true ==> res) => //; hoare; apply (hps (BPSc(MSc, H, P, A))).
 smt().
 qed.
 

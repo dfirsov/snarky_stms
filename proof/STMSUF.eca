@@ -404,7 +404,7 @@ module BBatch (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
 (* B_MS: plays AGG-UF.  STMS signing is simulated with the SIGN oracle  *)
 (* of the MS game; key generation and corruption are forwarded.         *)
 
-(* STMS.Sig (lines 12-25) with the topic- and body-signing calls        *)
+(* STMS.Sig (lines 13-26) with the topic- and body-signing calls        *)
 (* replaced by SIGN(i, <m.top>_T) and SIGN(i, <m>_B).                   *)
 module SigF (H : LH.Scheme) (O : MS.Oracle) (MO : MS.GOracles) = {
   proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,

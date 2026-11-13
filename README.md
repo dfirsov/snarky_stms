@@ -2,8 +2,15 @@
 
 Machine-checked formalization in [EasyCrypt](https://github.com/EasyCrypt/easycrypt)
 of the modular stake-based threshold multisignature (STMS) construction from the
-manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security*
-(`papers/Snarky_STMS.pdf`).
+manuscript *Snarky Stakes: Modular Stake-Based Threshold Multisignatures and
+Certificate Chains*.
+
+References to the paper (theorem, definition, appendix, equation and
+algorithm line numbers) follow its current source, the Overleaf project
+(gitignored clone at `papers/overleaf`, commit 92c15a7 of 2026-11-12).
+`papers/Snarky_STMS.pdf` is the earlier version *Modular Stake-Based
+Threshold Multisignatures with Adaptive Security* (Overleaf commit
+ad4fc2e), with the same theorem, definition and appendix numbering.
 
 ## Scope (from the paper)
 
@@ -16,7 +23,10 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
   PROJ-UNIQUE / PROJ-PRED, hash randomness (RandExt), VC binding,
   straight-line PS extraction.
 - **Main reductions** (Theorem C.1 (i)–(iv)) and the lottery grinding
-  resistance notion `α-UnGrind` (App. D).
+  resistance notion `α-UnGrind` (App. D). Parts (i) and (ii) are proved
+  both as stated, under the standing perfect VC correctness and PS
+  completeness (Section 2, "Component correctness"), and without these
+  assumptions, with a VC-correctness and a PS-completeness term.
 - **Hash randomness in the random-oracle model** (Theorem B.1):
   `Adv^RandExt <= Q_lot · Adv^PROJ-PRED`, with the reduction B explicit,
   for adversaries that run the public MS and Hash algorithms; and part (ii)
@@ -33,14 +43,14 @@ manuscript *Modular Stake-Based Threshold Multisignatures with Adaptive Security
 |------|-------|----------|
 | `proof/MultiSig.eca` | §2, App. B.4 | projected MS syntax; Game MS with SIG-CORR, AGG-CORR, AVK-CORR, BATCH, INDV-UF, PROJ-UF, AGG-UF, PROJ-UNIQUE, PROJ-PRED |
 | `proof/HashScheme.eca` | App. B.3 | keyed hashing scheme; collision resistance |
-| `proof/VectorCommitment.eca` | App. B.6 | abstract static VC; correctness, position binding |
+| `proof/VectorCommitment.eca` | App. B.6 | abstract static VC; correctness, position binding; perfect correctness gives zero correctness advantage (`corr_perfect`) |
 | `proof/ProofSystem.eca` | App. B.7 | relation schemes, proof systems; completeness; straight-line extraction from the H_PS trace |
 | `proof/STMSDef.eca` | §3, App. C.2 | generic STMS syntax; adaptive game with α-UF-CMA, β-AGG-CORR, AVK-CORR, AVK-CR |
 | `proof/STMSConstruction.eca` | §4, App. C.1, B.5, D.1 | `STMS[MS, Hash, VC, PS]`, relation `RS_STMS`, RandExt, UnGrind, commitment binding |
-| `proof/STMSAvk.eca` | Thm. C.1 (i), (iv), Lemma D.1 | AVK-CORR from VC correctness (`avk_corr`); AVK-CR from VC binding (`avk_cr`); commitment binding from AVK-CR and from VC binding (`com_binding`, `com_binding_vc`) |
+| `proof/STMSAvk.eca` | Thm. C.1 (i), (iv), Lemma D.1 | AVK-CORR from VC correctness (`avk_corr`), zero under perfect VC correctness (`avk_corr_perfect`, eq. (1)); AVK-CR from VC binding (`avk_cr`); commitment binding from AVK-CR and from VC binding (`com_binding`, `com_binding_vc`) |
 | `proof/STMSUF.eca` | Thm. C.1 (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_uf`) |
-| `proof/STMSCorr.eca` | Thm. C.1 (ii) | β-AGG-CORR from VC correctness, PS completeness, AVK-CR, hash randomness and the coverage tail (`stms_aggcorr`) |
-| `proof/HashRandRO.eca` | Thm. B.1, App. C.4 | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`); part (ii) composed with it (`stms_aggcorr_ro`) |
+| `proof/STMSCorr.eca` | Thm. C.1 (ii) | β-AGG-CORR from AVK-CR, hash randomness and the coverage tail under perfect VC correctness and PS completeness (`stms_aggcorr_perfect`, bound (2)); with VC-correctness and PS-completeness terms otherwise (`stms_aggcorr`) |
+| `proof/HashRandRO.eca` | Thm. B.1, App. C.4 | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`B1`); part (ii) composed with it (`stms_aggcorr_ro_perfect`, `stms_aggcorr_ro`) |
 | `proof/LotteryRO.eca` | Def. D.3, Lemma D.3 | Game Fix with a resumable adversary; the binding adversary C that replays from a saved declaration; fixing from binding (`fixing`) |
 | `proof/FixMath.ec` | Lemma D.3 | probability facts of that proof: a most likely opening exists, b² ≤ d, Jensen, Cauchy–Schwarz |
 | `proof/Consistency.ec` | — | a model of all global axioms: `LotteryRO` cloned with concrete parameters, every axiom proved |
@@ -86,6 +96,11 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   lexicographic order of their canonical encodings, an abstract total
   order (`enc_lex`).
 - Positions are one-based, as in the paper.
+- **Message space.** The model keeps the earlier interface `Msp(pp, m)`
+  in Sign and in the UF-CMA finalizer, together with the domain
+  `m ∈ M_avk` (`mdom`) in the AGG-CORR finalizer. The current paper uses
+  `Msp(pp, m, avk)`, which is `m ∈ M_avk`, in all three. The bounds still
+  apply; see "Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).
 
 Not yet defined (needed only for the ROM bounds of App. D): projection
 canonicity (Def. D.4). The Merkle VC and proof-system instantiations are

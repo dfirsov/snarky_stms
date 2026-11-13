@@ -6,6 +6,13 @@ section, which becomes a premise of the generalized theorem, or a global
 the paper it comes from and the reason the proof needs it. The global
 axioms have a model (see "Global axioms").
 
+Paper references (theorem, definition, appendix, equation and algorithm
+line numbers) follow the current paper source, the Overleaf project
+cloned at `papers/overleaf` (commit 92c15a7, 2026-11-12). Its theorem,
+definition and appendix numbering is that of `papers/Snarky_STMS.pdf`
+(Overleaf commit ad4fc2e); the construction box of Section 4.2 is one
+line longer from `Msp` on.
+
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` (App. B.1, B.2).
 
@@ -50,7 +57,7 @@ they clone (only `FinType` contributes one).
 
 | Axiom | File | Why |
 |---|---|---|
-| `coverage_tail` | STMSCorr | the coverage bound of part (ii): equations (6) and (8) with the lower Chernoff tail. See "Coverage tail" below |
+| `coverage_tail` | STMSCorr | the coverage bound of part (ii): equation (6), the lower Chernoff tail, with the product bound before it. See "Coverage tail" below |
 
 The oracle distribution of Theorem B.1 is a definition, not an axiom:
 `dh = dmap (dH * dO) combine` in `HashRandRO` (lemma `dh_split`), and its
@@ -78,14 +85,47 @@ as the VC games have none.
 | `setup_plus_sim` | the augmented PS setup outputs the honest PS parameters with the same component state | Definition B.14 (simulation of setup by the extractor's setup). The extractor `X` cannot access `glob P` (module restriction), so the hypothesis also makes `P.setup` leave `glob P` unchanged: the PS keeps no state between its algorithms. This is the paper's syntax, in which PS.Setup outputs `pp` and Prove and Verify receive it as input (App. B.7) |
 | `setup_tr`, `gen_tr`, `msig_tr`, `hgen_tr` | `MSc.setup/gen/sig` and `H.gen` on the traced oracle leave the PS trace unchanged | domain separation of H_PS (App. B.2): the MS/AGG-UF/BATCH/UnGrind challengers run these algorithms untraced, while the analysis game runs them traced |
 | `extract_ll`, `verify_ll` | the extractor and the PS verifier terminate | PPT |
-| `VC.perfectly_correct` | premise of `stms_uf` | assumed in Theorem C.1(iii) |
+| `VC.perfectly_correct` | premise of `stms_uf` | a standing assumption of Theorem C.1: perfect VC correctness (Section 2, "Component correctness"; Definition B.11) |
 
 Global axioms used: `VC.verify_pos` (Verify rejects positions outside
 `[1..Nmax]`, App. B.6), `VC.commit_size`, the encoding axioms of the
 construction (`enc_top_inj`, `enc_full_inj`, `enc_top_full`,
 `enc_lot_idx`, `enc_lot_inj`, `app_msp_ms`).
 
-## Part (ii): aggregate-signature correctness (`stms_aggcorr`, `proof/STMSCorr.eca`)
+## Part (i): aggregate-key correctness (`avk_corr`, `avk_corr_perfect`, `proof/STMSAvk.eca`)
+
+```
+Pr[AvkCorr(A)] <= Pr[VC-Corr(B_VCkey(A))]                        (avk_corr)
+Pr[AvkCorr(A)]  = 0          if VC.perfectly_correct             (avk_corr_perfect)
+```
+
+The second line is equation (1) of Theorem C.1(i). The paper assumes
+perfect VC correctness for all of Theorem C.1 (Section 2, "Component
+correctness"). `VC.perfectly_correct` is that assumption as a property of
+the operators: for parameters in the support of Setup and every vector of
+length in `[1..Nmax]`, Commit succeeds and every position opens and
+verifies. It makes the VC correctness advantage zero for every adversary
+(`VC.corr_perfect`). No other hypotheses.
+
+## Part (ii): aggregate-signature correctness (`stms_aggcorr`, `stms_aggcorr_perfect`, `proof/STMSCorr.eca`)
+
+```
+Pr[AggCorr(A)]  <=  Pr[AVK-CR(B_avk)]
+                  + Q_gen * (2 Pr[RandExt(B_rand)] - 1)
+                  + exp(-eta n)                                  (stms_aggcorr_perfect)
+```
+
+This is bound (2) of Theorem C.1(ii). It follows from `stms_aggcorr`,
+which holds without perfect VC correctness and PS completeness and has
+two more terms, `Q_open Pr[VC-Corr(B_VCcorr)] + Pr[PS-Complete(B_PS)]`
+(the bound of the earlier paper version). `stms_aggcorr_perfect` has
+two more premises than `stms_aggcorr` (see "Premises of
+`stms_aggcorr`" below):
+
+| Premise | Statement | Paper |
+|---|---|---|
+| `VC.perfectly_correct` | as in part (i) | Section 2, "Component correctness" |
+| perfect PS completeness | `forall (B <: PS.Adv_Complete {-P, -FO}), hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]` | Section 2, "Component correctness", and App. B.7: "zero rejection for every output of the two setups, every random-oracle table, and every admissible pair (x, z)". The adversary may be unbounded. It does not touch the prover state or the oracle table, which it reaches only through its oracle parameter |
 
 ### Honest parameters and valid key pairs
 
@@ -192,8 +232,10 @@ encoded topics.
 
 `pp_ok h pms => l <> [] => all (individually valid) l => listver_f h pms x l`.
 
-*Paper:* hypothesis of (ii), "perfect aggregate correctness, which covers
-adversarially supplied valid signatures". The scan of ASig may select
+*Paper:* a standing assumption of Theorem C.1 (Section 2, "Component
+correctness"); the proof of (ii) uses it as "Perfect aggregate MS
+correctness covers such lists of valid signatures and makes both
+batches of the relation accept". The scan of ASig may select
 shares supplied by the adversary in the response family; the relation
 requires the topic and full-message batches of the selected shares to
 aggregate and verify.
@@ -228,7 +270,8 @@ stakes, `W > 0`, and
 `t/n < b- := phi(beta) - Nmax/M`: the number of covered indices is below
 t with probability at most `exp(-eta n)`, `eta = (b- - t/n)^2/(2 b-)`.
 
-This is equations (6) and (8) of the paper combined: each index is
+This is equation (6) of the paper and the product bound before it,
+combined: each index is
 covered with probability at least `1 - prod(1 - p_i) >= b-`, independently
 across indices, so coverage dominates Bin(n, b-), and the lower Chernoff
 tail applies. It is a true statement of probability theory, axiomatized
@@ -249,10 +292,10 @@ hybrid argument proves the identity
 
 The VC term is proved with factor 1: Commit, Open and Verify are
 deterministic public operators in the model, so B_VCcorr finds the
-failing terminal attempt itself after the output of A. The paper's
-Q_open factor (guessing the failing attempt) is needed only for
-randomized openings; the stated bound with any `Q_open >= 1` (the paper
-takes `Q_open = n (Q_sign + Nmax)`) follows.
+failing terminal attempt itself after the output of A. The earlier
+paper version had a factor Q_open (guessing the failing attempt), needed
+only for randomized openings; the bound with any `Q_open >= 1` follows.
+The current paper drops the term, since VC correctness is perfect.
 
 ## Theorem B.1: hash randomness in the random-oracle model (`B1`, `proof/HashRandRO.eca`)
 
@@ -351,16 +394,18 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
   - replacing H by an independent H' in the challenges (`D_G1`);
   - the eager-to-lazy switch.
 
-## Composition with part (ii) (`stms_aggcorr_ro`, `proof/HashRandRO.eca`)
+## Composition with part (ii) (`stms_aggcorr_ro`, `stms_aggcorr_ro_perfect`, `proof/HashRandRO.eca`)
 
 ```
-Pr[AggCorr]  <=  Q_open Adv^VC-Corr + Adv^PS-Complete + Adv^AVK-CR
+Pr[AggCorr]  <=  Adv^AVK-CR
                + Q_gen * Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, Brand2(P, A)))]
-               + exp(-eta n)
+               + exp(-eta n)                                     (stms_aggcorr_ro_perfect)
 ```
 
 This is bound (2) of Theorem C.1(ii) with the hash-randomness term
-bounded by Theorem B.1, as in App. C.4.
+bounded by Theorem B.1, as in App. C.4. It has the two perfect-correctness
+premises of `stms_aggcorr_perfect`. `stms_aggcorr_ro` is the same without
+them, with the terms `Q_open Adv^VC-Corr + Adv^PS-Complete` added.
 
 `Brand2(P, A)` is B_rand of part (ii) with MS and Hash taken from the
 algorithm oracles `MA`, `HA` (the forwarding functors `MSF`, `HF`), so it
@@ -463,14 +508,31 @@ Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
 
 ## Notes on the paper
 
-- Game UnGrind's CORRUPT listing (App. D.1, lines 18-19) omits the updates
-  of the corrupted set C and the honest set H. The model
-  (`proof/STMSConstruction.eca`, `UGO.corrupt`) follows the prose, which
-  moves the position from H to C.
+- `Msp` with the aggregate key. The current paper changes the STMS
+  syntax to `Msp(pp, m, avk)`. The construction (Section 4.2, lines 9-12)
+  checks `m.top = (avk, _)`, so `Msp(pp, m, avk)` is the old test
+  `m ∈ M_avk`. The games (Section 3.2) use it in Sign (line 19), in the
+  UF-CMA finalizer (line 4) and in the AGG-CORR finalizer (line 11). The
+  model keeps the earlier interface: `msp pp m` in Sign and in the UF-CMA
+  finalizer, `mdom pp avk m` (= `m ∈ M_avk`) in the AGG-CORR finalizer.
+  - AGG-CORR: the same check as the paper.
+  - UF-CMA finalizer: the paper's check is stronger, on the same
+    execution, so its winning event is contained in the model's, and
+    `stms_uf` bounds it as well.
+  - Sign: `avk` is not bound in the paper's Sign(i, m, vk*). If it is
+    `AKey(vk*, w)`, the paper's oracle refuses the queries with
+    `m ∉ M_avk`, which in the model return only ⊥ shares and add i to
+    I. The adversary can compute AKey and skip those queries, so the two
+    games have the same advantages, but the model has not been changed.
+  - App. C.1 ("Messages") and the conventions at the start of App. C
+    still describe the earlier interface ("without comparing the
+    embedded key with a registry", "If m ∉ M_avk for the registry of the
+    query, the query produces only ⊥ shares"). The paper is mid-edit
+    here (co-author comments in Sections 3 and 4).
 - Game UnGrind's SetW has no capacity check `N <= Nmax`; the reduction
   B_lot of (iii) performs the STMS check before forwarding, as the paper
   says, so the proof is unaffected.
-- Proof of Theorem B.1 (App. B.5, pp. 23-24):
+- Proof of Theorem B.1 (App. B.5):
   - The formal proof fixes the hidden bit instead of comparing G0 and G1
     with a random bit:
     `2 Pr[G0] - 1 = Pr[G0, b = 0 : b' = 0] - Pr[G0, b = 1 : b' = 0]`.

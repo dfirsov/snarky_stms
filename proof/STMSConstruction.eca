@@ -215,12 +215,12 @@ rewrite /theta hw0 /=; split.
 have := floor_le (M%r * phi (w%r / (wtotal ws)%r)); smt().
 qed.
 
-(* STMS.AKey (Section 4.2, lines 26-31).                                *)
+(* STMS.AKey (Section 4.2, lines 27-32).                                *)
 op akey (pvc : vc_pp) (vks : vk option list) (ws : int list) : avk option =
   omap (fun (ca : com * aux) => (ca.`1, size vks, wtotal ws))
        (reg_commit pvc vks ws).
 
-(* STMS.ACheck (lines 32-33).                                           *)
+(* STMS.ACheck (lines 33-34).                                           *)
 op acheck (pvc : vc_pp) vks ws (a : avk) = akey pvc vks ws = Some a.
 
 (* Strictly increasing lottery indices.                                 *)
@@ -425,7 +425,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return acheck pp.`1.`3 vks ws a;
   }
 
-  (* Sig(pp, vk, w, I, sk, j, m), lines 12-25.                          *)
+  (* Sig(pp, vk, w, I, sk, j, m), lines 13-26.                          *)
   proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
            i : int, s : sk, j : int, m : msg) : share option = {
     var pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, p, sb, r;
@@ -458,7 +458,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return r;
   }
 
-  (* ASig(pp, avk, m, Sigma), lines 34-43.                              *)
+  (* ASig(pp, avk, m, Sigma), lines 35-44.                              *)
   proc asig(pp : rpp * ps_pp, a : avk, m : msg,
             sigma : (int, (vk * share option) list) fmap) : prf option = {
     var cands, sel, js, g, e, b1, b2, pi, r;
@@ -493,7 +493,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return r;
   }
 
-  (* AVer(pp, avk, m, tau, W_in), lines 44-46.                          *)
+  (* AVer(pp, avk, m, tau, W_in), lines 45-47.                          *)
   proc aver(pp : rpp * ps_pp, a : avk, m : msg, tau : prf, w : int) : bool = {
     var b;
 

@@ -1,7 +1,7 @@
 (* ==================================================================== *)
 (* Theorem C.1 (i) and (iv): aggregate-key correctness and aggregate-   *)
 (* key collision resistance of STMS[MS, Hash, VC, PS], from VC          *)
-(* correctness and VC position binding.                                 *)
+(* correctness and VC position binding.  Lemma D.1.                     *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr.
 require STMSConstruction.
@@ -204,7 +204,8 @@ qed.
 end section ComBinding.
 
 (* ==================================================================== *)
-(* Theorem C.1 (i): aggregate-key correctness from VC correctness       *)
+(* Theorem C.1 (i): aggregate-key correctness from VC correctness;     *)
+(* zero under perfect VC correctness (avk_corr_perfect), eq. (1).       *)
 (* ==================================================================== *)
 
 (* Reduction B_VCkey: runs the aggregate-key correctness game with the  *)
@@ -317,6 +318,20 @@ have hws : 0 < size STMS.STMSO.ws{2}.
 - by move: hv; rewrite /valid_stakes /wtotal; case: (STMS.STMSO.ws{2}) => //=; smt(size_ge0).
 have hsv : size STMS.STMSO.ws{2} = size vks{2} by move: hv; rewrite /valid_stakes.
 have : size y0{2} = size vks{2} by rewrite hy size_registry; smt().
+smt().
+qed.
+
+(* Theorem C.1 (i) as stated, eq. (1): under the standing perfect VC    *)
+(* correctness of Section 2 ("Component correctness"), the advantage is *)
+(* zero.                                                                *)
+lemma avk_corr_perfect &m :
+  VC.perfectly_correct =>
+  Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, A).main() @ &m : res] = 0%r.
+proof.
+move=> hpc; have h1 := avk_corr &m.
+have h2 := VC.corr_perfect (BKey(MSc, H, P, RO, A)) &m hpc.
+have : 0%r <= Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, A).main() @ &m : res]
+  by smt(mu_bounded).
 smt().
 qed.
 end section AvkCorr.
