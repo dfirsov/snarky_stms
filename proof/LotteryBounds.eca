@@ -11,9 +11,9 @@
 (* term replaced by sqrt(Q_lot Adv^{Com-Binding}) by                    *)
 (* [lem:fixing-from-binding] ([thm:lottery-ro-bounds]).                 *)
 (* ==================================================================== *)
-require import AllCore List FSet FMap Distr DBool DInterval.
+require import AllCore List FSet FMap Distr DBool DInterval RealExp.
 require import StdOrder StdBigop.
-import RealOrder.
+import RealOrder Bigreal.
 require LotteryRO LotteryCount.
 
 clone include LotteryRO.
@@ -168,13 +168,13 @@ op uqh (s : ustep) : hin option = if is_uask s then uqh_q (uask_of s) else None.
 (* which only the analysis and the reductions read.                      *)
 module type HOr = {
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int
 }.
 
 (* H sampled afresh (the fixing adversary keeps the table).            *)
 module HL : HOr = {
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int = {
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
     var v;
 
     v <$ [0 .. M - 1];
@@ -188,7 +188,7 @@ module HE : HOr = {
   var f : hin -> int
 
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int = {
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
     return f a;
   }
 }.
@@ -290,7 +290,7 @@ module UCore (As : Adv_UGS) (O : FOracle) (AL : FAlgI) (HO : HOr) (UO : UOr) = {
     var v;
 
     if (a \notin lt) {
-      v <@ HO.h(a, hk, UOL.vk, UOL.cor, UOL.rvld);
+      v <@ HO.h(a, hk, UOL.vk, UOL.cor, UOL.rvld, dc, pms);
       lt.[a] <- v;
     }
     return oget lt.[a];
@@ -857,7 +857,7 @@ module HPP : HOr = {
   var l0  : int
 
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int = {
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
     var c;
 
     cnt <- cnt + 1;
@@ -929,19 +929,25 @@ end section Sanity.
 module HG (HO : HOr) : HOr = {
   var cnt  : int
   var snap : (ms_msg * sproj, int * int fset * int fset) fmap
+  var early : bool                      (* a well-typed query before its *)
+                                        (* context was declared to Fix   *)
 
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int = {
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
     var c, v;
 
     cnt <- cnt + 1;
+    if (wtq k a /\ ! ((oget (cellof k a)).`1 \in dc
+                      /\ 1 <= oget dc.[(oget (cellof k a)).`1] <= Fix.k)) {
+      early <- true;
+    }
     if (wtq k a) {
       c <- oget (cellof k a);
       if ((c.`1, c.`3) \notin snap) {
         snap.[(c.`1, c.`3)] <- (cnt, cor, odflt fset0 rv.[c.`1]);
       }
     }
-    v <@ HO.h(a, k, vk, cor, rv);
+    v <@ HO.h(a, k, vk, cor, rv, dc, pms);
     return v;
   }
 }.
@@ -952,6 +958,7 @@ module BFixG (As : Adv_UGS) (O : FOracle) (AL : FAlgI) = {
 
     HG.cnt  <- 0;
     HG.snap <- empty;
+    HG.early <- false;
     r <@ UCore(As, O, AL, HG(HL), UOL(AL)).init(pv);
     return r;
   }
@@ -964,7 +971,7 @@ module BFixG (As : Adv_UGS) (O : FOracle) (AL : FAlgI) = {
 (* H through a PROM random oracle (eager to lazy).                       *)
 module HD (G : HRO.RO) : HOr = {
   proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
-         rv : (ms_msg, int fset) fmap) : int = {
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
     var v;
 
     v <@ G.get(a);
@@ -984,13 +991,21 @@ declare module HO1 <: HOr {-FO, -UCore, -UOL, -MSc, -H}.
 declare module HO2 <: HOr {-FO, -UCore, -UOL, -MSc, -H, -HO1}.
 declare module As  <: Adv_UGS {-FO, -UCore, -UOL, -MSc, -H, -HO1, -HO2}.
 
-declare op J : (glob HO1) -> (glob HO2) -> (hin, int) fmap -> bool.
+(* The relation J between the oracle states may also depend on the     *)
+(* answers so far, the declared contexts, the hash key and the MS        *)
+(* parameters; declarations only add contexts.                          *)
+declare op J : (glob HO1) -> (glob HO2) -> (hin, int) fmap -> (ms_msg, int) fmap
+               -> hk -> ms_pp -> bool.
 
-declare axiom hj a0 :
-  equiv [HO1.h ~ HO2.h : ={arg} /\ arg{1}.`1 = a0 /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2}
-         /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}
+declare axiom hj a0 k0 d0 p0 :
+  equiv [HO1.h ~ HO2.h : ={arg} /\ arg{1}.`1 = a0 /\ arg{1}.`2 = k0 /\ arg{1}.`6 = d0
+         /\ arg{1}.`7 = p0 /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2}
+         /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} d0 k0 p0
          ==> ={res} /\ FO.h{1} = FO.h{2}
-         /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}.[a0 <- res{1}]].
+         /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}.[a0 <- res{1}] d0 k0 p0].
+
+declare axiom hj_dc g1 g2 lt dc k p x v :
+  x \notin dc => J g1 g2 lt dc k p => J g1 g2 lt dc.[x <- v] k p.
 
 local lemma om_get :
   equiv [OmO.get ~ OmO.get : ={b} /\ FO.h{1} = FO.h{2}
@@ -1057,61 +1072,62 @@ lemma al_hgen_om :
 proof. by proc (FO.h{1} = FO.h{2}) => //; apply omw_get. qed.
 
 (* The invariant of the runs: equal state, equal Omega, J on H.         *)
-local lemma hv_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).hv ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).hv : ={a} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma hv_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).hv ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).hv : ={a} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; if => //.
-wp; exlim a{1} => a0; call (hj a0); auto => /> /#.
+wp; exlim a{1}, UCore.hk{1}, UCore.dc{1}, UCore.pms{1} => a0 k0 d0 p0.
+call (hj a0 k0 d0 p0); auto => /> /#.
 qed.
 
-local lemma uol_gen_eq : equiv [UOL(ALI(MSc, H, OmO)).gen ~ UOL(ALI(MSc, H, OmO)).gen : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma uol_gen_eq : equiv [UOL(ALI(MSc, H, OmO)).gen ~ UOL(ALI(MSc, H, OmO)).gen : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof. proc; sp; if => //.
 wp; if => //; wp; call al_gen_om; auto. qed.
 
-local lemma uol_cor_eq : equiv [UOL(ALI(MSc, H, OmO)).corrupt ~ UOL(ALI(MSc, H, OmO)).corrupt : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma uol_cor_eq : equiv [UOL(ALI(MSc, H, OmO)).corrupt ~ UOL(ALI(MSc, H, OmO)).corrupt : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof. by proc; auto. qed.
 
-local lemma uol_rev_eq : equiv [UOL(ALI(MSc, H, OmO)).reveal ~ UOL(ALI(MSc, H, OmO)).reveal : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma uol_rev_eq : equiv [UOL(ALI(MSc, H, OmO)).reveal ~ UOL(ALI(MSc, H, OmO)).reveal : ={arg} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof. by proc; sp; if => //; wp; call al_sig_om; auto. qed.
 
-local lemma fq_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).fq ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).fq : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma fq_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).fq ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).fq : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; sp; if => //; sp; if => //; sp; if => //.
 by wp; call al_ver_om; auto.
 qed.
 
-local lemma decl_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).decl ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).decl : ={a} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
-proof. by proc; auto. qed.
+local lemma decl_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).decl ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).decl : ={a} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
+proof. by proc; auto => /> &1 &2 *; smt(hj_dc). qed.
 
-local lemma fin_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).fin ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).fin : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma fin_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).fin ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).fin : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; sp; if => //; last by auto.
 sp; if => //; last by auto.
-wp; while (={b, k, sl, x, cu, vks} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}) => //.
+wp; while (={b, k, sl, x, cu, vks} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}) => //.
 wp; sp; if => //.
-seq 2 2 : (={b, k, sl, x, cu, vks, j, i, om, ok} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}).
+seq 2 2 : (={b, k, sl, x, cu, vks, j, i, om, ok} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
 - by sp; if => //; call al_ver_om; auto.
 sp; if => //; wp; call hv_eq; auto.
 by auto.
 qed.
 
-local lemma peek_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).peek ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).peek : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma peek_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).peek ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).peek : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc.
-seq 1 1 : (={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}).
+seq 1 1 : (={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
 - by if => //; if => //; [wp; call (_: ={glob MSc, glob H} /\ FO.h{1} = FO.h{2}); [proc*; call al_setup_om; auto | proc*; call al_gen_om; auto | proc*; call al_check_om; auto | proc*; call al_sig_om; auto | proc*; call al_ver_om; auto | proc*; call al_akey_om; auto | proc*; call al_asig_om; auto | proc*; call al_aver_om; auto | proc*; call om_get; auto | ]; auto | auto].
-seq 1 1 : (={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}); 1: by if => //; auto.
+seq 1 1 : (={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}); 1: by if => //; auto.
 wp; sp; if => //.
 - by wp; sp; if => //; call decl_eq; auto.
-seq 1 1 : (={r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}); last by if => //; auto.
-if => //; seq 1 1 : (={a, r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}); 1: by call fq_eq; auto.
-seq 2 2 : (={a, d, r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}); 1: by sp; if => //; call decl_eq; auto.
+seq 1 1 : (={r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}); last by if => //; auto.
+if => //; seq 1 1 : (={a, r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}); 1: by call fq_eq; auto.
+seq 2 2 : (={a, d, r} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}); 1: by sp; if => //; call decl_eq; auto.
 by if => //; [auto | wp; call fin_eq; auto].
 qed.
 
-local lemma complete_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).complete ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).complete : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+local lemma complete_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).complete ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).complete : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; if => //.
-- seq 2 2 : (={q, ra} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}); 1: by auto.
+- seq 2 2 : (={q, ra} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}); 1: by auto.
   wp; call (_: ={glob MSc, glob H} /\ FO.h{1} = FO.h{2}); [proc*; call al_setup_om; auto | proc*; call al_gen_om; auto | proc*; call al_check_om; auto | proc*; call al_sig_om; auto | proc*; call al_ver_om; auto | proc*; call al_akey_om; auto | proc*; call al_asig_om; auto | proc*; call al_aver_om; auto | proc*; call om_get; auto | ].
   match = => //.
   + by move=> a; wp; call hv_eq; auto.
@@ -1121,25 +1137,25 @@ proc; if => //.
 by if => //; wp; call fin_eq; auto.
 qed.
 
-lemma core_next_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).next ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).next : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+lemma core_next_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).next ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).next : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof. by proc; call peek_eq; call complete_eq; auto. qed.
 
 lemma core_init_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).init ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).init :
   ={pv, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}
-  /\ J (glob HO1){1} (glob HO2){2} empty ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+  /\ (forall k p, J (glob HO1){1} (glob HO2){2} empty empty k p) ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; call peek_eq.
 call (_: ={glob MSc, glob H} /\ FO.h{1} = FO.h{2}); [proc*; call al_setup_om; auto | proc*; call al_gen_om; auto | proc*; call al_check_om; auto | proc*; call al_sig_om; auto | proc*; call al_ver_om; auto | proc*; call al_akey_om; auto | proc*; call al_asig_om; auto | proc*; call al_aver_om; auto | proc*; call om_get; auto | ].
-inline *; wp; call al_hgen_om; call al_setup_om; auto.
+inline *; wp; call al_hgen_om; call al_setup_om; auto => /> /#.
 qed.
 
 lemma core_init2_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).init2 ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).init2 :
   ={pv, pp, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}
-  /\ J (glob HO1){1} (glob HO2){2} empty ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1}].
+  /\ (forall k p, J (glob HO1){1} (glob HO2){2} empty empty k p) ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
 proof.
 proc; call peek_eq.
 call (_: ={glob MSc, glob H} /\ FO.h{1} = FO.h{2}); [proc*; call al_setup_om; auto | proc*; call al_gen_om; auto | proc*; call al_check_om; auto | proc*; call al_sig_om; auto | proc*; call al_ver_om; auto | proc*; call al_akey_om; auto | proc*; call al_asig_om; auto | proc*; call al_aver_om; auto | proc*; call om_get; auto | ].
-inline *; wp; call al_hgen_om; auto.
+inline *; wp; call al_hgen_om; auto => /> /#.
 qed.
 
 end section CoreHO.
@@ -1217,19 +1233,431 @@ op advq (snap : (ms_msg * sproj, int * int fset * int fset) fmap) (vkm : (int, v
     /\ ! i \in (oget snap.[(x, z)]).`2 /\ ! i \in (oget snap.[(x, z)]).`3.
 
 (* ==================================================================== *)
+(* Hop G_4: the counting game of [eq:public-cumulative-lottery] on the  *)
+(* cells (x, j, z) of the lottery, with budget Q_lot and zeta = phi(a). *)
+(* ==================================================================== *)
+clone LotteryCount.Counting as LC with
+  type ctx <- ms_msg,
+  type prj <- sproj,
+  op n <- n,
+  op t <- t,
+  op M <- M,
+  op Q <- qlot,
+  op zb <- phi alpha
+proof ge1_n by smt(ge1_t t_le_n), t_bnd by smt(ge1_t t_le_n), ge1_M by smt(ge2_M).
+
+(* The cap of row z in context x for a selected opening (VK, w): the    *)
+(* largest threshold of a position whose key has canonical projection   *)
+(* z on x; 0 without a selection.                                       *)
+op capf (om : oin -> oout) (pms : ms_pp) (o : fopen option) (x : ms_msg) (z : sproj) : int =
+  if o = None then 0
+  else foldr max 0
+         (map (fun i => theta (nth 0 (oget o).`2 (i - 1)) (wtotal (oget o).`2))
+              (filter (fun i => STMS.nth1 (oget o).`1 i <> None
+                                /\ val om pms (oget (STMS.nth1 (oget o).`1 i)) x = Some z)
+                      (range 1 (size (oget o).`1 + 1)))).
+
+(* Facts on the run of B_fix used by the counting hop.                  *)
+(* The pending query of the adversary has a declared context.          *)
+op stq (k : hk) (dc : (ms_msg, int) fmap) (st : ustep) : bool =
+  forall a, uqh st = Some a => wtq k a => (oget (cellof k a)).`1 \in dc.
+
+(* The corrupted and revealed positions recorded at the first query to *)
+(* a row are still corrupted or revealed.                               *)
+op snapok (snap : (ms_msg * sproj, int * int fset * int fset) fmap) (cor : int fset)
+          (rv : (ms_msg, int fset) fmap) : bool =
+  forall r, r \in snap => (oget snap.[r]).`2 \subset cor
+                        /\ (oget snap.[r]).`3 \subset odflt fset0 rv.[r.`1].
+
+(* The stake vector passed SetW.                                         *)
+op wsok (ws : int list) (nn ww : int) : bool =
+  nn = size ws /\ ww = wtotal ws /\ 0 < ww /\ all (fun x => 0 <= x) ws.
+
+(* The lottery input of a submitted slot, and a winning slot.           *)
+op lslot (pms : ms_pp) (k : hk) (x : ms_msg) (s : int * int * sig) : hin =
+  hq k (oget (enc_lot x s.`1 (oget (MS.proj pms s.`3)))).
+
+op slotok (h : rin -> rout) (pms : ms_pp) (k : hk) (ws : int list) (ww : int)
+          (lt : (hin, int) fmap) (x : ms_msg) (vks : vk option list) (s : int * int * sig) : bool =
+  STMS.nth1 vks s.`2 <> None
+  /\ ver_f h pms (oget (STMS.nth1 vks s.`2)) x s.`3
+  /\ MS.proj pms s.`3 <> None
+  /\ enc_lot x s.`1 (oget (MS.proj pms s.`3)) <> None
+  /\ lslot pms k x s \in lt
+  /\ oget lt.[lslot pms k x s] < theta (nth 0 ws (s.`2 - 1)) ww.
+
+op allwin (h : rin -> rout) (pms : ms_pp) (pvc : vc_pp) (k : hk) (ws : int list) (nn ww : int)
+          (cor : int fset) (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap)
+          (lt : (hin, int) fmap) (fo : uout) : bool =
+  chk0 pvc ws nn ww cor vkm rv fo
+  /\ all (slotok h pms k ws ww lt (x1 pvc ws fo) fo.`2) fo.`3.
+
+(* The verification of the first slot.                                  *)
+op ok1f (h : rin -> rout) (pms : ms_pp) (pvc : vc_pp) (ws : int list) (fo : uout) : bool =
+  ver_f h pms (oget (STMS.nth1 fo.`2 (nth witness fo.`3 0).`2)) (x1 pvc ws fo)
+        (nth witness fo.`3 0).`3.
+
+lemma snapok_add snap cor rv (r : ms_msg * sproj) c :
+  snapok snap cor rv => snapok snap.[r <- (c, cor, odflt fset0 rv.[r.`1])] cor rv.
+proof.
+move=> hs r'; rewrite mem_set get_setE; case: (r' = r) => [-> _ /= | hne /= hr]; 2: by apply hs.
+by split=> y.
+qed.
+
+lemma snapok_cor snap cor cor' rv :
+  cor \subset cor' => snapok snap cor rv => snapok snap cor' rv.
+proof. by move=> hc hs r hr; have [h1 h2] := hs r hr; split => //; apply (subset_trans _ cor). qed.
+
+lemma snapok_rv snap cor rv x i :
+  snapok snap cor rv => snapok snap cor rv.[x <- odflt fset0 rv.[x] `|` fset1 i].
+proof.
+move=> hs r hr; have [h1 h2] := hs r hr; split => //.
+move=> y hy; have := h2 y hy; rewrite get_setE.
+by case: (r.`1 = x) => hx; smt(in_fsetU).
+qed.
+
+lemma slotok_lt h pms k ws ww (lt lt' : (hin, int) fmap) x vks s :
+  (forall b, b \in lt => lt'.[b] = lt.[b])
+  => slotok h pms k ws ww lt x vks s => slotok h pms k ws ww lt' x vks s.
+proof.
+rewrite /slotok => hl [#] h1 h2 h3 h4 hin hv; do! split => //.
+- by rewrite domE hl // -domE.
+by rewrite hl.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Arithmetic of the counting hop                                        *)
+(* -------------------------------------------------------------------- *)
+lemma foldr_max_ge (l : int list) x : x \in l => x <= foldr max 0 l.
+proof. by elim: l => //= y l ih; case=> [-> | h]; smt(). qed.
+
+lemma foldr_max_mem (l : int list) : 0 < foldr max 0 l => foldr max 0 l \in l.
+proof. by elim: l => //= y l ih h; smt(). qed.
+
+lemma nth1_range (vks : vk option list) i : STMS.nth1 vks i <> None => 1 <= i <= size vks.
+proof. by rewrite /nth1; smt(nth_out). qed.
+
+lemma sorted_uniq_fst (l : (int * int * sig) list) :
+  sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) l
+  => uniq (map (fun (s : int * int * sig) => s.`1) l).
+proof.
+elim: l => //= x l ih hp; split.
+- have := order_path_min (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) _ x l hp; 1: smt().
+  move=> /allP ha; apply/negP => /mapP [y [hy hyx]]; have := ha y hy; smt().
+by apply ih; exact (path_sorted _ _ _ hp).
+qed.
+
+lemma big_sub_uniq ['a] (F : 'a -> real) (l1 l2 : 'a list) :
+  uniq l1 => uniq l2 => (forall x, x \in l1 => x \in l2) => (forall x, x \in l2 => 0%r <= F x)
+  => BRA.big predT F l1 <= BRA.big predT F l2.
+proof.
+move=> u1 u2 hs hF.
+have hp : perm_eq l1 (filter (mem l1) l2).
+- apply uniq_perm_eq => //; 1: by apply filter_uniq.
+  by move=> x; rewrite mem_filter; split => [h | [] //]; rewrite h hs.
+rewrite (BRA.eq_big_perm _ _ _ _ hp) BRA.big_filter (BRA.bigID predT F (mem l1) l2).
+have -> : BRA.big (predI predT (mem l1)) F l2 = BRA.big (mem l1) F l2 by apply BRA.eq_bigl.
+have : 0%r <= BRA.big (predI predT (predC (mem l1))) F l2.
+- by apply sumr_ge0_seq => x hx _; apply hF.
+smt().
+qed.
+
+lemma exp_big ['a] (h : 'a -> real) (l : 'a list) :
+  BRM.big predT (fun z => exp (h z)) l = exp (BRA.big predT h l).
+proof.
+elim: l => [|x l ih]; 1: by rewrite BRM.big_nil BRA.big_nil exp0.
+by rewrite BRM.big_cons BRA.big_cons /predT /= ih expD.
+qed.
+
+lemma stake_big ws (U : int fset) :
+  (STMS.stake ws U)%r = BRA.big predT (fun i => (nth 0 ws (i - 1))%r) (elems U).
+proof. by rewrite /stake Bigint.sumzE Bigint.BIA.big_mapT sumr_ofint. qed.
+
+(* The product of the row factors in a context is at least 1 - phi(a)  *)
+(* when every capped row has a distinct counted representative.        *)
+lemma prod_caps ['a] (zs : 'a fset) (cp : 'a -> int) (ws : int list) (W : int) (U : int fset)
+                (rep : 'a -> int) :
+  phi_exp => 0 < W => all (fun x => 0 <= x) ws => (STMS.stake ws U)%r <= alpha * W%r
+  => (forall z, z \in zs => 0 < cp z => rep z \in U /\ cp z <= theta (nth 0 ws (rep z - 1)) W)
+  => (forall z z', z \in zs => z' \in zs => 0 < cp z => 0 < cp z' => rep z = rep z' => z = z')
+  => 1%r - phi alpha <= BRM.big predT (fun z => 1%r - (LC.capn (cp z))%r / M%r) (elems zs).
+proof.
+move=> [[hf0 hf1] hphi] hW hws hst hrep hinj.
+pose L := ln (1%r - f).
+have hL : L < 0%r by rewrite /L -ln1 ln_mono_ltr /#.
+have hM : 0%r < M%r by smt(ge2_M).
+have hw0 : forall i, 0 <= nth 0 ws i.
+- move=> i; case: (0 <= i < size ws) => hi; last by rewrite nth_out.
+  by move/allP: hws => /(_ (nth 0 ws i)); apply; apply mem_nth.
+pose h := fun z => if 0 < cp z then (nth 0 ws (rep z - 1))%r / W%r * L else 0%r.
+have h1 : BRM.big predT (fun z => exp (h z)) (elems zs)
+          <= BRM.big predT (fun z => 1%r - (LC.capn (cp z))%r / M%r) (elems zs).
+- rewrite (BRM.big_seq (fun z => exp (h z))) (BRM.big_seq (fun z => 1%r - (LC.capn (cp z))%r / M%r)).
+  apply ler_prod => z /= hz; split; 1: smt(exp_gt0).
+  rewrite /h; case: (0 < cp z) => hc /=; last by rewrite exp0 /LC.capn; smt().
+  have [_ hth] := hrep z _ hc; 1: by rewrite memE.
+  have hfl : (theta (nth 0 ws (rep z - 1)) W)%r <= M%r * phi ((nth 0 ws (rep z - 1))%r / W%r).
+  + by rewrite /theta; smt(floor_le).
+  have hcp : (LC.capn (cp z))%r <= (cp z)%r by rewrite /LC.capn; smt().
+  have : (LC.capn (cp z))%r / M%r <= phi ((nth 0 ws (rep z - 1))%r / W%r).
+  + by rewrite ler_pdivr_mulr //; smt().
+  rewrite hphi /= /L; smt().
+rewrite exp_big in h1.
+have h2 : alpha * L <= BRA.big predT h (elems zs).
+- have -> : BRA.big predT h (elems zs)
+            = L / W%r * BRA.big predT (fun z => if 0 < cp z then (nth 0 ws (rep z - 1))%r else 0%r) (elems zs).
+  + rewrite BRA.mulr_sumr; apply BRA.eq_bigr => z _ /=; rewrite /h; case: (0 < cp z) => //=; smt().
+  have hS : BRA.big predT (fun z => if 0 < cp z then (nth 0 ws (rep z - 1))%r else 0%r) (elems zs)
+            <= alpha * W%r.
+  + rewrite -BRA.big_mkcond -BRA.big_filter.
+    rewrite -(BRA.big_mapT rep (fun i => (nth 0 ws (i - 1))%r)) /=.
+    apply (ler_trans _ _ _ _ hst); rewrite stake_big.
+    apply big_sub_uniq.
+    * apply map_inj_in_uniq; 2: by apply filter_uniq; apply uniq_elems.
+      move=> x y; rewrite !mem_filter -!memE => -[hx' hx] [hy' hy]; exact (hinj x y hx hy hx' hy').
+    * by apply uniq_elems.
+    * move=> i /mapP [z [hz ->]]; move: hz; rewrite mem_filter -memE => -[hc hz].
+      by rewrite -memE; have [] := hrep z hz hc.
+    by move=> i _ /=; rewrite le_fromint hw0.
+  have hLW : L / W%r < 0%r by smt().
+  have h3 := ler_wnmul2l (L / W%r) _ _ _ hS; 1: smt().
+  have e : L / W%r * (alpha * W%r) = alpha * L by field; smt().
+  smt().
+have : exp (alpha * L) <= exp (BRA.big predT h (elems zs)) by rewrite exp_mono.
+by rewrite hphi /= /L; smt().
+qed.
+
+(* The contexts of the well-typed lottery inputs asked so far.          *)
+op cq (k : hk) (lt : (hin, int) fmap) : ms_msg fset =
+  image (fun a => (oget (cellof k a)).`1) (filter (wtq k) (fdom lt)).
+
+lemma cq_mono k (lt lt' : (hin, int) fmap) x :
+  (forall b, b \in lt => b \in lt') => x \in cq k lt => x \in cq k lt'.
+proof.
+move=> hs /imageP [a [ha <-]]; apply/imageP; exists a => /=.
+by move: ha; rewrite !in_filter !mem_fdom => -[-> /hs].
+qed.
+
+lemma cq_add k (lt : (hin, int) fmap) a :
+  a \in lt => wtq k a => (oget (cellof k a)).`1 \in cq k lt.
+proof. by move=> ha hw; apply/imageP; exists a; rewrite in_filter mem_fdom ha hw. qed.
+
+lemma card_cq k (lt : (hin, int) fmap) : card (cq k lt) <= card (fdom lt).
+proof.
+have h1 := fcard_image_leq (fun a => (oget (cellof k a)).`1) (filter (wtq k) (fdom lt)).
+have h2 := subset_leq_fcard (filter (wtq k) (fdom lt)) (fdom lt) _; 1: by move=> a; rewrite in_filter.
+by rewrite /cq; smt().
+qed.
+
+lemma dc_card (dc : (ms_msg, int) fmap) k (lt : (hin, int) fmap) kd :
+  card (fdom dc) = kd => (forall x, x \in dc => x \in cq k lt) => kd <= card (fdom lt).
+proof.
+move=> <- hd; have := card_cq k lt.
+have := subset_leq_fcard (fdom dc) (cq k lt) _; 1: by move=> x; rewrite mem_fdom; apply hd.
+smt().
+qed.
+
+(* The context declared for the pending query (its query comes next).   *)
+op pendx (k : hk) (pvc : vc_pp) (ws : int list) (nn ww : int) (cor : int fset)
+         (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap) (fo : uout) (pms : ms_pp)
+         (ok1 : bool) (ph : int) (st : ustep) (x : ms_msg) : bool =
+  ((ph = 0 \/ ph = 1) /\ uqh st <> None /\ wtq k (oget (uqh st))
+   /\ (oget (cellof k (oget (uqh st)))).`1 = x)
+  \/ (ph = 2 /\ chk1 pvc ws nn ww cor vkm rv fo pms ok1 /\ x = x1 pvc ws fo).
+
+lemma pendx3 k pvc ws nn ww cor vkm rv fo pms ok1 st x :
+  ! pendx k pvc ws nn ww cor vkm rv fo pms ok1 3 st x.
+proof. by rewrite /pendx. qed.
+
+lemma dc_card3 (dc : (ms_msg, int) fmap) k (lt : (hin, int) fmap) kd pvc ws nn ww cor vkm rv fo pms ok1 ph st :
+  card (fdom dc) = kd
+  => (forall x, x \in dc => x \in cq k lt \/ pendx k pvc ws nn ww cor vkm rv fo pms ok1 ph st x)
+  => ph = 3 => kd <= card (fdom lt).
+proof.
+move=> hc hd hp; apply (dc_card dc k lt kd hc) => x hx.
+by have := hd x hx; rewrite hp pendx3.
+qed.
+
+lemma exit_k (s0 : fstep) fl k (dc : (ms_msg, int) fmap) (lt : (hin, int) fmap) hk pvc ws nn ww cor
+             vkm rv fo pms ok1 ph st (A B : bool) :
+  ! (is_ask s0 /\ ! fl)
+  => (is_ask s0 => ! fl /\ A)
+  => (! is_ask s0 => B /\ ((forall c, s0 <> FAsk (FDeclare c)) => card (fdom dc) = k /\ true))
+  => (forall x, x \in dc => x \in cq hk lt \/ pendx hk pvc ws nn ww cor vkm rv fo pms ok1 ph st x)
+  => (! is_ask s0 => ph = 3) => k <= card (fdom lt).
+proof.
+move=> hex hA hN hD hP; case: (is_ask s0) => hs; 1: by have := hA hs; smt().
+have [_ hk'] := hN hs; have [hc _] := hk' _.
+- by move=> c; case: s0 hs hex hA hN hD hP hk'.
+by apply (dc_card3 dc hk lt k pvc ws nn ww cor vkm rv fo pms ok1 ph st hc hD (hP hs)).
+qed.
+
+lemma nask_ndecl (s : fstep) : ! is_ask s => forall c, s <> FAsk (FDeclare c).
+proof. by case: s. qed.
+
+(* The coupling of B_fix (H sampled, with ghosts) and of the counting  *)
+(* adversary (cells answered by the counting oracle): every cell asked  *)
+(* to the counting oracle was asked to H with the same answer, its row  *)
+(* is recorded, and every well-typed answer of H is a counting answer,  *)
+(* unless the budget Q_lot is exceeded or a query preceded its           *)
+(* declaration; the cap of a context is that of its selected opening.   *)
+op [opaque] j4 (e : fenv -> fpre -> fopen option) (fk : int) (early : bool)
+      (snap : (ms_msg * sproj, int * int fset * int fset) fmap)
+      (pre : (int, fpre) fmap) (pvc : vc_pp) (cl : (ms_msg * int * sproj) fset)
+      (om : oin -> oout) (caps : (ms_msg, sproj -> int) fmap)
+      (mh : (ms_msg * int * sproj, int) fmap)
+      (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (pms : ms_pp) : bool =
+  fdom mh = cl
+  /\ card cl <= card (fdom lt)
+  /\ (forall c, c \in mh => (c.`1, c.`3) \in snap /\ c.`1 \in caps /\ 0 <= oget mh.[c] < M
+        /\ exists a, a \in lt /\ wtq k a /\ cellof k a = Some c /\ lt.[a] = mh.[c])
+  /\ (forall a, a \in lt => wtq k a =>
+        (oget (cellof k a) \in mh /\ mh.[oget (cellof k a)] = lt.[a])
+        \/ qlot < card (fdom lt) \/ early)
+  /\ (! early => forall x, x \in caps =>
+        x \in dc /\ 1 <= oget dc.[x] <= fk
+        /\ oget caps.[x] = capf om pms (e (om, pvc) (oget pre.[oget dc.[x]])) x).
+
+lemma hdecK a p : hdec a = Some p => hq p.`1 p.`2 = a.
+proof.
+rewrite /hdec; case: (exists (p : hk * lin), hq p.`1 p.`2 = a) => //= h <-.
+exact (choicebP (fun (p : hk * lin) => hq p.`1 p.`2 = a) witness h).
+qed.
+
+lemma cellof_inj k a a' c : cellof k a = Some c => cellof k a' = Some c => a = a'.
+proof.
+rewrite /cellof; case: (hdec a <> None /\ (oget (hdec a)).`1 = k) => //= -[ha hka].
+case: (hdec a' <> None /\ (oget (hdec a')).`1 = k) => //= -[ha' hka'] hl hl'.
+have := dec_lotK _ _ hl; have := dec_lotK _ _ hl'; move=> -> /someI hll.
+have e1 := hdecK a (oget (hdec a)) _; 1: by move: ha; case: (hdec a).
+have e2 := hdecK a' (oget (hdec a')) _; 1: by move: ha'; case: (hdec a').
+smt().
+qed.
+
+lemma cellof_idx k a c : cellof k a = Some c => 1 <= c.`2 <= n.
+proof.
+rewrite /cellof => h.
+have hl : dec_lot (oget (hdec a)).`2 = Some c
+  by move: h; case: (hdec a <> None /\ (oget (hdec a)).`1 = k).
+by apply (enc_lot_idx c.`1 c.`2 c.`3); rewrite (dec_lotK _ _ hl).
+qed.
+
+lemma j4_init e fk snap pre pvc om k pms :
+  j4 e fk false snap pre pvc fset0 om empty empty empty empty k pms.
+proof.
+rewrite /j4 /=; do! split.
+- by rewrite fdom0.
+- by rewrite fdom0 fcards0 fcards0.
+- by move=> c; rewrite mem_empty.
+- by move=> a; rewrite mem_empty.
+by move=> x; rewrite mem_empty.
+qed.
+
+lemma j4_dc e fk early snap pre pvc cl om caps mh lt dc k pms x v :
+  x \notin dc => j4 e fk early snap pre pvc cl om caps mh lt dc k pms
+  => j4 e fk early snap pre pvc cl om caps mh lt dc.[x <- v] k pms.
+proof.
+rewrite /j4 => hx [#] h1 h2 h3 h4 h5; do! split => //.
+move=> he y hy; have [hyd [hb hc]] := h5 he y hy.
+have hne : y <> x by move: hyd hx; case: (y = x).
+by rewrite mem_set get_setE hne /= hyd /= hb hc.
+qed.
+
+lemma j4_fix e fk early snap pre pvc cl om caps mh lt dc k pms fk' pre' :
+  fk <= fk' => (forall l, 1 <= l <= fk => pre'.[l] = pre.[l])
+  => j4 e fk early snap pre pvc cl om caps mh lt dc k pms
+  => j4 e fk' early snap pre' pvc cl om caps mh lt dc k pms.
+proof.
+rewrite /j4 => hk hp [#] h1 h2 h3 h4 h5; do! split => //.
+move=> he y hy; have [hyd [hb hc]] := h5 he y hy.
+by rewrite hyd /= hp 1:/# hc /#.
+qed.
+
+lemma j4_loc e fk early early' snap snap' pre pvc cl om caps mh lt dc k pms a v :
+  j4 e fk early snap pre pvc cl om caps mh lt dc k pms
+  => a \notin lt => ! (wtq k a /\ oget (cellof k a) \notin cl /\ card cl < qlot)
+  => (forall r, r \in snap => r \in snap')
+  => (early => early')
+  => j4 e fk early' snap' pre pvc cl om caps mh lt.[a <- v] dc k pms.
+proof.
+rewrite /j4 => -[#] h1 h2 h3 h4 h5 ha hn hs he'.
+have hc : card (fdom lt.[a <- v]) = card (fdom lt) + 1.
+- by rewrite fdom_set fcardU1 mem_fdom ha /b2i /=; ring.
+do! split => //.
+- smt().
+- move=> c hcm; have [hsn [hcp [hr [a' [ha' [hw [hca hl]]]]]]] := h3 c hcm.
+  split; 1: by apply hs.
+  split => //; split => //; exists a'; rewrite mem_set ha' get_setE /=.
+  by rewrite (_ : a' <> a) 1:/# /= hw hca hl.
+- move=> a' ; rewrite mem_set get_setE; case: (a' = a) => [->> _ hw | hne /= ha' hw].
+  + right; left; case: (oget (cellof k a) \in cl) => hin; last by smt().
+    have := h3 (oget (cellof k a)) _; 1: by rewrite -mem_fdom h1.
+    move=> [_ [_ [_ [a'' [ha'' [_ [hca _]]]]]]].
+    have /#: a'' = a; apply (cellof_inj k a'' a (oget (cellof k a))) => //.
+    by move: hw; rewrite /wtq; case: (cellof k a).
+  have := h4 a' ha' hw; smt().
+by move=> he; apply h5; apply (contra _ _ he' he).
+qed.
+
+lemma j4_fwd e fk early early' snap snap' pre pvc cl om caps caps' mh lt dc k pms a v c :
+  j4 e fk early snap pre pvc cl om caps mh lt dc k pms
+  => a \notin lt => wtq k a => c = oget (cellof k a) => c \notin cl => card cl < qlot
+  => 0 <= v < M
+  => (forall r, r \in snap => r \in snap') => (c.`1, c.`3) \in snap'
+  => early' = (early \/ ! (c.`1 \in dc /\ 1 <= oget dc.[c.`1] <= fk))
+  => caps' = (if c.`1 \in caps then caps
+              else caps.[c.`1 <- capf om pms (e (om, pvc) (oget pre.[oget dc.[c.`1]])) c.`1])
+  => j4 e fk early' snap' pre pvc (cl `|` fset1 c) om caps' mh.[(c.`1, c.`2, c.`3) <- v]
+        lt.[a <- v] dc k pms.
+proof.
+rewrite /j4 => -[#] h1 h2 h3 h4 h5 ha hw hcd hcl hq hv hs hs1 -> ->.
+rewrite (_ : (c.`1, c.`2, c.`3) = c) 1:/#.
+have hca : cellof k a = Some c by move: hw; rewrite /wtq hcd; case: (cellof k a).
+have hcm : c \notin mh by rewrite -mem_fdom h1.
+have hc : card (fdom lt.[a <- v]) = card (fdom lt) + 1.
+- by rewrite fdom_set fcardU1 mem_fdom ha /b2i /=; ring.
+have hcc : card (cl `|` fset1 c) = card cl + 1.
+- by rewrite fcardU1 hcl /b2i /=; ring.
+do! split.
+- by rewrite fdom_set h1.
+- smt().
+- move=> c'; rewrite mem_set get_setE; case: (c' = c) => [->> _ | hne /= hc'].
+  + rewrite /= hs1 /= hv /=; split; 1: by case: (c.`1 \in caps) => //; rewrite mem_set.
+    by exists a; rewrite mem_set get_setE /= hw hca.
+  have [hsn [hcp [hr [a' [ha' [hw' [hca' hl]]]]]]] := h3 c' hc'.
+  split; 1: by apply hs.
+  split; 1: by case: (c.`1 \in caps) => //; rewrite mem_set hcp.
+  split => //; exists a'; rewrite mem_set ha' get_setE /=.
+  by rewrite (_ : a' <> a) 1:/# /= hw' hca' hl.
+- move=> a'; rewrite mem_set !get_setE; case: (a' = a) => [->> _ _ | hne /= ha' hw'].
+  + by left; rewrite hca /= mem_set.
+  have := h4 a' ha' hw'; case=> [[hm hl] | ?]; last by smt().
+  left; rewrite mem_set hm /=.
+  have -> // : oget (cellof k a') <> c.
+  case: (oget (cellof k a') = c) => // heq; have : a' = a; last by smt().
+  apply (cellof_inj k a' a c) => //; rewrite -heq.
+  by move: hw'; rewrite /wtq; case: (cellof k a').
+move=> /negb_or [he hd] x.
+have hd' : c.`1 \in dc /\ 1 <= oget dc.[c.`1] <= fk by smt().
+case: (c.`1 \in caps) => hx /=; 1: by apply h5.
+rewrite mem_set get_setE; case: (x = c.`1) => [->> _ | hne /= hx']; 1: by rewrite hd'.
+by apply h5.
+qed.
+
+(* ==================================================================== *)
 (* The bounds                                                           *)
 (* ==================================================================== *)
 section Bounds.
 
 declare module MSc <: MS.Scheme
   {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -HG, -ALG, -Fix, -FRun, -CFix, -Drive, -UGO, -MS.MSO,
-   -HRO.RO, -HRO.FRO, -HFE.FunRO}.
+   -HRO.RO, -HRO.FRO, -HFE.FunRO, -LC.CO}.
 declare module H <: LH.Scheme
   {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -HG, -ALG, -Fix, -FRun, -CFix, -Drive, -UGO, -MS.MSO,
-   -HRO.RO, -HRO.FRO, -HFE.FunRO, -MSc}.
+   -HRO.RO, -HRO.FRO, -HFE.FunRO, -LC.CO, -MSc}.
 declare module As <: Adv_UGS
   {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -HG, -ALG, -Fix, -FRun, -CFix, -Drive, -UGO, -MS.MSO,
-   -HRO.RO, -HRO.FRO, -HFE.FunRO, -MSc, -H}.
+   -HRO.RO, -HRO.FRO, -HFE.FunRO, -LC.CO, -MSc, -H}.
 
 (* -------------------------------------------------------------------- *)
 (* Hypotheses                                                           *)
@@ -1457,11 +1885,11 @@ local lemma ugs_dfun :
          ={glob As, glob MSc, glob H} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}].
 proof.
 have hn := core_next_eq MSc H HE (HD(HFE.FunRO)) As
-             (fun (f1 : glob HE) (f2 : glob HD(HFE.FunRO)) (lt : (hin, int) fmap) => f1 = f2) _.
-- by move=> a0; proc; inline *; auto => /> /#.
+             (fun (f1 : glob HE) (f2 : glob HD(HFE.FunRO)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => f1 = f2) _ _ => //.
+- by move=> a0 k0 d0 p0; proc; inline *; auto => /> /#.
 have hi := core_init_eq MSc H HE (HD(HFE.FunRO)) As
-             (fun (f1 : glob HE) (f2 : glob HD(HFE.FunRO)) (lt : (hin, int) fmap) => f1 = f2) _.
-- by move=> a0; proc; inline *; auto => /> /#.
+             (fun (f1 : glob HE) (f2 : glob HD(HFE.FunRO)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => f1 = f2) _ _ => //.
+- by move=> a0 k0 d0 p0; proc; inline *; auto => /> /#.
 proc; inline D(HFE.FunRO).distinguish HFE.FunRO.init.
 wp; while (={s} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ HE.f{1} = HFE.FunRO.f{2}).
 - by wp; call hn; auto => /> /#.
@@ -1598,16 +2026,17 @@ local lemma dlro_ga e :
          ={glob As, glob MSc, glob H} /\ arg{2} = e
          ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ ! Fix.fl{2}].
 proof.
-have hj : forall a0, equiv [HD(HRO.LRO).h ~ HG(HL).h :
-    ={arg} /\ arg{1}.`1 = a0 /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2}
+have hj : forall a0 (k0 : hk) (d0 : (ms_msg, int) fmap) (p0 : ms_pp), equiv [HD(HRO.LRO).h ~ HG(HL).h :
+    ={arg} /\ arg{1}.`1 = a0 /\ arg{1}.`2 = k0 /\ arg{1}.`6 = d0 /\ arg{1}.`7 = p0
+    /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2}
     /\ HRO.RO.m{1} = UCore.lt{1}
     ==> ={res} /\ FO.h{1} = FO.h{2} /\ HRO.RO.m{1} = UCore.lt{1}.[a0 <- res{1}]].
-- move=> a0; proc; inline *; wp; rnd; wp; auto => /> &1 &2 *.
+- move=> a0 k0 d0 p0; proc; inline *; wp; rnd; wp; auto => /> &1 &2 *.
   by rewrite /dHout get_set_sameE /=; smt().
 have hn := core_next_eq MSc H (HD(HRO.LRO)) (HG(HL)) As
-             (fun (m : glob HD(HRO.LRO)) (g : glob HG(HL)) (lt : (hin, int) fmap) => m = lt) hj.
+             (fun (m : glob HD(HRO.LRO)) (g : glob HG(HL)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => m = lt) hj _ => //.
 have hi := core_init_eq MSc H (HD(HRO.LRO)) (HG(HL)) As
-             (fun (m : glob HD(HRO.LRO)) (g : glob HG(HL)) (lt : (hin, int) fmap) => m = lt) hj.
+             (fun (m : glob HD(HRO.LRO)) (g : glob HG(HL)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => m = lt) hj _ => //.
 proc; inline HRO.MainD(D, HRO.LRO).distinguish D(HRO.LRO).distinguish HRO.LRO.init.
 inline BFixG(As, OmO, ALI(MSc, H, OmO)).init.
 wp; while (={s} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}
@@ -1620,7 +2049,7 @@ wp; while (={s} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.w
   if{2}; last by auto.
   exlim (glob As){2} => gA.
   call{2} (answer_pres gA); auto => /> &1 &2 *; smt().
-seq 5 13 : (={s} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}
+seq 5 14 : (={s} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2}
             /\ HRO.RO.m{1} = UCore.lt{1} /\ ! Fix.fl{2} /\ sok s{2}).
 - wp; call (_ : ={pv, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ HRO.RO.m{1} = empty
            ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ HRO.RO.m{1} = UCore.lt{1}
@@ -1805,32 +2234,406 @@ wp; while (e = e0 /\ (is_ask s => Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k 
 - seq 1 : (e = e0 /\ Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)); 1: by call next_val; auto => /> /#.
   if; last by auto => /> /#.
   exlim s => s0; call (answer_val s0); auto => /> /#.
-seq 13 : (e = e0 /\ Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ r = RDeclare).
+seq 14 : (e = e0 /\ Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ r = RDeclare).
 - by wp; call init_val; auto => />.
 if; last by auto => /> &hr; smt(dcok_final).
 exlim s => s0; call (answer_val s0); auto => /> &hr *; smt(dcok_final).
 qed.
 
+(* -------------------------------------------------------------------- *)
+(* Facts on the run of B_fix for the counting hop                        *)
+
+local lemma ali_ver_f pms0 v0 m0 s0 h0 : hoare [ALI(MSc, H, OmO).ver :
+  arg = (pms0, v0, m0, s0) /\ FO.h = h0 /\ wfh h0 ==> res = ver_f h0 pms0 v0 m0 s0].
+proof.
+have heq : equiv [ALI(MSc, H, OmO).ver ~ MSc(FO).ver :
+                  ={arg, glob MSc, FO.h} /\ wfh FO.h{1} ==> ={res, glob MSc}].
+- by symmetry; conseq eq_ver => /#.
+have hh : hoare [MSc(FO).ver : arg = (pms0, v0, m0, s0) /\ FO.h = h0 ==> res = ver_f h0 pms0 v0 m0 s0].
+- exlim (glob MSc) => g.
+  have h1 : hoare [MSc(FO).ver : arg = (pms0, v0, m0, s0) /\ (glob MSc) = g
+                   ==> res = ver_f FO.h pms0 v0 m0 s0 /\ (glob MSc) = g]
+    by conseq (ver_det pms0 v0 m0 s0 g).
+  have h2 : hoare [MSc(FO).ver : FO.h = h0 ==> FO.h = h0] by proc (FO.h = h0) => //; proc; auto.
+  by conseq h1 h2 => /> /#.
+conseq heq hh => //.
+by move=> &1 [#] -> -> hw; exists (glob MSc){1} h0 (pms0, v0, m0, s0).
+qed.
+
+local lemma hv_l4 a0 lt0 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).hv :
+  a = a0 /\ UCore.lt = lt0 /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld
+  /\ (wtq UCore.hk a0 => (oget (cellof UCore.hk a0)).`1 \in UCore.dc) /\ dcok UCore.dc Fix.k Fix.decl
+  ==> ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld /\ a0 \in UCore.lt /\ res = oget UCore.lt.[a0]
+      /\ (forall b, b \in lt0 => UCore.lt.[b] = lt0.[b])].
+proof.
+proc; inline *; sp; if; last by auto => /> /#.
+auto => /> &hr hn hs hw hd ha; split.
+- move=> hc ht hnd; have hx := hw _; 1: by rewrite /wtq hc ht.
+  by have := hd _ hx; smt().
+move=> _; split; [move=> hc ht; split => [hnin v hv | hin v hv] | move=> hnw v hv].
+- by rewrite snapok_add //= mem_set /=; smt(get_setE).
+- by rewrite mem_set /=; smt(get_setE).
+by rewrite mem_set /=; smt(get_setE).
+qed.
+
+local lemma fq_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).fq :
+  wfh FO.h ==> UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+wp; exlim UCore.pms, (oget (STMS.nth1 vks i)), x, om, FO.h => p0 v0 m0 s0 h0.
+by call (ali_ver_f p0 v0 m0 s0 h0); auto => />.
+qed.
+
+local lemma fin_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).fin :
+  wfh FO.h /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld /\ dcok UCore.dc Fix.k Fix.decl
+  /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1
+       => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+  /\ (UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo)
+  ==> ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld
+      /\ (UCore.wn => allwin FO.h UCore.pms UCore.pvc UCore.hk UCore.ws UCore.nn UCore.ww
+                              UOL.cor UOL.vk UOL.rvld UCore.lt UCore.fo)].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 2 : (b /\ k = 0 /\ vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1
+         /\ x = x1 UCore.pvc UCore.ws UCore.fo /\ akey UCore.pvc vks UCore.ws <> None
+         /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+         /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
+         /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
+         /\ wfh FO.h /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld /\ dcok UCore.dc Fix.k Fix.decl
+         /\ (UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo)).
+- by auto => /> &hr *; rewrite /chk0 /x1 /cu1 /#.
+wp; while (vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1 /\ x = x1 UCore.pvc UCore.ws UCore.fo
+           /\ akey UCore.pvc vks UCore.ws <> None /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+           /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
+           /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
+           /\ 0 <= k <= t /\ (b /\ 0 < k => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)
+           /\ (b => forall a, 0 <= a < k => slotok FO.h UCore.pms UCore.hk UCore.ws UCore.ww UCore.lt x vks (nth witness sl a))
+           /\ wfh FO.h /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld /\ dcok UCore.dc Fix.k Fix.decl
+           /\ (UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo)).
+- wp; sp; if; last by auto => /> /#.
+  seq 2 : (#pre /\ (k = 0 => ok = UCore.ok1)
+           /\ (ok => ver_f FO.h UCore.pms (oget (STMS.nth1 vks i)) x om)).
+  + sp; if.
+    * wp; exlim UCore.pms, (oget (STMS.nth1 vks i)), x, om, FO.h => p0 v0 m0 s0 h0.
+      by call (ali_ver_f p0 v0 m0 s0 h0); auto => /> /#.
+    by auto => /> &hr *; rewrite /ok1f /x1 /#.
+  sp; if; last by auto => /> /#.
+  wp; exlim (hq UCore.hk (oget l)), UCore.lt => a0 lt0.
+  call (hv_l4 a0 lt0); auto => /> &hr bb hak hchk _ hst hsz hso hal hk0 hkt hbc hsl hwf hne hsn hdc hok1
+                                       hb hkt' hicu hnth hok0 hokv hok hl.
+  have hz : MS.proj UCore.pms{hr} (nth witness UCore.fo{hr}.`3 k{hr}).`3 <> None.
+  + smt().
+  move: hl; rewrite hz /= => hl.
+  have [l hle] : exists l, enc_lot (x1 UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr})
+                                   (nth witness UCore.fo{hr}.`3 k{hr}).`1
+                                   (oget (MS.proj UCore.pms{hr} (nth witness UCore.fo{hr}.`3 k{hr}).`3)) = Some l.
+  + by exists (oget (enc_lot (x1 UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr})
+                                   (nth witness UCore.fo{hr}.`3 k{hr}).`1
+                                   (oget (MS.proj UCore.pms{hr} (nth witness UCore.fo{hr}.`3 k{hr}).`3))));
+       move: hl; case: (enc_lot _ _ _).
+  pose sk := nth witness UCore.fo{hr}.`3 k{hr}.
+  rewrite hle /= cellof_hq (dec_lot_enc _ _ _ _ hle) /=.
+  have hc1 : chk1 UCore.pvc{hr} UCore.ws{hr} (size UCore.fo{hr}.`2) UCore.ww{hr} UOL.cor{hr}
+               UOL.vk{hr} UOL.rvld{hr} UCore.fo{hr} UCore.pms{hr} UCore.ok1{hr}.
+  + case: (k{hr} = 0) => hk; last by apply hbc => /#.
+    move: hicu hnth hz hle; rewrite /sk hk => hicu hnth hz hle.
+    rewrite /chk1 /chk0 /l1of hak hsz hst hso hal hicu hnth hz /= -hok0 // hok /=.
+    by rewrite hle.
+  have hx := hchk hc1.
+  split; 1: by move=> _; exact hx.
+  move=> _ early snap lt hne' hsn' hin hsub.
+  do! split; 1..2: smt().
+  + by move=> _ _; move: hc1; rewrite /chk1 /#.
+  move=> hv a ha0 ha1.
+  have : slotok FO.h{hr} UCore.pms{hr} UCore.hk{hr} UCore.ws{hr} UCore.ww{hr} lt
+           (x1 UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr}) UCore.fo{hr}.`2
+           (nth witness UCore.fo{hr}.`3 a); last by rewrite /slotok /lslot.
+  case: (a = k{hr}) => [->> | hne_a].
+  + by rewrite /slotok -/sk hnth hokv // hz /lslot hle /= hin /= hv.
+  by apply (slotok_lt _ _ _ _ _ lt0) => //; apply hsl => /#.
+auto => /> &hr *; split; 1: by split; [smt(ge1_t) | smt()].
+move=> early snap lt b0 k0 hex hk0 hkt _ hsl _ _ hb0.
+apply/(all_nthP _ _ witness) => a ha; apply hsl => //; smt().
+qed.
+
+(* The invariant of the run of B_fix for the counting hop.             *)
+op l4c (h : rin -> rout) (early : bool) (snap : (ms_msg * sproj, int * int fset * int fset) fmap)
+       (cor : int fset) (rv : (ms_msg, int fset) fmap) (ph : int) (ws : int list) (nn ww : int)
+       (ok1 : bool) (pms : ms_pp) (pvc : vc_pp) (fo : uout) (wn : bool) (k : hk)
+       (vkm : (int, vk) fmap) (lt : (hin, int) fmap) : bool =
+  wfh h /\ ! early /\ snapok snap cor rv /\ ((ph = 0 \/ ph = 1) => ! ok1)
+  /\ ((ph = 1 \/ ph = 2 \/ wn) => wsok ws nn ww)
+  /\ (ok1 => ok1f h pms pvc ws fo)
+  /\ (wn => allwin h pms pvc k ws nn ww cor vkm rv lt fo).
+
+local lemma complete_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).complete :
+  l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st) /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+  /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.ph <> 3 ==> l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt].
+proof.
+proc; if.
+- wp; call (_ : true) => //; sp; match.
+  + exlim a, UCore.lt => a0 lt0; wp; call (hv_l4 a0 lt0).
+    auto => /> &hr; rewrite /l4c => /> hq hwf hne hsn hok1 hws hok1f hwn hst hdc hch hnw hn3 hph.
+    split; last by move=> _ early snap lt _ _ _ _ hw; have := hnw hn3.
+    move=> hc ht; have [hu hs] := hst hph; apply (hs a0); 2: by rewrite /wtq hc ht.
+    by rewrite /uqh hu -hq.
+  + by wp; sp; if; [call (_ : true) => // | ]; auto => /> &hr; rewrite /l4c /#.
+  + wp; sp; if; [inline *; auto | auto => /> &hr; rewrite /l4c /#].
+    move=> &hr H; have hsub : UOL.cor{hr} \subset UOL.cor{hr} `|` fset1 i{hr}.
+    + by move=> y; rewrite in_fsetU => ->.
+    have hs' := snapok_cor HG.snap{hr} _ _ UOL.rvld{hr} hsub.
+    move: H; rewrite /l4c => />; smt().
+  wp; sp; if; last by auto => /> &hr; rewrite /l4c /#.
+  inline *; sp; if; last by auto => /> &hr; rewrite /l4c /#.
+  wp; call (_ : true) => //; auto => /> &hr _ _ _ hsn _ _ _ _ _ _ hnw _ _.
+  by split; [apply snapok_rv | move=> hw; have := hnw].
+if; last by auto.
+by wp; call fin_l4; auto => /> &hr; rewrite /l4c /chk1 /chk0 => /> /#.
+qed.
+
+local lemma peek_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).peek :
+  l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ dcok UCore.dc Fix.k Fix.decl /\ UCore.kd = Fix.k
+  /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.ph <> 2 ==> l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)].
+proof.
+proc.
+seq 2 : (l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ dcok UCore.dc Fix.k Fix.decl /\ UCore.kd = Fix.k
+         /\ (UCore.ph <> 3 => ! UCore.wn) /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st)).
+- seq 1 : (l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ dcok UCore.dc Fix.k Fix.decl /\ UCore.kd = Fix.k
+           /\ (UCore.ph <> 3 => ! UCore.wn) /\ (UCore.ph = 0 => is_uask UCore.st) /\ UCore.ph <> 2).
+  + if; [if; [wp; call (_ : true) => // | ] | ]; auto => /> &hr; rewrite /l4c /wsok /#.
+  by if; [if | ]; auto => /> &hr; rewrite /l4c /#.
+sp; if.
+- seq 2 : (l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)).
+  + sp; if; last by auto => /> &hr; rewrite /stq /#.
+    exlim (oget (uqh UCore.st)), UCore.dc, UCore.kd => a0 dc0 k0.
+    call (decl_spec a0 dc0 k0); auto => /> &hr; rewrite /stq => _ _ _ _ _ _ _ _ _ hu hph hq r dc kd hn hs.
+    split; 1: by apply hu.
+    move=> a1 ha1 hw; move: hn hs; rewrite ha1 /= => hn hs.
+    case: (r = None) => hr; [have [-> [_ h]] := hn hr; exact (h hw) |].
+    by have [_ [_ [_ [-> _]]]] := hs hr; rewrite mem_set.
+  by auto.
+if.
+- seq 1 : (l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ dcok UCore.dc Fix.k Fix.decl /\ UCore.ph = 2
+           /\ (a <> None <=> chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)
+           /\ (a <> None => a = Some (hq UCore.hk (oget (l1of UCore.pms (x1 UCore.pvc UCore.ws UCore.fo) UCore.fo))))).
+  + call (_ : wfh FO.h ==>
+       (res <> None <=> chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)
+       /\ (res <> None => res = Some (hq UCore.hk (oget (l1of UCore.pms (x1 UCore.pvc UCore.ws UCore.fo) UCore.fo))))
+       /\ (UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo)).
+    * by conseq fq_spec fq_l4.
+    by auto => /> &hr; rewrite /l4c => /> *.
+  seq 2 : (l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ UCore.ph = 2
+           /\ (d = None => dcok UCore.dc Fix.k Fix.decl /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc))).
+  + sp; if; last by auto => /> /#.
+    exlim (oget a), UCore.dc, UCore.kd => a0 dc0 k0.
+    call (decl_spec a0 dc0 k0); auto => /> &hr *.
+    have := wtq_l1 UCore.hk{hr} UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr} UCore.pms{hr}.
+    smt().
+  if.
+  + by auto => /> &hr; rewrite /l4c /#.
+  by wp; call fin_l4; auto => /> &hr; rewrite /l4c /chk1 /chk0 => /> /#.
+by if; auto => /> &hr; rewrite /l4c /#.
+qed.
+
+local lemma next_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).next : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st) ==> l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)].
+proof.
+proc; seq 1 : ((Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ UCore.ph <> 2) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt).
+- call (_ : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st) ==> (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ UCore.ph <> 2) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt); 2: by auto.
+  by conseq complete_val complete_l4 => /#.
+by call peek_l4; auto => /#.
+qed.
+
+local lemma init_l4 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).init :
+  wfh FO.h /\ ! HG.early /\ HG.snap = empty /\ Fix.k = 0 ==> l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)].
+proof.
+proc; call peek_l4; call (_ : true) => //.
+inline *; wp; call (_ : true) => //; call (_ : true) => //.
+by auto => /> &hr hw; rewrite /l4c /snapok /dcok; smt(mem_empty).
+qed.
+
+local lemma ga_l4 : hoare [Fix(ALI(MSc, H), BFixG(As)).main : true ==>
+  Fix.pvc = UCore.pvc /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld
+  /\ (UCore.wn => allwin FO.h UCore.pms UCore.pvc UCore.hk UCore.ws UCore.nn UCore.ww
+                          UOL.cor UOL.vk UOL.rvld UCore.lt UCore.fo
+                  /\ wsok UCore.ws UCore.nn UCore.ww)].
+proof.
+proc; inline BFixG(As, OmO, ALI(MSc, H, OmO)).init.
+wp; while ((is_ask s => Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ (! is_ask s => Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)).
+- seq 1 : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)); 1: by call (_ : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st) ==> (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok res /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask res => res = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask res => UCore.ph <> 3) /\ (forall c, res = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, res <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)); [conseq next_val next_l4 | auto => /> /#].
+  if; last by auto => /> /#.
+  exlim s => s0; call (answer_val s0); auto => /> /#.
+seq 14 : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ r = RDeclare /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)).
+- wp; call (_ : (pv = Fix.pvc /\ Fix.k = 0 /\ Fix.decl = empty /\ ! Fix.fl) /\ wfh FO.h /\ ! HG.early /\ HG.snap = empty /\ Fix.k = 0 ==> (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok res /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask res => res = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask res => UCore.ph <> 3) /\ (forall c, res = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, res <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ l4c FO.h HG.early HG.snap UOL.cor UOL.rvld UCore.ph UCore.ws UCore.nn UCore.ww UCore.ok1 UCore.pms UCore.pvc UCore.fo UCore.wn UCore.hk UOL.vk UCore.lt /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st /\ stq UCore.hk UCore.dc UCore.st)); 1: by conseq init_val init_l4.
+  by inline FO.init; auto => /> h hh _ _; apply wfh_dh.
+if; last by auto => /> &hr; smt(dcok_final).
+exlim s => s0; call (answer_val s0); auto => /> &hr *; smt(dcok_final).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* B_fix declares at most Q_lot contexts: each declaration is followed  *)
+(* by a fresh query in the declared context.                             *)
+
+local lemma hv_d a0 lt0 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).hv :
+  a = a0 /\ UCore.lt = lt0 ==> a0 \in UCore.lt /\ (forall b, b \in lt0 => b \in UCore.lt)].
+proof. by proc; inline *; sp; if; auto => /> &hr *; smt(mem_set). qed.
+
+local lemma fin_d lt0 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).fin :
+  UCore.lt = lt0 ==> (forall b, b \in lt0 => b \in UCore.lt)
+                     /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in cq UCore.hk UCore.lt)].
+proof.
+proc; sp; if; last by auto => /> &hr; rewrite /chk1 /chk0 /#.
+sp; if; last by auto => /> &hr; rewrite /chk1 /chk0 /x1 /cu1 /#.
+wp; while (vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1 /\ x = x1 UCore.pvc UCore.ws UCore.fo
+           /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
+           /\ akey UCore.pvc vks UCore.ws <> None /\ 0 <= k
+           /\ (k = 0 => b) /\ (forall b, b \in lt0 => b \in UCore.lt)
+           /\ (0 < k => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in cq UCore.hk UCore.lt)).
+- wp; sp; if; last by auto => /> /#.
+  seq 2 : (#pre /\ (k = 0 => ok = UCore.ok1)).
+  + by sp; if; [call (_ : true) => // | ]; auto => /> /#.
+  sp; if; last by auto => /> &hr; rewrite /chk1 /l1of /#.
+  wp; exlim (hq UCore.hk (oget l)), UCore.lt => a0 lt1.
+  call (hv_d a0 lt1); auto => /> &hr *.
+  have := wtq_l1 UCore.hk{hr} UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr} UCore.pms{hr}.
+  rewrite /chk1 /l1of /x1; smt(cq_add cq_mono).
+by auto => /> &hr *; smt(ge1_t).
+qed.
+
+local lemma complete_d : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).complete : card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) ==> card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt)].
+proof.
+proc; if.
+- wp; call (_ : true) => //; sp; match.
+  + exlim a, UCore.lt => a0 lt0; wp; call (hv_d a0 lt0); auto => /> &hr hq hd hph.
+    move=> lt' ha hs x hx; case: (hd x hx) => [hc | hp]; 1: by apply (cq_mono _ _ _ _ hs).
+    by move: hp; rewrite /pendx /uqh -hq /=; smt(cq_add).
+  + conseq (_ : card (fdom UCore.dc) = UCore.kd
+                /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt) ==> _).
+    * move=> &hr [hq1 [hq2 [_ [[hc hd] hph]]]]; split => // x hx.
+      by have := hd x hx; rewrite /pendx /uqh -hq2 hq1 /=; smt().
+    by wp; sp; if; [call (_ : true) => // | ]; auto.
+  + conseq (_ : card (fdom UCore.dc) = UCore.kd
+                /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt) ==> _).
+    * move=> &hr [hq1 [hq2 [_ [[hc hd] hph]]]]; split => // x hx.
+      by have := hd x hx; rewrite /pendx /uqh -hq2 hq1 /=; smt().
+    by wp; sp; if; [inline *; auto | auto].
+  conseq (_ : card (fdom UCore.dc) = UCore.kd
+                /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt) ==> _).
+  + move=> &hr [hq1 [hq2 [_ [[hc hd] hph]]]]; split => // x hx.
+    by have := hd x hx; rewrite /pendx /uqh -hq2 hq1 /=; smt().
+  wp; sp; if; last by auto.
+  inline *; sp; if; last by auto.
+  by wp; call (_ : true) => //; auto.
+if; last by auto => /> &hr hk hd; rewrite /pendx /#.
+wp; exlim UCore.lt => lt0; call (fin_d lt0); auto => /> &hr hd lt' hs hc x hx.
+case: (hd x hx) => [hcq | hp]; 1: by apply (cq_mono _ _ _ _ hs).
+by move: hp; rewrite /pendx /= => -[hc1 ->]; apply hc.
+qed.
+
+local lemma peek_d : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).peek : card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt) ==> card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask res => UCore.ph = 3)].
+proof.
+proc.
+seq 2 : (card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt)).
+- seq 1 : (card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt)); 1: by if; [if; [wp; call (_ : true) => // | ] | ]; auto.
+  by if; [if | ]; auto.
+sp; if.
+- seq 2 : (card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ r = FAsk (FSample 1) /\ (d <> None => is_ask (oget d))).
+  + sp; if; last by auto => /> /#.
+    exlim (oget (uqh UCore.st)), UCore.dc, UCore.kd => a0 dc0 k0.
+    call (decl_spec a0 dc0 k0); auto => /> &hr hd hph hu r dc kd hn hs.
+    case: (r = None) => hr; 1: by have [-> [-> _]] := hn hr; smt().
+    have [hw [hx [-> [-> ->]]]] := hs hr; split; 1: by rewrite fdom_set fcardU1 mem_fdom hx /b2i /=; ring.
+    split; last by [].
+    move=> y; rewrite mem_set; case: (y = (oget (cellof UCore.hk{hr} (oget (uqh UCore.st{hr})))).`1) => hy /=.
+    + by right; rewrite /pendx hph /= hu hw hy.
+    by move=> hy'; left; apply hd.
+  by if; auto => /> /#.
+if; last by if; auto => /> &hr; smt().
+seq 1 : (card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt) /\ UCore.ph = 2 /\ r = FAsk (FSample 1)
+         /\ (a <> None <=> chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)
+         /\ (a <> None => a = Some (hq UCore.hk (oget (l1of UCore.pms (x1 UCore.pvc UCore.ws UCore.fo) UCore.fo))))).
+- by call fq_spec; auto.
+seq 2 : (UCore.ph = 2 /\ r = FAsk (FSample 1)
+         /\ (d = None => card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt))
+         /\ (d <> None => card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ is_ask (oget d))).
+- sp; if; last by auto => /> /#.
+  exlim (oget a), UCore.dc, UCore.kd => a0 dc0 k0.
+  call (decl_spec a0 dc0 k0); auto => /> &hr hd hch hav ha r dc kd hn hs.
+  move/iffLR: (hch) => /(_ ha) hc1.
+  have hao := hav ha.
+  split; 1: by move=> hr; have [-> [-> _]] := hn hr.
+  move=> hr; have [hw [hx [-> [-> ->]]]] := hs hr.
+  split; 1: by rewrite fdom_set fcardU1 mem_fdom hx /b2i /=; ring.
+  split; last by [].
+  have [_ hx1] := wtq_l1 UCore.hk{hr} UCore.pvc{hr} UCore.ws{hr} UCore.fo{hr} UCore.pms{hr} _ _.
+  + by move: hc1; rewrite /chk1 /chk0.
+  + by move: hc1; rewrite /chk1.
+  move=> y; rewrite mem_set; case: (y = (oget (cellof UCore.hk{hr} (oget a{hr}))).`1) => hy /=.
+  + by right; rewrite /pendx /= hc1 hy hao /= hx1.
+  by move=> hy'; left; apply hd.
+if; 1: by auto => /> &hr hd [hc hx] _; split => //; smt().
+wp; exlim UCore.lt => lt0; call (fin_d lt0); auto => /> &hr [hc hd] lt' hs _.
+by split => // x hx; left; apply (cq_mono _ _ _ _ hs); apply hd.
+qed.
+
+local lemma next_d : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).next : card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) ==> card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask res => UCore.ph = 3)].
+proof. by proc; call peek_d; call complete_d; auto. qed.
+
+local lemma init_d : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).init : true ==> card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask res => UCore.ph = 3)].
+proof.
+proc; call peek_d; call (_ : true) => //.
+inline *; wp; call (_ : true) => //; call (_ : true) => //.
+by auto => />; rewrite fdom0 fcards0 => *; smt(mem_empty).
+qed.
+
+local lemma ga_d : hoare [Fix(ALI(MSc, H), BFixG(As)).main : true ==> Fix.k <= card (fdom UCore.lt)].
+proof.
+proc; inline BFixG(As, OmO, ALI(MSc, H, OmO)).init.
+wp; while ((is_ask s => Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ (! is_ask s => Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask s => UCore.ph = 3)).
+- seq 1 : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask s => UCore.ph = 3)); 1: by call (_ : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ UCore.ph <> 3) /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) ==> (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok res /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask res => res = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask res => UCore.ph <> 3) /\ (forall c, res = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, res <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask res => UCore.ph = 3)); [conseq next_val next_d | auto => /> /#].
+  if; last by auto => /> /#.
+  exlim s => s0; call (answer_val s0); auto => /> /#.
+seq 14 : (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok s /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask s => s = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask s => UCore.ph <> 3) /\ (forall c, s = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, s <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl) /\ r = RDeclare /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask s => UCore.ph = 3)).
+- by wp; call (_ : (pv = Fix.pvc /\ Fix.k = 0 /\ Fix.decl = empty /\ ! Fix.fl) ==> (Fix.pvc = UCore.pvc /\ ! Fix.fl /\ 0 <= Fix.k /\ (UCore.ph <> 3 => ! UCore.wn) /\ sok res /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw) /\ (UCore.ph = 2 => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc) /\ (! is_ask res => res = FDone (if UCore.wn then (UCore.lw, UCore.yw) else (0, ([], [])))) /\ (is_ask res => UCore.ph <> 3) /\ (forall c, res = FAsk (FDeclare c) => UCore.kd = Fix.k + 1 /\ exists x, UCore.dc.[x] = Some (Fix.k + 1) /\ dec_top x <> None /\ c = (oget (dec_top x)).`1 /\ dcok (rem UCore.dc x) Fix.k Fix.decl) /\ ((forall c, res <> FAsk (FDeclare c)) => UCore.kd = Fix.k /\ dcok UCore.dc Fix.k Fix.decl)) /\ card (fdom UCore.dc) = UCore.kd /\ (forall x, x \in UCore.dc => x \in cq UCore.hk UCore.lt \/ pendx UCore.hk UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 UCore.ph UCore.st x) /\ (! is_ask res => UCore.ph = 3)); [conseq init_val init_d | auto => />].
+if; last first.
+- auto => /> &hr; move=> _ _ _ _ _ _ _ _ _ _ _ _ _ decl fl k dc fo lt lw nn ok1 ph st wn ws ww yw cor rvld vk s0 hex hA hN hD hP.
+  case: (is_ask s0) => hs; 1: by have := hA hs; smt().
+  have := hN hs => [#] _ _ _ _ _ _ _ _ _ hk.
+  have [hc _] := hk (nask_ndecl s0 hs).
+  by apply (dc_card3 dc UCore.hk{hr} lt k UCore.pvc{hr} ws nn ww cor vk rvld fo UCore.pms{hr} ok1 ph st hc hD (hP hs)).
+exlim s => s0; call (answer_val s0); auto => /> &hr.
+move=> _ _ _ _ _ _ _ _ _ _ _ _ _ decl1 fl1 _ _ _ _ decl fl k dc fo lt lw nn ok1 ph st wn ws ww yw cor rvld vk s1
+       hex hA hN hD hP.
+case: (is_ask s1) => hs; 1: by have := hA hs; smt().
+have := hN hs => [#] _ _ _ _ _ _ _ _ _ hk.
+have [hc _] := hk (nask_ndecl s1 hs).
+by apply (dc_card3 dc UCore.hk{hr} lt k UCore.pvc{hr} ws nn ww cor vk rvld fo UCore.pms{hr} ok1 ph st hc hD (hP hs)).
+qed.
+
+
 (* The ghosts do not change the run of B_fix.                           *)
 local lemma ga_fix :
   equiv [Fix(ALI(MSc, H), BFixG(As)).main ~ Fix(ALI(MSc, H), BFix(As)).main :
-         ={glob As, glob MSc, glob H, e} ==> ={res, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.pre} /\ FO.h{1} = FO.h{2}].
+         ={glob As, glob MSc, glob H, e} ==> ={res, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.pre, Fix.k} /\ FO.h{1} = FO.h{2}].
 proof.
-have hj : forall a0, equiv [HG(HL).h ~ HL.h :
-    ={arg} /\ arg{1}.`1 = a0 /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2} /\ true
+have hj : forall a0 (k0 : hk) (d0 : (ms_msg, int) fmap) (p0 : ms_pp), equiv [HG(HL).h ~ HL.h :
+    ={arg} /\ arg{1}.`1 = a0 /\ arg{1}.`2 = k0 /\ arg{1}.`6 = d0 /\ arg{1}.`7 = p0
+    /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2} /\ true
     ==> ={res} /\ FO.h{1} = FO.h{2} /\ true].
-- by move=> a0; proc; inline *; auto.
+- by move=> a0 k0 d0 p0; proc; inline *; auto.
 have hn := core_next_eq MSc H (HG(HL)) HL As
-             (fun (g1 : glob HG(HL)) (g2 : glob HL) (lt : (hin, int) fmap) => true) hj.
+             (fun (g1 : glob HG(HL)) (g2 : glob HL) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => true) hj _ => //.
 have hi := core_init_eq MSc H (HG(HL)) HL As
-             (fun (g1 : glob HG(HL)) (g2 : glob HL) (lt : (hin, int) fmap) => true) hj.
+             (fun (g1 : glob HG(HL)) (g2 : glob HL) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) => true) hj _ => //.
 proc; inline{1} BFixG(As, OmO, ALI(MSc, H, OmO)).init.
 wp; while (={s, r, e, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}).
 - seq 1 1 : (={s, r, e, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}).
   + by call hn; auto => /> /#.
   if => //; call (_ : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl}) => //.
   by sim.
-seq 13 9 : (={s, r, e, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}).
+seq 14 9 : (={s, r, e, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}).
 - wp; call hi; wp; rnd; wp.
   call (_ : true ==> ={FO.h}); 1: by sim.
   by auto => /> /#.
@@ -1949,6 +2752,318 @@ proof.
 admit.
 qed.
 
+(* A won run, coupled with the counting game within the budget and     *)
+(* without early queries, wins the counting game in its context.        *)
+local lemma lotwin_of e h pms pvc hk ws nn ww cor vkm rv lt fo dc lw yw snap fk pre cl caps mh :
+  phi_exp
+  => final pvc ws dc fo lw yw
+  => Some yw = e (omega h, pvc) (oget pre.[lw])
+  => ! ncan h pms pvc ws fo
+  => ! advq snap vkm (omega h) pms
+  => allwin h pms pvc hk ws nn ww cor vkm rv lt fo
+  => wsok ws nn ww
+  => snapok snap cor rv
+  => card (fdom lt) <= qlot
+  => j4 e fk false snap pre pvc cl (omega h) caps mh lt dc hk pms
+  => LC.lotwin mh caps (x1 pvc ws fo).
+proof.
+rewrite /j4 /LC.lotwin => hphi [hak [hxd [hlw [hyw hsz]]]] hE hnc hna [hc0 hall] [hnn [hww [hW hws]]]
+                           hsn hq [#] J1 J2 J3 J4 J5.
+pose x := x1 pvc ws fo.
+pose CF := capf (omega h) pms (Some (fo.`2, ws)) x.
+have hcaps : x \in caps => oget caps.[x] = CF.
+- move=> hxc; have [_ [_ ->]] := J5 _ x hxc; 1: done.
+  by rewrite /x -hlw -hE hyw.
+move: (hc0); rewrite /chk0 => -[hc01 [hc02 [hc03 [hc04 [hc05 hc06]]]]].
+move/allP: hall => hall; move/allP: hc06 => hc06.
+have hslot : forall s, s \in fo.`3 => s.`1 \in LC.covq mh caps x.
+- move=> s hs; have := hall s hs; rewrite /slotok => -[hn1 [hv [hpz [hel [hin hlt]]]]].
+  pose z := oget (MS.proj pms s.`3).
+  have [l hle] : exists l, enc_lot x s.`1 z = Some l.
+  + by exists (oget (enc_lot x s.`1 z)); move: hel; rewrite /z /x; case: (enc_lot _ _ _).
+  have hcell : cellof hk (lslot pms hk x s) = Some (x, s.`1, z).
+  + by rewrite /lslot -/z hle /= cellof_hq (dec_lot_enc _ _ _ _ hle).
+  have hwq : wtq hk (lslot pms hk x s) by rewrite /wtq hcell /= /x /x1 dec_top_enc.
+  have [[hcm hmv] | ?] := J4 _ hin hwq; last by smt().
+  rewrite hcell /= in hcm; rewrite hcell /= in hmv.
+  have [_ [hxc [hm0 [hmM _]]]] := J3 _ hcm.
+  have hval : val (omega h) pms (oget (STMS.nth1 fo.`2 s.`2)) x = Some z.
+  + have hi := index_mem s fo.`3; have hix := nth_index witness s fo.`3 hs.
+    have : ! (0 <= index s fo.`3 < size fo.`3 /\
+              ver_f h pms (oget (STMS.nth1 fo.`2 (nth witness fo.`3 (index s fo.`3)).`2)) (x1 pvc ws fo)
+                    (nth witness fo.`3 (index s fo.`3)).`3 /\
+              MS.proj pms (nth witness fo.`3 (index s fo.`3)).`3
+                <> val (omega h) pms (oget (STMS.nth1 fo.`2 (nth witness fo.`3 (index s fo.`3)).`2))
+                       (x1 pvc ws fo)).
+    * by move: hnc; rewrite /ncan negb_exists /= => /(_ (index s fo.`3)).
+    rewrite hix /= index_ge0 hi hs /= hv /= => <-.
+    by rewrite /z; move: hpz; case: (MS.proj pms s.`3).
+  have hge : theta (nth 0 ws (s.`2 - 1)) ww <= CF z.
+  + rewrite /CF /capf /= -hww; apply foldr_max_ge; apply/mapP; exists s.`2.
+    rewrite mem_filter mem_range /= hn1 hval /=; smt(nth1_range).
+  rewrite /LC.covq in_filter mem_oflist mem_range; split.
+  + exists z; rewrite hcm /= /LC.capv hcaps // /LC.capn; smt().
+  by have /= := hc06 s hs; smt().
+have hcov : t <= card (LC.covq mh caps x).
+- have hsub : oflist (map (fun (s : int * int * sig) => s.`1) fo.`3) \subset LC.covq mh caps x.
+  + by move=> j; rewrite mem_oflist => /mapP [s [hs ->]]; apply hslot.
+  have := subset_leq_fcard _ _ hsub.
+  rewrite uniq_card_oflist; 1: by apply sorted_uniq_fst; exact hc05.
+  by rewrite size_map hsz.
+split; last by exact hcov.
+case: (x \in caps) => hxc; last first.
+- have -> : LC.rowsq mh x = fset0.
+  + apply/fsetP => z; rewrite in_fset0 /LC.rowsq; split => // /imageP [c [hc _]].
+    move: hc; rewrite in_filter mem_fdom => -[hc1 hcm].
+    by have [_ [hcx _]] := J3 c hcm; move: hcx; rewrite hc1 hxc.
+  by rewrite /LC.qprod elems_fset0 BRM.big_nil; smt(phi_range alpha_bounds).
+rewrite /LC.qprod /LC.capv hcaps //.
+pose P := fun z i => STMS.nth1 fo.`2 i <> None
+                     /\ val (omega h) pms (oget (STMS.nth1 fo.`2 i)) x = Some z.
+pose rep := fun z => choiceb (fun i => 1 <= i <= size fo.`2 /\ P z i
+                                     /\ theta (nth 0 ws (i - 1)) ww = CF z) 0.
+have hrepP : forall z, 0 < CF z =>
+  1 <= rep z <= size fo.`2 /\ P z (rep z) /\ theta (nth 0 ws (rep z - 1)) ww = CF z.
+- move=> z hz; apply (choicebP (fun i => 1 <= i <= size fo.`2 /\ P z i
+                                     /\ theta (nth 0 ws (i - 1)) ww = CF z) 0).
+  have := foldr_max_mem (map (fun i => theta (nth 0 ws (i - 1)) (wtotal ws))
+                         (filter (fun i => STMS.nth1 fo.`2 i <> None
+                                           /\ val (omega h) pms (oget (STMS.nth1 fo.`2 i)) x = Some z)
+                                 (range 1 (size fo.`2 + 1)))) _.
+  + by move: hz; rewrite /CF /capf.
+  move=> /mapP [i [hi hti]]; exists i; move: hi; rewrite mem_filter mem_range => -[hP hr].
+  move: hP => /= hP; rewrite /= /P /= hP /= hww /CF /capf /=; smt().
+apply (prod_caps _ _ ws ww (cu1 cor vkm rv nn fo x) rep hphi hW hws) => //.
+- move=> z hz hc; have [hr [[hn hv] ht]] := hrepP z hc; split; last by rewrite ht.
+  rewrite /cu1 !in_fsetU.
+  case: (STMS.nth1 fo.`2 (rep z) = vkm.[rep z]) => heq; last first.
+  + by left; right; rewrite /substituted mem_oflist mem_filter mem_range /= heq /= -hc01; smt().
+  have hsn' : (x, z) \in snap.
+  + move: hz; rewrite /LC.rowsq => /imageP [c [hc' <-]]; move: hc'; rewrite in_filter mem_fdom => -[hc1 hcm].
+    by have [hs _] := J3 c hcm; move: hs; rewrite hc1.
+  have hvk : rep z \in vkm by rewrite domE -heq.
+  have : ! (rep z \notin (oget snap.[(x, z)]).`2 /\ rep z \notin (oget snap.[(x, z)]).`3).
+  + move: hna; rewrite /advq negb_exists /= => /(_ x); rewrite negb_exists /= => /(_ z).
+    by rewrite negb_exists /= => /(_ (rep z)); rewrite hsn' hvk /= -heq hv /=.
+  have [hs2 hs3] := hsn _ hsn'.
+  by rewrite negb_and /= => -[h2 | h3]; [left; left; apply hs2 | right; apply hs3].
+move=> z z' hz hz' hc hc' heq.
+have [_ [[_ hv] _]] := hrepP z hc; have [_ [[_ hv'] _]] := hrepP z' hc'.
+by move: hv'; rewrite -heq hv.
+qed.
+
+(* The run of B_fix stays within the query budget.                      *)
+local lemma ga_qlot e &m :
+  Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : qlot < card (fdom UCore.lt)] = 0%r.
+proof.
+have <- : Pr[UGS(MSc, H, As).main() @ &m : qlot < card (fdom UCore.lt)]
+          = Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : qlot < card (fdom UCore.lt)].
+- by byequiv (ugs_ga e) => /#.
+by byphoare => //; hoare; conseq ugs_qlot => /#.
+qed.
+
+local lemma zb_ok : 0%r <= phi alpha < 1%r.
+proof.
+have [[hf0 hf1] hp] := hphi; rewrite hp /=.
+have hL : ln (1%r - f) < 0%r by rewrite -ln1 ln_mono_ltr /#.
+have ha := alpha_bounds; have hg := exp_gt0 (alpha * ln (1%r - f)).
+have hm : alpha * ln (1%r - f) <= 0%r by apply mulr_ge0_le0; smt().
+have : exp (alpha * ln (1%r - f)) <= exp 0%r by rewrite exp_mono.
+rewrite exp0; smt().
+qed.
+
+(* Hop G_4: counting.  The counting adversary runs Game Fix with B_fix, *)
+(* answering the lottery queries in the cells by the counting oracle,   *)
+(* with the caps of the selection E of the declaration of the context.  *)
+section G4.
+
+declare op E : fenv -> fpre -> fopen option.
+
+local module HC (O : LC.CountO) : HOr = {
+  var om : oin -> oout
+  var cl : (ms_msg * int * sproj) fset
+
+  proc h(a : hin, k : hk, vk : (int, vk) fmap, cor : int fset,
+         rv : (ms_msg, int fset) fmap, dc : (ms_msg, int) fmap, pms : ms_pp) : int = {
+    var c, v;
+
+    if (wtq k a /\ oget (cellof k a) \notin cl /\ card cl < qlot) {
+      c  <- oget (cellof k a);
+      cl <- cl `|` fset1 c;
+      v  <@ O.h(c.`1, c.`2, c.`3,
+                capf om pms (E (om, Fix.pvc) (oget Fix.pre.[oget dc.[c.`1]])) c.`1);
+    } else {
+      v <$ [0 .. M - 1];
+    }
+    return v;
+  }
+}.
+
+local module BFixC (O : LC.CountO) (As : Adv_UGS) (Of : FOracle) (AL : FAlgI) = {
+  proc init(pv : vc_pp) : fstep = {
+    var r;
+
+    HC.om <- omega FO.h;
+    HC.cl <- fset0;
+    r <@ UCore(As, Of, AL, HC(O), UOL(AL)).init(pv);
+    return r;
+  }
+
+  proc next = UCore(As, Of, AL, HC(O), UOL(AL)).next
+  proc getState = BFix(As, Of, AL).getState
+  proc setState = BFix(As, Of, AL).setState
+}.
+
+local module C (O : LC.CountO) = {
+  proc run() : ms_msg = {
+    var b;
+
+    b <@ Fix(ALI(MSc, H), BFixC(O, As)).main(E);
+    return x1 UCore.pvc UCore.ws UCore.fo;
+  }
+}.
+
+local lemma hj4 a0 k0 d0 p0 : equiv [HG(HL).h ~ HC(LC.CO).h :
+  ={arg} /\ arg{1}.`1 = a0 /\ arg{1}.`2 = k0 /\ arg{1}.`6 = d0 /\ arg{1}.`7 = p0
+  /\ a0 \notin UCore.lt{1} /\ FO.h{1} = FO.h{2}
+  /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+        LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} d0 k0 p0
+  ==> ={res} /\ FO.h{1} = FO.h{2}
+  /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+        LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1}.[a0 <- res{1}] d0 k0 p0].
+proof.
+proc; inline *.
+if{2}.
+- rcondt{2} 8; 1: by auto => /> &hr *; smt(cellof_idx).
+  rcondf{2} 8; 1: by auto => /> &hr; rewrite /j4 => *; smt(mem_fdom).
+  rcondt{2} 8; 1: by auto => /> &hr; rewrite /j4 => *; smt(mem_fdom).
+  wp; rnd; wp; skip => /> &1 &2 hlt hj hw hcl hq hq'.
+  have hw' : wtq k0 a0 by rewrite /wtq.
+  do! (split || move=> ?); apply (j4_fwd E Fix.k{1} HG.early{1} _ HG.snap{1} _ _ _ _ _ LC.CO.caps{2}
+                          _ _ _ _ _ _ a0 _ (oget (cellof k0 a0)) hj) => //;
+    smt(mem_set supp_dinter).
+wp; rnd; wp; skip => /> &1 &2 hlt hj hn.
+do! (split || move=> ?); apply (j4_loc E Fix.k{1} HG.early{1} _ HG.snap{1} _ _ _ _ _ _ _ _ _ _ _ a0 _ hj)
+  => //; smt(mem_set).
+qed.
+
+(* Game Fix's answers keep the coupling: a declaration adds Pre[k + 1]. *)
+local lemma answer_j4 : equiv [Fix(ALI(MSc, H), BFixG(As)).answer ~ Fix(ALI(MSc, H), BFixC(LC.CO, As)).answer :
+  ={q, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+  /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+        LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}
+  ==> ={res, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+  /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+        LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
+proof.
+proc; sp; match = => //.
+- by move=> m; if => //; auto.
+move=> c; inline *; wp; call (_ : true); auto => /> &1 &2 hj r.
+by split => _; apply: (j4_fix E Fix.k{2} HG.early{1} HG.snap{1} Fix.pre{2} _ _ _ _ _ _ _ _ _ _ _ _ _ hj)
+  => //; smt(get_setE).
+qed.
+
+(* B_fix and the counting adversary end in the same state, coupled.    *)
+local lemma ga_count :
+  equiv [Fix(ALI(MSc, H), BFixG(As)).main ~ LC.Count(C).main :
+         ={glob As, glob MSc, glob H} /\ arg{1} = E
+         ==> ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.pre} /\ FO.h{1} = FO.h{2}
+             /\ HC.om{2} = omega FO.h{2}
+             /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+                   LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}
+             /\ res{2} = LC.lotwin LC.CO.mh{2} LC.CO.caps{2} (x1 UCore.pvc{2} UCore.ws{2} UCore.fo{2})].
+proof.
+have hn := core_next_eq MSc H (HG(HL)) (HC(LC.CO)) As
+  (fun (g1 : glob HG(HL)) (g2 : glob HC(LC.CO)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) =>
+     j4 E g1.`1 g1.`3 g1.`4 g2.`1 g2.`2 g2.`3 g2.`4 g2.`5 g2.`6 lt dc k p) hj4 _.
+- by move=> g1 g2 lt dc k p x v /=; apply j4_dc.
+have hi := core_init_eq MSc H (HG(HL)) (HC(LC.CO)) As
+  (fun (g1 : glob HG(HL)) (g2 : glob HC(LC.CO)) (lt : (hin, int) fmap) (dc : (ms_msg, int) fmap) (k : hk) (p : ms_pp) =>
+     j4 E g1.`1 g1.`3 g1.`4 g2.`1 g2.`2 g2.`3 g2.`4 g2.`5 g2.`6 lt dc k p) hj4 _.
+- by move=> g1 g2 lt dc k p x v /=; apply j4_dc.
+proc; inline LC.Count(C).main C(LC.CO).run Fix(ALI(MSc, H), BFixC(LC.CO, As)).main.
+inline{1} BFixG(As, OmO, ALI(MSc, H, OmO)).init.
+inline{2} BFixC(LC.CO, As, OmO, ALI(MSc, H, OmO)).init.
+wp; while (={s, r, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+           /\ HC.om{2} = omega FO.h{2}
+           /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+                 LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
+- seq 1 1 : (={s, r, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+           /\ HC.om{2} = omega FO.h{2}
+           /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+                 LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
+  + by call hn; auto.
+  by if => //; call answer_j4; auto.
+seq 15 17 : (={s, r, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+           /\ HC.om{2} = omega FO.h{2}
+           /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+                 LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
+- seq 14 16 : (={s, r, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H, Fix.pvc, Fix.k, Fix.tr, Fix.decl, Fix.pre, Fix.fl} /\ FO.h{1} = FO.h{2}
+           /\ HC.om{2} = omega FO.h{2}
+           /\ j4 E Fix.k{1} HG.early{1} HG.snap{1} Fix.pre{2} Fix.pvc{2} HC.cl{2} HC.om{2}
+                 LC.CO.caps{2} LC.CO.mh{2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}).
+  + wp; call hi; wp; rnd; wp.
+    call (_ : true ==> ={FO.h}); 1: by sim.
+    by auto => /> *; apply j4_init.
+  by if => //; call answer_j4; auto.
+by auto.
+qed.
+
+lemma hop_count_E &m :
+  Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m :
+       UCore.wn /\ Some UCore.yw = E (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])
+       /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo
+       /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms]
+  <= qlot%r * LotteryCount.bt n (phi alpha) t.
+proof.
+have h0 := ga_qlot E &m.
+have h1 : Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m :
+               UCore.wn /\ Some UCore.yw = E (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])
+               /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo
+               /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms]
+          <= Pr[LC.Count(C).main() @ &m : res]
+             + Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m : qlot < card (fdom UCore.lt)].
+- have hl : hoare [Fix(ALI(MSc, H), BFixG(As)).main : e = E ==>
+     (Fix.pvc = UCore.pvc /\ ! HG.early /\ snapok HG.snap UOL.cor UOL.rvld
+      /\ (UCore.wn => allwin FO.h UCore.pms UCore.pvc UCore.hk UCore.ws UCore.nn UCore.ww
+                             UOL.cor UOL.vk UOL.rvld UCore.lt UCore.fo
+                     /\ wsok UCore.ws UCore.nn UCore.ww))
+     /\ (UCore.wn => final UCore.pvc UCore.ws UCore.dc UCore.fo UCore.lw UCore.yw
+              /\ (res <=> Some UCore.yw <> E (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])))].
+  + by conseq ga_l4 (ga_res E).
+  rewrite Pr[mu_split (qlot < card (fdom UCore.lt))].
+  have ha : Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m :
+                 (UCore.wn /\ Some UCore.yw = E (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])
+                  /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo
+                  /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms) /\ qlot < card (fdom UCore.lt)]
+            <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m : qlot < card (fdom UCore.lt)].
+  + by rewrite Pr[mu_sub].
+  have hb : Pr[Fix(ALI(MSc, H), BFixG(As)).main(E) @ &m :
+                 (UCore.wn /\ Some UCore.yw = E (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])
+                  /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo
+                  /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms) /\ ! qlot < card (fdom UCore.lt)]
+            <= Pr[LC.Count(C).main() @ &m : res].
+  + byequiv (_ : ={glob As, glob MSc, glob H} /\ arg{1} = E ==> _) => //.
+    conseq ga_count hl => //.
+    move=> &1 &2 _ rL rR AsL HL MScL hL kL preL pvcL earlyL snapL dcL foL hkL kdL ltL lwL nnL ok1L phL
+           pmsL pvcL0 stL wnL wsL wwL ywL corL honL rvldL skL vkL AsR HR MScR hR kR preR pvcR clR omR dcR foR
+           hkR kdR ltR lwR nnR ok1R phR pmsR pvcR0 stR wnR wsR wwR ywR corR honR rvldR skR vkR capsR mhR.
+    move=> [H1 [H2 _]] [[hwn [hE [hnc hna]]] hq].
+    move: H1 => [#] 27!->> ->> ->> hj ->>.
+    move: H2 => [[hpv [hne [hsn hw]]] hf].
+    have [hal hws] := hw hwn; have [hfin _] := hf hwn.
+    move: hj; rewrite (_ : earlyL = false) 1:/# => hj.
+    apply (lotwin_of E hR pmsR pvcR0 hkR wsR nnR wwR corR vkR rvldR ltR foR dcR lwR ywR snapL kR preR
+                     clR capsR mhR hphi hfin _ hnc hna hal hws hsn _ _) => //; 1: by rewrite -hpv.
+    - smt().
+    by rewrite -hpv.
+  smt().
+have h2 := LC.public_cumulative_lottery C ge0_qlot zb_ok &m.
+smt().
+qed.
+
+end section G4.
+
 (* Hop G_4: counting.                                                   *)
 local lemma hop_count e &m :
   Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m :
@@ -1956,9 +3071,7 @@ local lemma hop_count e &m :
        /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo
        /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms]
   <= qlot%r * LotteryCount.bt n (phi alpha) t.
-proof.
-admit.
-qed.
+proof. exact (hop_count_E e &m). qed.
 
 lemma lottery_ro_fixing (e : fenv -> fpre -> fopen option) &m :
   Pr[UGS(MSc, H, As).main() @ &m : res]
@@ -2080,10 +3193,27 @@ split.
 by proc; wp; call hll.
 qed.
 
-local lemma bfix_qdec : hoare [Fix(ALI(MSc, H), BFix(As)).main : true ==> Fix.k <= qdec].
+local lemma bfix_qdec' : hoare [Fix(ALI(MSc, H), BFix(As)).main : true ==> Fix.k <= qdec].
 proof.
-admit.
+have hq : forall e0, hoare [Fix(ALI(MSc, H), BFixG(As)).main : e = e0 ==> card (fdom UCore.lt) <= qlot].
+- move=> e0.
+  have heq : equiv [Fix(ALI(MSc, H), BFixG(As)).main ~ UGS(MSc, H, As).main :
+                    ={glob As, glob MSc, glob H} /\ arg{1} = e0 ==> ={UCore.lt}].
+  + by symmetry; conseq (ugs_ga e0) => /#.
+  conseq heq ugs_qlot => //.
+  by move=> &1 ->; exists (glob As){1} (glob H){1} (glob MSc){1}.
+have hga : hoare [Fix(ALI(MSc, H), BFixG(As)).main : true ==> Fix.k <= qlot].
+- proc*; exlim e => e0; call (_ : e = e0 ==> Fix.k <= card (fdom UCore.lt) /\ card (fdom UCore.lt) <= qlot).
+  + by conseq ga_d (hq e0).
+  by auto => /> /#.
+have heq : equiv [Fix(ALI(MSc, H), BFix(As)).main ~ Fix(ALI(MSc, H), BFixG(As)).main :
+                  ={glob As, glob MSc, glob H, e} ==> ={Fix.k}].
+- by symmetry; conseq ga_fix => /#.
+by conseq heq hga => // &1 _; exists (glob As){1} (glob H){1} (glob MSc){1} e{1}.
 qed.
+
+local lemma bfix_qdec : hoare [Fix(ALI(MSc, H), BFix(As)).main : true ==> Fix.k <= qdec].
+proof. exact bfix_qdec'. qed.
 
 lemma lottery_ro_bounds &m :
   Pr[UGS(MSc, H, As).main() @ &m : res]
