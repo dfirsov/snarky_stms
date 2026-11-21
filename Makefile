@@ -6,7 +6,8 @@ DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
 SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/STMSCorr.eca \
-       proof/HashRandRO.eca proof/LotteryRO.eca proof/Consistency.ec
+       proof/HashRandRO.eca proof/LotteryCount.ec proof/LotteryRO.eca \
+       proof/LotteryBounds.eca proof/Consistency.ec
 
 .PHONY: check
 check:

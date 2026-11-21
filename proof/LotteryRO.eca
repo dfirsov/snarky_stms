@@ -31,13 +31,11 @@ type fopen = vk option list * int list.      (* an opening (VK, w)        *)
 type fq = [                                  (* queries                  *)
   | FSample  of int                          (*   SAMPLE(m)              *)
   | FDeclare of avk                          (*   DECLARE(c)             *)
-  | FQuery   of oin                           (*   O = Omega              *)
 ].
 
 type fr = [                                  (* answers                  *)
   | RSample  of int
   | RDeclare                                 (*   ok                     *)
-  | RQuery   of oout
 ].
 
 type fstep = [
@@ -57,13 +55,119 @@ op done_of (s : fstep) : int * fopen =
   with s = FAsk _  => witness
   with s = FDone o => o.
 
-type fstate.                                 (* saved adversary state    *)
+(* -------------------------------------------------------------------- *)
+(* The UnGrind adversary as a stoppable machine ([thm:lottery-ro-fixing] *)
+(* runs it inside a fixing adversary, which must pause at declarations). *)
+(* Each step asks one query of Game UnGrind (a lottery-oracle input, Gen, *)
+(* Corrupt or Reveal) or ends a stage: SetW (the weights) or the final    *)
+(* output.  The non-lottery oracle Omega and the public algorithms are    *)
+(* oracles of the adversary, used within a step.                         *)
+(* -------------------------------------------------------------------- *)
+type ustate.                                 (* saved adversary state    *)
 
-module type Adv_Fix = {
+type uq = [
+  | UQH   of hin                             (* lottery oracle H         *)
+  | UQGen of int
+  | UQCor of int
+  | UQRev of (int * ms_msg)
+].
+
+type ur = [
+  | URH   of int
+  | URGen of vk option
+  | URCor of sk option
+  | URRev of sig option
+  | URGo                                     (* start of the next stage  *)
+].
+
+type uout = utag * vk option list * (int * int * sig) list.
+
+type ustep = [
+  | UAsk   of uq
+  | USetW  of int list
+  | UForge of uout
+].
+
+(* The variables of the fixing adversary of [thm:lottery-ro-fixing]: the *)
+(* simulated game, the lottery table, the declared contexts, the pending *)
+(* step and the stage.                                                    *)
+type bvars = {
+  bv_pms  : ms_pp;
+  bv_pvc  : vc_pp;
+  bv_hk   : hk;
+  bv_ws   : int list;
+  bv_nn   : int;
+  bv_ww   : int;
+  bv_sk   : (int, sk) fmap;
+  bv_vk   : (int, vk) fmap;
+  bv_hon  : int fset;
+  bv_cor  : int fset;
+  bv_rvld : (ms_msg, int fset) fmap;
+  bv_lt   : (hin, int) fmap;
+  bv_dc   : (ms_msg, int) fmap;
+  bv_kd   : int;
+  bv_st   : ustep;
+  bv_ph   : int;
+  bv_fo   : uout;
+  bv_ok1  : bool;
+  bv_wn   : bool;
+  bv_lw   : int;
+  bv_yw   : vk option list * int list;
+}.
+
+(* Saved states of a fixing adversary: an adversary state and the        *)
+(* variables above.  Lemma [lem:fixing-from-binding] holds for any type  *)
+(* of saved states; this one is what the bound of                        *)
+(* [thm:lottery-ro-bounds] uses.                                         *)
+type fstate = ustate * bvars.
+
+op omega (h : rin -> rout) : oin -> oout = fun b => ofOR (h (OQ b)).
+
+(* The declared family O = Omega, which the adversary queries directly  *)
+(* (between its steps): the non-lottery part of the component oracle.   *)
+module type FOracle = {
+  proc get(b : oin) : oout
+}.
+
+module OmO : FOracle = {
+  proc get(b : oin) : oout = {
+    return omega FO.h b;
+  }
+}.
+
+(* The public algorithms of MS and Hash.Gen, run by the game for the    *)
+(* adversary on the oracle O ("locally executed algorithms"): their     *)
+(* state belongs to the game, so rewinding the adversary does not need  *)
+(* to restore it.  They are stateless (hypothesis AL_st below).         *)
+module type FAlgI = {
+  proc setup() : ms_pp
+  proc gen(pp : ms_pp) : sk * vk
+  proc check(pp : ms_pp, vk : vk) : bool
+  proc sig(pp : ms_pp, sk : sk, m : ms_msg) : sig
+  proc ver(pp : ms_pp, vk : vk, m : ms_msg, s : sig) : bool
+  proc akey(pp : ms_pp, vks : vk list) : ms_apk option
+  proc asig(pp : ms_pp, l : (vk * sig) list) : ms_asig option
+  proc aver(pp : ms_pp, avk : ms_apk, m : ms_msg, t : ms_asig) : bool
+  proc hgen() : hk
+}.
+
+module type FAlg (O : FOracle) = {
+  proc setup() : ms_pp
+  proc gen(pp : ms_pp) : sk * vk
+  proc check(pp : ms_pp, vk : vk) : bool
+  proc sig(pp : ms_pp, sk : sk, m : ms_msg) : sig
+  proc ver(pp : ms_pp, vk : vk, m : ms_msg, s : sig) : bool
+  proc akey(pp : ms_pp, vks : vk list) : ms_apk option
+  proc asig(pp : ms_pp, l : (vk * sig) list) : ms_asig option
+  proc aver(pp : ms_pp, avk : ms_apk, m : ms_msg, t : ms_asig) : bool
+  proc hgen() : hk
+}.
+
+module type Adv_Fix (O : FOracle) (AL : FAlgI) = {
   proc init(pvc : vc_pp) : fstep
   proc next(r : fr) : fstep
-  proc getState() : fstate
-  proc setState(s : fstate) : unit
+  proc getState() : fstate {}
+  proc setState(s : fstate) : unit {}
 }.
 
 (* The saved prefix pre[k]: parameters, k, decl[k], the transcript, and *)
@@ -73,12 +177,10 @@ type fpre = vc_pp * int * avk * (fq * fr) list * fstate.
 (* The model information env.                                           *)
 type fenv = (oin -> oout) * vc_pp.
 
-op omega (h : rin -> rout) : oin -> oout = fun b => ofOR (h (OQ b)).
-
 (* -------------------------------------------------------------------- *)
 (* Game Fix, for a selector E fixed before the experiment.             *)
 (* -------------------------------------------------------------------- *)
-module Fix (B : Adv_Fix) = {
+module Fix (AL : FAlg) (B : Adv_Fix) = {
   var pvc  : vc_pp
   var k    : int
   var tr   : (fq * fr) list
@@ -86,9 +188,9 @@ module Fix (B : Adv_Fix) = {
   var pre  : (int, fpre) fmap
   var fl   : bool                     (* a check failed: the run ends   *)
 
-  (* One query: SAMPLE, DECLARE, or a component-oracle call.            *)
+  (* One query: SAMPLE or DECLARE.                                      *)
   proc answer(q : fq) : fr = {
-    var v, y, st, r;
+    var v, st, r;
 
     r <- RDeclare;
     match q with
@@ -103,13 +205,9 @@ module Fix (B : Adv_Fix) = {
     | FDeclare c => {
         k       <- k + 1;
         decl.[k] <- c;
-        st      <@ B.getState();
+        st      <@ B(OmO, AL(OmO)).getState();
         pre.[k] <- (pvc, k, c, tr, st);
         r       <- RDeclare;
-      }
-    | FQuery x => {
-        y <@ FO.get(OQ x);
-        r <- RQuery (ofOR y);
       }
     end;
     if (! fl) {
@@ -128,7 +226,7 @@ module Fix (B : Adv_Fix) = {
     decl <- empty;
     pre  <- empty;
     fl   <- false;
-    s <@ B.init(pvc);
+    s <@ B(OmO, AL(OmO)).init(pvc);
     r <- RDeclare;
     if (is_ask s) {
       r <@ answer(ask_of s);
@@ -136,7 +234,7 @@ module Fix (B : Adv_Fix) = {
     (* Each iteration hands the pending answer to B and answers its next *)
     (* query, so a saved state is resumed at an iteration boundary.      *)
     while (is_ask s /\ ! fl) {
-      s <@ B.next(r);
+      s <@ B(OmO, AL(OmO)).next(r);
       if (is_ask s) {
         r <@ answer(ask_of s);
       }
@@ -158,7 +256,7 @@ module Fix (B : Adv_Fix) = {
 (* The run of B in Game Fix, in stages: start (setup and first query)  *)
 (* and the remaining loop.  The loop state is global, so a saved        *)
 (* declaration can be resumed.                                          *)
-module FRun (B : Adv_Fix) = {
+module FRun (AL : FAlg) (B : Adv_Fix) = {
   var s : fstep
   var r : fr
 
@@ -170,18 +268,18 @@ module FRun (B : Adv_Fix) = {
     Fix.decl <- empty;
     Fix.pre  <- empty;
     Fix.fl   <- false;
-    s <@ B.init(pv);
+    s <@ B(OmO, AL(OmO)).init(pv);
     r <- RDeclare;
     if (is_ask s) {
-      r <@ Fix(B).answer(ask_of s);
+      r <@ Fix(AL, B).answer(ask_of s);
     }
   }
 
   proc loop() : unit = {
     while (is_ask s /\ ! Fix.fl) {
-      s <@ B.next(r);
+      s <@ B(OmO, AL(OmO)).next(r);
       if (is_ask s) {
-        r <@ Fix(B).answer(ask_of s);
+        r <@ Fix(AL, B).answer(ask_of s);
       }
     }
   }
@@ -193,14 +291,14 @@ module FRun (B : Adv_Fix) = {
 (* l, C restores the saved state of declaration l and runs one          *)
 (* continuation with fresh randomness; a second valid opening y' to l   *)
 (* gives (y, y').                                                       *)
-module CFix (B : Adv_Fix) = {
+module CFix (AL : FAlg) (B : Adv_Fix) = {
   var l : int                         (* index of the first submission  *)
 
   proc find(pvc : vc_pp) : vk option list * int list * vk option list * int list = {
     var y, l2, y2, c, st, out;
 
-    FRun(B).start(pvc);
-    FRun(B).loop();
+    FRun(AL, B).start(pvc);
+    FRun(AL, B).loop();
     l   <- 0;
     out <- (witness, witness, witness, witness);
     if (! Fix.fl) {
@@ -209,10 +307,10 @@ module CFix (B : Adv_Fix) = {
         c  <- (oget Fix.pre.[l]).`3;
         st <- (oget Fix.pre.[l]).`5;
         Fix.k <- l;
-        B.setState(st);
+        B(OmO, AL(OmO)).setState(st);
         FRun.s <- FAsk (FDeclare c);
         FRun.r <- RDeclare;
-        FRun(B).loop();
+        FRun(AL, B).loop();
         if (! Fix.fl) {
           (l2, y2) <- done_of FRun.s;
           if (l2 = l /\ akey pvc y2.`1 y2.`2 = Fix.decl.[l]) {
@@ -225,8 +323,9 @@ module CFix (B : Adv_Fix) = {
   }
 }.
 
-(* Q_dec: bound on the number of declarations.                          *)
-op qdec : int.
+(* Q_dec: bound on the number of declarations, here Q_lot (the fixing   *)
+(* adversary of [thm:lottery-ro-fixing] declares once per context).    *)
+op qdec : int = qlot.
 
 (* -------------------------------------------------------------------- *)
 (* Proof of [lem:fixing-from-binding]                                   *)
@@ -269,33 +368,46 @@ clone DProd.ProdSampling as PSo with
 
 section Fixing.
 
-declare module B <: Adv_Fix {-FO, -Fix, -CFix, -FRun}.
+declare module AL <: FAlg {-FO, -Fix, -CFix, -FRun}.
+declare module B <: Adv_Fix {-FO, -Fix, -CFix, -FRun, -AL}.
+
+(* The algorithms are stateless.                                        *)
+declare axiom AL_st (g : glob AL) :
+     hoare [AL(OmO).setup : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).gen   : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).check : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).sig   : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).ver   : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).akey  : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).asig  : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).aver  : (glob AL) = g ==> (glob AL) = g]
+  /\ hoare [AL(OmO).hgen  : (glob AL) = g ==> (glob AL) = g].
 
 (* B is rewindable: getState returns an encoding of its state and       *)
 (* leaves the state unchanged; setState restores an encoded state.      *)
 declare axiom B_rew : exists (f : (glob B) -> fstate),
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) /\
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) /\
   (forall (g : glob B),
-     phoare [B.setState : arg = f g ==> (glob B) = g] = 1%r) /\
-  islossless B.setState.
+     phoare [B(OmO, AL(OmO)).setState : arg = f g ==> (glob B) = g] = 1%r) /\
+  islossless B(OmO, AL(OmO)).setState.
 
 (* B makes at most Q_dec declarations.                                  *)
-declare axiom B_qdec : hoare [Fix(B).main : true ==> Fix.k <= qdec].
+declare axiom B_qdec : hoare [Fix(AL, B).main : true ==> Fix.k <= qdec].
 
 (* B halts (PPT): the interaction with B terminates from any state.     *)
 (* Needed where the replay of C and the second continuation of the     *)
 (* proof restart from different declarations: both runs lose there, but *)
 (* relating them needs them to terminate.                               *)
-declare axiom B_ll : islossless FRun(B).loop.
+declare axiom B_ll : islossless FRun(AL, B).loop.
 
 (* The run up to declaration l0.                                       *)
 local module RU = {
   proc upto(l0 : int) : unit = {
     while (is_ask FRun.s /\ ! Fix.fl /\ Fix.k < l0) {
-      FRun.s <@ B.next(FRun.r);
+      FRun.s <@ B(OmO, AL(OmO)).next(FRun.r);
       if (is_ask FRun.s) {
-        FRun.r <@ Fix(B).answer(ask_of FRun.s);
+        FRun.r <@ Fix(AL, B).answer(ask_of FRun.s);
       }
     }
   }
@@ -309,8 +421,8 @@ local module F0 = {
     var pv, l, y, b;
 
     pv <$ VC.dsetup;
-    FRun(B).start(pv);
-    FRun(B).loop();
+    FRun(AL, B).start(pv);
+    FRun(AL, B).loop();
     b  <- false;
     lf <- 0;
     if (! Fix.fl) {
@@ -329,7 +441,7 @@ local module PreS = {
     var pv, o;
 
     pv <$ VC.dsetup;
-    FRun(B).start(pv);
+    FRun(AL, B).start(pv);
     RU.upto(l0);
     o <- None;
     if (1 <= l0 /\ Fix.k = l0 /\ is_ask FRun.s /\ ! Fix.fl) {
@@ -349,10 +461,10 @@ local module Cont = {
     Fix.pre  <- empty;
     Fix.tr   <- [];
     Fix.fl   <- false;
-    B.setState(sg.`1);
+    B(OmO, AL(OmO)).setState(sg.`1);
     FRun.s <- FAsk (FDeclare sg.`5);
     FRun.r <- RDeclare;
-    FRun(B).loop();
+    FRun(AL, B).loop();
     return oc Fix.fl FRun.s;
   }
 }.
@@ -576,9 +688,10 @@ op k2 (dc : fsig -> (int * fopen) option distr) (o : fsig option) : bool distr =
 local lemma g1_E &m (l : int) (ee : fsig -> fopen option)
     (dd : fsig option distr) (cc : fsig -> (int * fopen) option distr) (reach : fsig -> bool) :
   equiv [PreS.main ~ SP.main : arg{1} = l /\ arg{2} = dd /\ (glob PreS){1} = (glob PreS){m}
-         ==> ={res} /\ (res{1} <> None => reach (oget res{1}))] =>
+         ==> ={res} /\ (res{1} <> None => reach (oget res{1})) /\ (glob AL){1} = (glob AL){m}] =>
   (forall sg,
-     equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = cc sg /\ reach sg ==> ={res}]) =>
+     equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = cc sg /\ reach sg
+            /\ (glob AL){1} = (glob AL){m} ==> ={res} /\ (glob AL){1} = (glob AL){m}]) =>
   Pr[G1.main(l, ee) @ &m : res]
   = E dd (fun o => mu (k1 cc ee o) (fun u => u)).
 proof.
@@ -588,7 +701,7 @@ have -> : Pr[G1.main(l, ee) @ &m : res] = Pr[H.g1s(dd, cc, ee) @ &m : res].
 - byequiv (_ : arg{1} = (l, ee) /\ arg{2} = (dd, cc, ee) /\ (glob PreS){1} = (glob PreS){m}
               ==> ={res}) => //.
   proc; seq 2 2 : (={o, w} /\ e0{1} = ee /\ e0{2} = ee /\ dc{2} = cc
-                   /\ (o{1} <> None => reach (oget o{1}))).
+                   /\ (o{1} <> None => reach (oget o{1})) /\ (glob AL){1} = (glob AL){m}).
   + by wp; call hpre; auto.
   if; 1: by auto.
   + wp; exlim o{1} => o0.
@@ -616,9 +729,10 @@ proof. by symmetry; conseq PSo.sample_sample2 => /#. qed.
 local lemma g2_E &m (l : int)
     (dd : fsig option distr) (cc : fsig -> (int * fopen) option distr) (reach : fsig -> bool) :
   equiv [PreS.main ~ SP.main : arg{1} = l /\ arg{2} = dd /\ (glob PreS){1} = (glob PreS){m}
-         ==> ={res} /\ (res{1} <> None => reach (oget res{1}))] =>
+         ==> ={res} /\ (res{1} <> None => reach (oget res{1})) /\ (glob AL){1} = (glob AL){m}] =>
   (forall sg,
-     equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = cc sg /\ reach sg ==> ={res}]) =>
+     equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = cc sg /\ reach sg
+            /\ (glob AL){1} = (glob AL){m} ==> ={res} /\ (glob AL){1} = (glob AL){m}]) =>
   Pr[G2.main(l) @ &m : res]
   = E dd (fun o => mu (k2 cc o) (fun u => u)).
 proof.
@@ -627,7 +741,8 @@ rewrite -(dep_E &m dd (k2 cc)).
 have -> : Pr[G2.main(l) @ &m : res] = Pr[H.g2s(dd, cc) @ &m : res].
 - byequiv (_ : arg{1} = l /\ arg{2} = (dd, cc) /\ (glob PreS){1} = (glob PreS){m}
               ==> ={res}) => //.
-  proc; seq 2 2 : (={o, w} /\ dc{2} = cc /\ (o{1} <> None => reach (oget o{1}))).
+  proc; seq 2 2 : (={o, w} /\ dc{2} = cc /\ (o{1} <> None => reach (oget o{1}))
+                   /\ (glob AL){1} = (glob AL){m}).
   + by wp; call hpre; auto.
   if; 1: by auto.
   + wp; exlim o{1} => o0.
@@ -661,8 +776,8 @@ qed.
 (* The saved states are encodings of states of B.                     *)
 local lemma answer_inv (f : (glob B) -> fstate) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
-  hoare [Fix(B).answer : (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g) ==> (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g)].
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+  hoare [Fix(AL, B).answer : (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g) ==> (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g)].
 proof.
 move=> hget; proc.
 seq 1 : (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g); 1: by auto.
@@ -675,23 +790,24 @@ match.
   - by rewrite mem_set get_set_sameE /=; exists gB.
   have := hi j _; 1: smt().
   by rewrite mem_set get_setE hne.
-by inline *; auto.
 qed.
 
 local lemma start_inv (f : (glob B) -> fstate) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
-  hoare [FRun(B).start : true ==> (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g)].
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+  hoare [FRun(AL, B).start : true ==> (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g)].
 proof.
 move=> hget; proc.
 seq 9 : (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g).
-- by wp; call (: true); inline *; auto => /> /#.
+- wp; call (_: true); 1..9: by proc true => //; proc.
+  + by proc.
+  by inline *; auto => /> /#.
 by if; [call (answer_inv f hget) | ]; auto.
 qed.
 
 local lemma upto_inv (f : (glob B) -> fstate) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
   hoare [RU.upto : (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g) ==> (forall j, 1 <= j <= Fix.k => j \in Fix.pre /\ exists (g : glob B), (oget Fix.pre.[j]).`5 = f g)].
 proof.
 move=> hget; proc.
@@ -702,7 +818,7 @@ qed.
 
 local lemma pre_reach (f : (glob B) -> fstate) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
   hoare [PreS.main : true ==> res <> None => exists (g : glob B), (oget res).`1 = f g].
 proof.
 move=> hget; proc.
@@ -711,17 +827,62 @@ move=> &hr pv0 _ k pre _ s0 fl0 pre0 hi hl _ _.
 by have [_ ->] := hi l0{hr} _; 1: smt().
 qed.
 
+(* The algorithms' state is never changed (AL_st).                     *)
+local lemma al_binit gA : hoare [B(OmO, AL(OmO)).init : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+have [h1 [h2 [h3 [h4 [h5 [h6 [h7 [h8 h9]]]]]]]] := AL_st gA.
+by proc ((glob AL) = gA) => //; proc.
+qed.
+
+local lemma al_bnext gA : hoare [B(OmO, AL(OmO)).next : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+have [h1 [h2 [h3 [h4 [h5 [h6 [h7 [h8 h9]]]]]]]] := AL_st gA.
+by proc ((glob AL) = gA) => //; proc.
+qed.
+
+local lemma al_answer gA : hoare [Fix(AL, B).answer : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+proc; seq 1 : ((glob AL) = gA); 1: by auto.
+by match; [wp; if; auto | wp; call (_: true); auto].
+qed.
+
+local lemma al_start gA : hoare [FRun(AL, B).start : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+proc; seq 9 : ((glob AL) = gA); 1: by wp; call (al_binit gA); inline *; auto.
+by if; [call (al_answer gA) | ]; auto.
+qed.
+
+local lemma al_loop gA : hoare [FRun(AL, B).loop : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+proc; while ((glob AL) = gA) => //.
+seq 1 : ((glob AL) = gA); 1: by call (al_bnext gA).
+by if; [call (al_answer gA) | ]; auto.
+qed.
+
+local lemma al_upto gA : hoare [RU.upto : (glob AL) = gA ==> (glob AL) = gA].
+proof.
+proc; while ((glob AL) = gA) => //.
+seq 1 : ((glob AL) = gA); 1: by call (al_bnext gA).
+by if; [call (al_answer gA) | ]; auto.
+qed.
+
+local lemma al_pres gA : hoare [PreS.main : (glob AL) = gA ==> (glob AL) = gA].
+proof. by proc; wp; call (al_upto gA); call (al_start gA); auto. qed.
+
+local lemma al_cont gA : hoare [Cont.main : (glob AL) = gA ==> (glob AL) = gA].
+proof. by proc; wp; call (al_loop gA); wp; call (_: true); auto. qed.
+
 (* answer during a continuation: the two runs agree on everything the  *)
 (* rest of the run reads, and the left run keeps its saved pre[l].       *)
 local lemma ans_eq (l : int) (p0 : fpre) (d0 : avk option) :
-  equiv [Fix(B).answer ~ Fix(B).answer :
-         ={arg, glob B, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
+  equiv [Fix(AL, B).answer ~ Fix(AL, B).answer :
+         ={arg, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
          /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0
-         ==> ={res, glob B, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
+         ==> ={res, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
          /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0].
 proof.
 proc.
-seq 2 2 : (={r, q, glob B, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
+seq 2 2 : (={r, q, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2}
            /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1}
            /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0); last by auto.
 sp; match =.
@@ -731,8 +892,6 @@ sp; match =.
   have hne : l <> Fix.k{2} + 1 by smt().
   rewrite !get_setE hne /= hl hpr.
   smt().
-move=> x; inline *; auto => /> &1 &2 ho *.
-by have := congr1 (fun (g : oin -> oout) => g x) _ _ ho; rewrite /omega.
 qed.
 
 lemma ask_ofK s : is_ask s => s = FAsk (ask_of s).
@@ -742,8 +901,8 @@ proof. by case: s. qed.
 (* pending answer is ok and pre[l] holds B's current state.             *)
 local lemma answer_jd (f : (glob B) -> fstate) (l : int) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
-  hoare [Fix(B).answer : q = ask_of FRun.s /\ is_ask FRun.s /\ ! Fix.fl /\ Fix.k < l ==> (Fix.k <= l /\ (Fix.k = l => ! Fix.fl /\ res = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B))))].
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+  hoare [Fix(AL, B).answer : q = ask_of FRun.s /\ is_ask FRun.s /\ ! Fix.fl /\ Fix.k < l ==> (Fix.k <= l /\ (Fix.k = l => ! Fix.fl /\ res = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B))))].
 proof.
 move=> hget; proc.
 seq 1 : (#pre /\ r = RDeclare); 1: by auto.
@@ -756,17 +915,18 @@ match.
   move=> _; rewrite mem_set !get_set_sameE /=.
   split; 1: by rewrite (ask_ofK _ ha) -hq.
   by exists Fix.tr{hr}.
-by inline *; auto => /#.
 qed.
 
 local lemma start_jd (f : (glob B) -> fstate) (l : int) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
-  hoare [FRun(B).start : 1 <= l ==> (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B))))].
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+  hoare [FRun(AL, B).start : 1 <= l ==> (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B))))].
 proof.
 move=> hget; proc.
 seq 9 : (Fix.k = 0 /\ ! Fix.fl /\ FRun.r = RDeclare /\ 1 <= l).
-- by wp; call (: true); inline *; auto.
+- wp; call (_: true); 1..9: by proc true => //; proc.
+  + by proc.
+  by inline *; auto.
 if.
 - by call (answer_jd f l hget); auto => /#.
 by auto => /#.
@@ -774,12 +934,15 @@ qed.
 
 local lemma upto_jd (f : (glob B) -> fstate) (l : int) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
   hoare [RU.upto : l0 = l /\ (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B)))) ==> (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B)))) /\ ! (is_ask FRun.s /\ ! Fix.fl /\ Fix.k < l)].
 proof.
 move=> hget; proc.
 while (l0 = l /\ (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B))))).
-- seq 1 : (l0 = l /\ Fix.k < l /\ ! Fix.fl); 1: by call (: true); auto => /#.
+- seq 1 : (l0 = l /\ Fix.k < l /\ ! Fix.fl).
+  + call (_: true); 1..9: by proc true => //; proc.
+    * by proc.
+    by auto => /#.
   if.
   + by call (answer_jd f l hget); auto => /#.
   by auto => /#.
@@ -787,10 +950,14 @@ by auto => /#.
 qed.
 
 local lemma loop_eq (l : int) (p0 : fpre) (d0 : avk option) :
-  equiv [FRun(B).loop ~ FRun(B).loop : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0 ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0 /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1})].
+  equiv [FRun(AL, B).loop ~ FRun(AL, B).loop : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0 ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0 /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1})].
 proof.
-proc; while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0) => //.
-seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0); 1: by call (: true); auto.
+proc; while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0) => //.
+seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some p0 /\ Fix.decl{1}.[l] = d0).
+- call (_: omega FO.h{1} = omega FO.h{2} /\ ={glob AL});
+    1..9: by proc (omega FO.h{1} = omega FO.h{2}) => //; proc; auto => /> &1 &2 ->.
+  + by proc; auto => /> &1 &2 ->.
+  by auto => />.
 if => //.
 by call (ans_eq l p0 d0); auto.
 qed.
@@ -801,9 +968,9 @@ local module F1 = {
     var pv, ls, y, b;
 
     pv <$ VC.dsetup;
-    FRun(B).start(pv);
+    FRun(AL, B).start(pv);
     RU.upto(l);
-    FRun(B).loop();
+    FRun(AL, B).loop();
     b     <- false;
     F0.lf <- 0;
     if (! Fix.fl) {
@@ -817,42 +984,42 @@ local module F1 = {
 }.
 
 local lemma f0_f1 (l : int) :
-  equiv [F0.main ~ F1.main : ={glob B} /\ arg{2} = (arg{1}, l) ==> ={res, F0.lf}].
+  equiv [F0.main ~ F1.main : ={glob B, glob AL} /\ arg{2} = (arg{1}, l) ==> ={res, F0.lf}].
 proof.
-proc; inline{1} FRun(B).loop; inline{2} RU.upto FRun(B).loop.
+proc; inline{1} FRun(AL, B).loop; inline{2} RU.upto FRun(AL, B).loop.
 splitwhile{1} 3 : (Fix.k < l).
 wp.
-while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
-while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{2} = l).
-- seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{2} = l); 1: by call (: true); auto.
+while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
+while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{2} = l).
+- seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{2} = l); 1: by call (_: ={FO.h, glob AL}); 1..10: by sim; auto.
   if; 1, 3: by auto.
-  call (_ : ={arg, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
-            ==> ={res, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
+  call (_ : ={arg, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
+            ==> ={res, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
   + by sim.
   by auto.
-wp; call (_ : ={glob B, arg} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
+wp; call (_ : ={glob B, glob AL, arg} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
 by auto => /> /#.
 qed.
 
 local lemma f1_g1 (f : (glob B) -> fstate) (l : int) (ee : fsig -> fopen option) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
   (forall (g : glob B),
-     phoare [B.setState : arg = f g ==> (glob B) = g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).setState : arg = f g ==> (glob B) = g] = 1%r) =>
   1 <= l => (forall sg, ee sg <> None) =>
-  equiv [F1.main ~ G1.main : ={glob B} /\ arg{1} = (eo ee, l) /\ arg{2} = (l, ee)
+  equiv [F1.main ~ G1.main : ={glob B, glob AL} /\ arg{1} = (eo ee, l) /\ arg{2} = (l, ee)
          ==> (res{1} /\ F0.lf{1} = l) = res{2}].
 proof.
 move=> hget hset hl he0.
 proc; inline{2} PreS.main.
-seq 3 4 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ e{1} = eo ee /\ l00{2} = l /\ e0{2} = ee
+seq 3 4 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ e{1} = eo ee /\ l00{2} = l /\ e0{2} = ee
            /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
-- call (_ : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{1} = l /\ l0{2} = l /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))
-            ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
-  + conseq (_ : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={l0} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (upto_jd f l hget) _ => //.
+- call (_ : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{1} = l /\ l0{2} = l /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))
+            ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
+  + conseq (_ : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={l0} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (upto_jd f l hget) _ => //.
     by proc; sim.
-  call (_ : ={glob B, arg} /\ 1 <= l ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))).
-  + conseq (_ : ={glob B, arg} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (start_jd f l hget) _ => //.
+  call (_ : ={glob B, glob AL, arg} /\ 1 <= l ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))).
+  + conseq (_ : ={glob B, glob AL, arg} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (start_jd f l hget) _ => //.
     by proc; sim.
   by auto => /> /#.
 case (Fix.k{1} = l).
@@ -860,7 +1027,7 @@ case (Fix.k{1} = l).
   rcondt{2} 5; 1: by auto.
   inline{2} Cont.main.
   exlim (glob B){1}, Fix.pre{1}.[l], Fix.decl{1}.[l], FO.h{1} => gB pl dl h0.
-  seq 0 15 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ e{1} = eo ee /\ e0{2} = ee /\ FO.h{1} = h0
+  seq 0 15 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ e{1} = eo ee /\ e0{2} = ee /\ FO.h{1} = h0
               /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB))
               /\ dl = Some (oget dl)
               /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2}).
@@ -869,7 +1036,7 @@ case (Fix.k{1} = l).
     have hd : Fix.decl{1}.[l] = Some (oget Fix.decl{1}.[l]).
     + by move: hin; rewrite domE; case: (Fix.decl{1}.[l]).
     by rewrite hs hr hfl hd /=; exists tr0.
-  seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1})
+  seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1})
              /\ e{1} = eo ee /\ e0{2} = ee /\ FO.h{1} = h0
              /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB))
              /\ dl = Some (oget dl)
@@ -891,39 +1058,40 @@ case (Fix.k{1} = l).
   by rewrite /oc hfl /ev1 /gev /gl.
 rcondf{2} 2; 1: by auto => /> /#.
 rcondf{2} 4; 1: by auto.
-inline{1} FRun(B).loop; rcondf{1} 1; 1: by auto => /> /#.
+inline{1} FRun(AL, B).loop; rcondf{1} 1; 1: by auto => /> /#.
 by auto => /> /#.
 qed.
 
 local lemma fix_sum &m (e0 : fsig -> fopen option) :
   (forall sg, e0 sg <> None) =>
-  Pr[Fix(B).main(eo e0) @ &m : res]
+  Pr[Fix(AL, B).main(eo e0) @ &m : res]
   = bigi predT (fun l => Pr[G1.main(l, e0) @ &m : res]) 1 (qdec + 1).
 proof.
 move=> he0.
 have [f [hget [hset _]]] := B_rew.
-have hF : Pr[Fix(B).main(eo e0) @ &m : res]
+have hF : Pr[Fix(AL, B).main(eo e0) @ &m : res]
           = Pr[F0.main(eo e0) @ &m : res /\ 1 <= F0.lf <= qdec].
-- byequiv (_ : ={glob B, arg} ==> res{1} = (res{2} /\ 1 <= F0.lf{2} <= qdec)) => //.
-  conseq (_ : ={glob B, arg} ==> ={res} /\ Fix.k{1} = Fix.k{2}
+- byequiv (_ : ={glob B, glob AL, arg} ==> res{1} = (res{2} /\ 1 <= F0.lf{2} <= qdec)) => //.
+  conseq (_ : ={glob B, glob AL, arg} ==> ={res} /\ Fix.k{1} = Fix.k{2}
               /\ (res{2} => 1 <= F0.lf{2} <= Fix.k{2})) B_qdec _ => //.
   + smt().
-  proc; inline FRun(B).start FRun(B).loop FO.init.
+  proc; inline FRun(AL, B).start FRun(AL, B).loop FO.init.
   swap{1} 1 1.
   wp.
-  while (={glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
-  + seq 1 1 : (={glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}); 1: by call (: true); auto.
+  while (={glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
+  + seq 1 1 : (={glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}); 1: by call (_: ={FO.h, glob AL}); 1..10: by sim; auto.
     if; 1, 3: by auto.
-    call (_ : ={arg, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
-              ==> ={res, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
+    call (_ : ={arg, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
+              ==> ={res, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
     * by sim.
     by auto.
-  seq 10 12 : (={glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
-  + seq 9 11 : (={glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
-    * by wp; call (: true); auto.
+  seq 10 12 : (={glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
+  + seq 9 11 : (={glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ s{1} = FRun.s{2} /\ r{1} = FRun.r{2} /\ ={e}).
+    * wp; call (_: ={FO.h, glob AL}); 1..10: by sim.
+      by auto.
     if; 1, 3: by auto.
-    call (_ : ={arg, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
-              ==> ={res, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
+    call (_ : ={arg, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
+              ==> ={res, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
     * by sim.
     by auto.
   by skip => /> /#.
@@ -960,21 +1128,21 @@ qed.
 local module RSp = {
   proc run(l0 : int) : unit = {
     RU.upto(l0);
-    FRun(B).loop();
+    FRun(AL, B).loop();
   }
 }.
 
 local lemma loop_split (l : int) :
-  equiv [FRun(B).loop ~ RSp.run : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ arg{2} = l ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}].
+  equiv [FRun(AL, B).loop ~ RSp.run : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ arg{2} = l ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}].
 proof.
-proc*; inline FRun(B).loop RSp.run RU.upto FRun(B).loop.
+proc*; inline FRun(AL, B).loop RSp.run RU.upto FRun(AL, B).loop.
 splitwhile{1} 1 : (Fix.k < l).
-while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
-while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l01{2} = l).
-- seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l01{2} = l); 1: by call (: true); auto.
+while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
+while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l01{2} = l).
+- seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l01{2} = l); 1: by call (_: ={FO.h, glob AL}); 1..10: by sim; auto.
   if; 1, 3: by auto.
-  call (_ : ={arg, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
-            ==> ={res, glob B, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
+  call (_ : ={arg, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}
+            ==> ={res, glob B, glob AL, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
   + by sim.
   by auto.
 by auto.
@@ -987,7 +1155,7 @@ local module C1 = {
 
     pvc  <$ VC.dsetup;
     pvc0 <- pvc;
-    FRun(B).start(pvc0);
+    FRun(AL, B).start(pvc0);
     RSp.run(l0);
     CFix.l <- 0;
     out <- (witness, witness, witness, witness);
@@ -997,10 +1165,10 @@ local module C1 = {
         c0 <- (oget Fix.pre.[CFix.l]).`3;
         st <- (oget Fix.pre.[CFix.l]).`5;
         Fix.k <- CFix.l;
-        B.setState(st);
+        B(OmO, AL(OmO)).setState(st);
         FRun.s <- FAsk (FDeclare c0);
         FRun.r <- RDeclare;
-        FRun(B).loop();
+        FRun(AL, B).loop();
         if (! Fix.fl) {
           (l2, y2) <- done_of FRun.s;
           if (l2 = CFix.l /\ akey pvc0 y2.`1 y2.`2 = Fix.decl.[CFix.l]) {
@@ -1017,62 +1185,63 @@ local module C1 = {
 }.
 
 local lemma cb_c1 (l : int) :
-  equiv [ComBinding(CFix(B)).main ~ C1.main : ={glob B} /\ arg{2} = l ==> ={res, CFix.l}].
+  equiv [ComBinding(CFix(AL, B)).main ~ C1.main : ={glob B, glob AL} /\ arg{2} = l ==> ={res, CFix.l}].
 proof.
-proc; inline CFix(B).find.
-seq 4 4 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={pvc, pvc0}).
+proc; inline CFix(AL, B).find.
+seq 4 4 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={pvc, pvc0}).
 - call (loop_split l).
-  call (_ : ={glob B, arg} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
+  call (_ : ={glob B, glob AL, arg} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}); 1: by sim.
   by auto.
 by sim.
 qed.
 
 local lemma start_jd2 (f : (glob B) -> fstate) (l : int) (x : vc_pp) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
-  hoare [FRun(B).start : 1 <= l /\ pv = x ==> (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B)))) /\ Fix.pvc = x].
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+  hoare [FRun(AL, B).start : 1 <= l /\ pv = x ==> (Fix.k <= l /\ (Fix.k = l => is_ask FRun.s /\ ! Fix.fl /\ FRun.r = RDeclare /\ l \in Fix.decl /\ FRun.s = FAsk (FDeclare (oget Fix.decl.[l])) /\ exists tr0, Fix.pre.[l] = Some (Fix.pvc, l, oget Fix.decl.[l], tr0, f (glob B)))) /\ Fix.pvc = x].
 proof.
 move=> hget.
 conseq (start_jd f l hget) (_ : pv = x ==> Fix.pvc = x) => //.
 proc; seq 9 : (Fix.pvc = x).
-- by wp; call (: true); inline *; auto.
+- wp; call (_: true); 1..9: by proc true => //; proc.
+  + by proc.
+  by inline *; auto.
 if; 2: by auto.
 call (: Fix.pvc = x); 2: by auto.
 seq 2 : (Fix.pvc = x); 2: by auto.
 seq 1 : (Fix.pvc = x); 1: by auto.
 match.
 - by if; auto.
-- by wp; call (: true); auto.
-by inline *; auto.
+by wp; call (: true); auto.
 qed.
 
 local lemma loop_noop k0 fl0 s0 :
-  phoare [FRun(B).loop : ! (is_ask FRun.s /\ ! Fix.fl) /\ Fix.k = k0 /\ Fix.fl = fl0
+  phoare [FRun(AL, B).loop : ! (is_ask FRun.s /\ ! Fix.fl) /\ Fix.k = k0 /\ Fix.fl = fl0
           /\ FRun.s = s0 ==> Fix.k = k0 /\ Fix.fl = fl0 /\ FRun.s = s0] = 1%r.
 proof. by proc; rcondf 1; auto. qed.
 
 local lemma c1_g2 (f : (glob B) -> fstate) (l : int) :
   (forall (g : glob B),
-     phoare [B.getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).getState : (glob B) = g ==> (glob B) = g /\ res = f g] = 1%r) =>
   (forall (g : glob B),
-     phoare [B.setState : arg = f g ==> (glob B) = g] = 1%r) =>
+     phoare [B(OmO, AL(OmO)).setState : arg = f g ==> (glob B) = g] = 1%r) =>
   1 <= l =>
-  equiv [C1.main ~ G2.main : ={glob B} /\ arg{1} = l /\ arg{2} = l
+  equiv [C1.main ~ G2.main : ={glob B, glob AL} /\ arg{1} = l /\ arg{2} = l
          ==> (res{1} /\ CFix.l{1} = l) = res{2}].
 proof.
 move=> hget hset hl.
 proc; inline{1} RSp.run; inline{2} PreS.main.
-seq 2 2 : (={glob B} /\ pvc0{1} = pv{2} /\ pvc{1} = pvc0{1} /\ l00{2} = l /\ l0{1} = l); 1: by auto.
+seq 2 2 : (={glob B, glob AL} /\ pvc0{1} = pv{2} /\ pvc{1} = pvc0{1} /\ l00{2} = l /\ l0{1} = l); 1: by auto.
 exlim pvc0{1} => x.
-seq 3 2 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ l00{2} = l
+seq 3 2 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ l00{2} = l
            /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
-- call (_ : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{1} = l /\ l0{2} = l /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))
-            ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
-  + conseq (_ : ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={l0} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (upto_jd f l hget) _ => //.
+- call (_ : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ l0{1} = l /\ l0{2} = l /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1})))
+            ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1} /\ Fix.k{1} < l)).
+  + conseq (_ : ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ ={l0} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (upto_jd f l hget) _ => //.
     by proc; sim.
   wp.
-  call (_ : ={glob B, arg} /\ 1 <= l /\ pv{1} = x ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ Fix.pvc{1} = x).
-  + conseq (_ : ={glob B, arg} ==> ={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (start_jd2 f l x hget) _ => //.
+  call (_ : ={glob B, glob AL, arg} /\ 1 <= l /\ pv{1} = x ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h} /\ (Fix.k{1} <= l /\ (Fix.k{1} = l => is_ask FRun.s{1} /\ ! Fix.fl{1} /\ FRun.r{1} = RDeclare /\ l \in Fix.decl{1} /\ FRun.s{1} = FAsk (FDeclare (oget Fix.decl{1}.[l])) /\ exists tr0, Fix.pre{1}.[l] = Some (Fix.pvc{1}, l, oget Fix.decl{1}.[l], tr0, f (glob B){1}))) /\ Fix.pvc{1} = x).
+  + conseq (_ : ={glob B, glob AL, arg} ==> ={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}) (start_jd2 f l x hget) _ => //.
     by proc; sim.
   by auto => /> /#.
 case (Fix.k{1} = l).
@@ -1080,19 +1249,19 @@ case (Fix.k{1} = l).
   rcondt{2} 5; 1: by auto.
   inline{2} Cont.main.
   exlim (glob B){1}, Fix.pre{1}.[l], Fix.decl{1}.[l], FO.h{1} => gB pl dl h0.
-  seq 0 15 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2}).
+  seq 0 15 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2}).
   + wp; call{2} (hset gB); auto => /> &1 [ha [hfl [hr [hin [hs [tr0 hp]]]]]].
     rewrite hp /= get_set_sameE /=.
     have hd : Fix.decl{1}.[l] = Some (oget Fix.decl{1}.[l]).
     + by move: hin; rewrite domE; case: (Fix.decl{1}.[l]).
     by rewrite hs hr hfl hd /=; exists tr0.
-  seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1}) /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2}).
+  seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1}) /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2}).
   + by call (loop_eq l (oget pl) dl); skip => /> &1 &2 *.
   case (! Fix.fl{1} /\ (done_of FRun.s{1}).`1 = l
         /\ akey Fix.pvc{1} (done_of FRun.s{1}).`2.`1 (done_of FRun.s{1}).`2.`2 = Fix.decl{1}.[l]).
   + rcondt{1} 3; 1: by auto.
     rcondt{1} 4; 1: by auto => /> /#.
-    seq 9 12 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2} /\ CFix.l{1} = l /\ y1{2} = Some (l, y{1}) /\ akey Fix.pvc{1} y{1}.`1 y{1}.`2 = dl /\ out{1} = (witness, witness, witness, witness)).
+    seq 9 12 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2} /\ CFix.l{1} = l /\ y1{2} = Some (l, y{1}) /\ akey Fix.pvc{1} y{1}.`1 y{1}.`2 = dl /\ out{1} = (witness, witness, witness, witness)).
     * wp; call{2} (hset gB); call{1} (hset gB); auto => /> &1 &2.
       move=> hom hd hk hpr hna tr0 hpl hdS ho hfl hl1 hak.
       have hpre : Fix.pre{1}.[l] = Some (Fix.pvc{2}, l, oget Fix.decl{1}.[l], tr0, f gB).
@@ -1101,7 +1270,7 @@ case (Fix.k{1} = l).
       split; 1: by move: hdS; rewrite hl1.
       have hns : ! is_ask FRun.s{2} by smt().
       by rewrite /oc hns /=; move: hl1; case: (done_of FRun.s{2}).
-    seq 1 1 : (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1}) /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2} /\ CFix.l{1} = l /\ y1{2} = Some (l, y{1}) /\ akey Fix.pvc{1} y{1}.`1 y{1}.`2 = dl /\ out{1} = (witness, witness, witness, witness)).
+    seq 1 1 : (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc} /\ omega FO.h{1} = omega FO.h{2} /\ Fix.decl{1}.[l] = Fix.decl{2}.[l] /\ l <= Fix.k{1} /\ Fix.pre{1}.[l] = Some (oget pl) /\ Fix.decl{1}.[l] = dl /\ ! (is_ask FRun.s{1} /\ ! Fix.fl{1}) /\ pvc{1} = Fix.pvc{1} /\ pvc0{1} = Fix.pvc{1} /\ FO.h{1} = h0 /\ (exists tr0, pl = Some (Fix.pvc{1}, l, oget dl, tr0, f gB)) /\ dl = Some (oget dl) /\ sg{2} = (f gB, omega h0, Fix.pvc{1}, l, oget dl) /\ sg{2} = oget o{2} /\ CFix.l{1} = l /\ y1{2} = Some (l, y{1}) /\ akey Fix.pvc{1} y{1}.`1 y{1}.`2 = dl /\ out{1} = (witness, witness, witness, witness)).
     * by call (loop_eq l (oget pl) dl); skip => /> &1 &2 *.
     auto => /> &1 &2 hom hd hk hpr hna tr0 hpl hdS ho hcl hak.
     rewrite -ho /ev2 /gdiff /gl /vl /= hcl /=.
@@ -1159,33 +1328,33 @@ qed.
 
 local lemma cb_sum &m :
   bigi predT (fun l => Pr[G2.main(l) @ &m : res]) 1 (qdec + 1)
-  <= Pr[ComBinding(CFix(B)).main() @ &m : res].
+  <= Pr[ComBinding(CFix(AL, B)).main() @ &m : res].
 proof.
 have [f [hget [hset _]]] := B_rew.
 have hsum : forall n, 0 <= n =>
-  Pr[ComBinding(CFix(B)).main() @ &m : res /\ 1 <= CFix.l <= n]
-  = bigi predT (fun l => Pr[ComBinding(CFix(B)).main() @ &m : res /\ CFix.l = l]) 1 (n + 1).
+  Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ 1 <= CFix.l <= n]
+  = bigi predT (fun l => Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ CFix.l = l]) 1 (n + 1).
 - elim => [|n hn ih].
   + rewrite big_geq //.
-    have -> : Pr[ComBinding(CFix(B)).main() @ &m : res /\ 1 <= CFix.l <= 0]
-              = Pr[ComBinding(CFix(B)).main() @ &m : false] by rewrite Pr[mu_eq] /#.
+    have -> : Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ 1 <= CFix.l <= 0]
+              = Pr[ComBinding(CFix(AL, B)).main() @ &m : false] by rewrite Pr[mu_eq] /#.
     by rewrite Pr[mu_false].
   rewrite big_int_recr 1:/# /= -ih.
   rewrite Pr[mu_split (CFix.l = n + 1)].
-  have -> : Pr[ComBinding(CFix(B)).main() @ &m : (res /\ 1 <= CFix.l <= n + 1) /\ CFix.l = n + 1]
-            = Pr[ComBinding(CFix(B)).main() @ &m : res /\ CFix.l = n + 1]
+  have -> : Pr[ComBinding(CFix(AL, B)).main() @ &m : (res /\ 1 <= CFix.l <= n + 1) /\ CFix.l = n + 1]
+            = Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ CFix.l = n + 1]
     by rewrite Pr[mu_eq] /#.
-  have -> : Pr[ComBinding(CFix(B)).main() @ &m : (res /\ 1 <= CFix.l <= n + 1) /\ CFix.l <> n + 1]
-            = Pr[ComBinding(CFix(B)).main() @ &m : res /\ 1 <= CFix.l <= n]
+  have -> : Pr[ComBinding(CFix(AL, B)).main() @ &m : (res /\ 1 <= CFix.l <= n + 1) /\ CFix.l <> n + 1]
+            = Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ 1 <= CFix.l <= n]
     by rewrite Pr[mu_eq] /#.
   by ring.
 case (0 <= qdec) => hq; last first.
 - by rewrite big_geq 1:/#; smt(mu_bounded).
-apply (ler_trans Pr[ComBinding(CFix(B)).main() @ &m : res /\ 1 <= CFix.l <= qdec]); last first.
+apply (ler_trans Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ 1 <= CFix.l <= qdec]); last first.
 - by rewrite Pr[mu_sub].
 rewrite (hsum qdec hq) ler_eqVlt; left.
 apply eq_big_int => l [hl _] /=.
-have -> : Pr[ComBinding(CFix(B)).main() @ &m : res /\ CFix.l = l]
+have -> : Pr[ComBinding(CFix(AL, B)).main() @ &m : res /\ CFix.l = l]
           = Pr[C1.main(l) @ &m : res /\ CFix.l = l].
 - by byequiv (cb_c1 l).
 by rewrite eq_sym; byequiv (c1_g2 f l hget hset hl) => /#.
@@ -1202,25 +1371,36 @@ pose reach := fun (sg : fsig) => exists (g : glob B), sg.`1 = f g.
 pose dc := fun (sg : fsig) => DCr (glob Cont){m} sg.
 (* The continuation does not depend on the memory it starts from.      *)
 have hind : forall sg &1 &2 (P : (int * fopen) option -> bool), reach sg =>
+            (glob AL){1} = (glob AL){2} =>
             Pr[Cont.main(sg) @ &1 : P res] = Pr[Cont.main(sg) @ &2 : P res].
-- move=> sg &1 &2 P [g hg]; byequiv (_ : ={arg} /\ arg{1} = sg ==> ={res}) => //.
-  proc; inline FRun(B).loop.
-  while (={glob B, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
+- move=> sg &1 &2 P [g hg] hal.
+  byequiv (_ : ={arg, glob AL} /\ arg{1} = sg ==> ={res}) => //.
+  proc; inline FRun(AL, B).loop.
+  while (={glob B, glob AL, FRun.s, FRun.r, Fix.fl, Fix.k, Fix.pvc, Fix.decl, Fix.pre, Fix.tr, FO.h}).
   + by sim.
   wp; call{2} (hset g); call{1} (hset g); auto => />.
 have hcont : forall sg,
-  equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = dc sg /\ reach sg ==> ={res}].
-- move=> sg; bypr (res{1}) (res{2}) => // &1 &2 a [-> [-> hr]].
-  rewrite (hind sg &1 &m (fun r => r = a) hr) -(hDC &m (fun r => r = a) sg).
+  equiv [Cont.main ~ SC.main : arg{1} = sg /\ arg{2} = dc sg /\ reach sg
+         /\ (glob AL){1} = (glob AL){m} ==> ={res} /\ (glob AL){1} = (glob AL){m}].
+- move=> sg.
+  conseq (_ : arg{1} = sg /\ arg{2} = dc sg /\ reach sg /\ (glob AL){1} = (glob AL){m}
+              ==> ={res}) (al_cont (glob AL){m}) _ => //.
+  bypr (res{1}) (res{2}) => // &1 &2 a [h1 [h2 [hr hal]]].
+  rewrite h1 h2 (hind sg &1 &m (fun r => r = a) hr hal) -(hDC &m (fun r => r = a) sg).
   by byphoare (_ : arg = dc sg ==> _) => //; proc; rnd; skip.
 have hpre : forall l,
   equiv [PreS.main ~ SP.main : arg{1} = l /\ arg{2} = DPr (glob PreS){m} l
          /\ (glob PreS){1} = (glob PreS){m}
-         ==> ={res} /\ (res{1} <> None => reach (oget res{1}))].
+         ==> ={res} /\ (res{1} <> None => reach (oget res{1})) /\ (glob AL){1} = (glob AL){m}].
 - move=> l.
   conseq (_ : arg{1} = l /\ arg{2} = DPr (glob PreS){m} l
-              /\ (glob PreS){1} = (glob PreS){m} ==> ={res}) (pre_reach f hget) _.
-  + by move=> &1 &2 _ rL rR [-> [h _]] /=; rewrite /reach.
+              /\ (glob PreS){1} = (glob PreS){m} ==> ={res})
+         (_ : (glob AL) = (glob AL){m} ==> (res <> None => exists (g : glob B), (oget res).`1 = f g)
+              /\ (glob AL) = (glob AL){m}) _.
+  + move=> &1 &2 hp; split=> //; split=> //.
+    by move: hp => [_ [_ hg]]; move: hg => /> *.
+  + by move=> &1 &2 hp rL rR gL [-> [[h ->] _]] /=; rewrite /reach.
+  + by conseq (pre_reach f hget) (al_pres (glob AL){m}).
   bypr (res{1}) (res{2}) => // &1 &2 a [-> [-> hg]].
   have -> : Pr[PreS.main(l) @ &1 : res = a] = Pr[PreS.main(l) @ &m : res = a].
   + by byequiv (_ : ={arg, glob PreS} ==> ={res}) => //; sim.
@@ -1261,8 +1441,8 @@ qed.
 lemma fixing &m :
   0 <= qdec =>
   exists (e : fenv -> fpre -> fopen option),
-    Pr[Fix(B).main(e) @ &m : res]
-    <= RealExp.sqrt (qdec%r * Pr[ComBinding(CFix(B)).main() @ &m : res]).
+    Pr[Fix(AL, B).main(e) @ &m : res]
+    <= RealExp.sqrt (qdec%r * Pr[ComBinding(CFix(AL, B)).main() @ &m : res]).
 proof.
 move=> hq.
 have [e0 [he0 h12]] := g12 &m.
