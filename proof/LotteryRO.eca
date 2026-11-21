@@ -1,14 +1,14 @@
 (* ==================================================================== *)
-(* Appendix D: lottery games and random-oracle bounds.                  *)
+(* [app:lottery-games]: lottery games and random-oracle bounds.         *)
 (*                                                                      *)
-(* Commitment fixing (Definition D.3) for the aggregate key as a        *)
+(* Commitment fixing ([def:com-fixing]) for the aggregate key as a      *)
 (* commitment, Com(ppVC, VK, w) = STMS.AKey(VK, w), Com.Setup =         *)
 (* VC.Setup, in the oracle model of the construction: the declared      *)
 (* family O is the component oracle FO.h, sampled with the setup        *)
-(* randomness independently of the adversary's randomness.  The        *)
-(* declared family O is Omega, the non-lottery part of FO.h; the       *)
-(* lottery oracle H is not part of O or env (the adversary simulates   *)
-(* it with SAMPLE).  So env = (Omega, ppVC).                            *)
+(* randomness independently of the adversary's randomness.  The         *)
+(* declared family O is Omega, the non-lottery part of FO.h; the        *)
+(* lottery oracle H is not part of O or env (the adversary simulates it *)
+(* with SAMPLE).  So env = (Omega, ppVC).                               *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr DBool DInterval StdRing StdOrder StdBigop.
 import RField RealOrder Bigreal BRA.
@@ -152,7 +152,7 @@ module Fix (B : Adv_Fix) = {
 }.
 
 (* ==================================================================== *)
-(* Lemma D.3: fixing from binding.                                      *)
+(* [lem:fixing-from-binding]: fixing from binding.                      *)
 (* ==================================================================== *)
 
 (* The run of B in Game Fix, in stages: start (setup and first query)  *)
@@ -187,11 +187,12 @@ module FRun (B : Adv_Fix) = {
   }
 }.
 
-(* The binding adversary C (proof of Lemma D.3).  It samples the        *)
-(* oracle and runs B as Game Fix does, saving pre[k] at each           *)
-(* declaration.  When B submits a valid opening y to declaration l, C   *)
-(* restores the saved state of declaration l and runs one continuation *)
-(* with fresh randomness; a second valid opening y' to l gives (y, y'). *)
+(* The binding adversary C (proof of [lem:fixing-from-binding]).  It    *)
+(* samples the oracle and runs B as Game Fix does, saving pre[k] at     *)
+(* each declaration.  When B submits a valid opening y to declaration   *)
+(* l, C restores the saved state of declaration l and runs one          *)
+(* continuation with fresh randomness; a second valid opening y' to l   *)
+(* gives (y, y').                                                       *)
 module CFix (B : Adv_Fix) = {
   var l : int                         (* index of the first submission  *)
 
@@ -228,7 +229,7 @@ module CFix (B : Adv_Fix) = {
 op qdec : int.
 
 (* -------------------------------------------------------------------- *)
-(* Proof of Lemma D.3                                                   *)
+(* Proof of [lem:fixing-from-binding]                                   *)
 (* -------------------------------------------------------------------- *)
 
 (* The state at a declaration, as the continuation needs it: B's saved  *)

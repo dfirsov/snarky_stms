@@ -1,6 +1,6 @@
 (* ==================================================================== *)
 (* Stake-based threshold multisignatures: syntax and adaptive games     *)
-(* (paper: Section 3, Appendix C.2).                                    *)
+(* (paper: [sec:stms-model], [app:stms-model-details]).                 *)
 (*                                                                      *)
 (* STMS = (Setup, KGen, vkCheck, Msp, AKey, ACheck, Sig, ASig, AVer).   *)
 (* Registry positions are one-based, i in [1..N].  A registry is an     *)
@@ -39,9 +39,13 @@ op n    : int.
 op t    : int.
 op nmax : int.
 
+(* Public bound W_max on the total stake.                               *)
+op wmax : int.
+
 axiom ge1_t     : 1 <= t.
 axiom t_le_n    : t <= n.
 axiom ge1_nmax  : 1 <= nmax.
+axiom ge1_wmax  : 1 <= wmax.
 
 op alpha : real.
 op beta_ : real.
@@ -69,7 +73,7 @@ module type Oracle = {
 }.
 
 (* -------------------------------------------------------------------- *)
-(* Scheme syntax (Section 3.1).                                         *)
+(* Scheme syntax ([sec:stms-model]).                                    *)
 module type Scheme (RO : Oracle) = {
   proc setup() : pp
   proc kgen(pp : pp) : sk * vk
@@ -144,7 +148,7 @@ module STMSO (S : Scheme) (RO : Oracle) = {
   proc setw(w : int list) : bool = {
     var ok;
 
-    ok <- size w <= nmax /\ 0 < sumz w /\ all (fun x => 0 <= x) w;
+    ok <- size w <= nmax /\ 0 < sumz w <= wmax /\ all (fun x => 0 <= x) w;
     if (ok) {
       ws <- w;
       nn <- size w;
@@ -240,7 +244,7 @@ module type Adv_AvkCorr (RO : Oracle) (O : GOracles) = {
 (* Finalizers.                                                          *)
 (* ==================================================================== *)
 
-(* alpha-UF-CMA (Definition 3.2).  The counted set U consists of the    *)
+(* alpha-UF-CMA ([def:stms-uf-cma]).  The counted set U consists of the *)
 (* corrupted positions, the positions holding a substituted key, and    *)
 (* the positions that signed the final topic under the final registry.  *)
 module UF (S : Scheme) (RO : Oracle_i) (A : Adv_UF) = {
@@ -269,8 +273,8 @@ module UF (S : Scheme) (RO : Oracle_i) (A : Adv_UF) = {
   }
 }.
 
-(* AVK-CORR (Definition C.1, aggregate-key correctness).  One entry     *)
-(* accepted by vkCheck suffices.                                        *)
+(* AVK-CORR ([def:stms-avk-correctness], aggregate-key correctness).    *)
+(* One entry accepted by vkCheck suffices.                              *)
 module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
   proc main() : bool = {
     var w, ok, vks, i, c, a, b;
@@ -306,11 +310,11 @@ module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
   }
 }.
 
-(* beta-AGG-CORR (Definition 3.1, aggregate-signature correctness).     *)
-(* T: unexposed honest participants, i.e. positions of P in H that      *)
-(* appear in the final registry with the generated key and have not     *)
-(* signed the final topic under the final registry.  Their rows are     *)
-(* replaced by fresh complete responses before aggregation.             *)
+(* beta-AGG-CORR ([def:stms-correctness], aggregate-signature           *)
+(* correctness). T: unexposed honest participants, i.e. positions of P  *)
+(* in H that appear in the final registry with the generated key and    *)
+(* have not signed the final topic under the final registry.  Their     *)
+(* rows are replaced by fresh complete responses before aggregation.    *)
 module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
   proc main() : bool = {
     var w, ok, vks, a, m, p, sigma, tt, l, i, rw, tau, b;
@@ -349,7 +353,7 @@ module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
 }.
 
 (* -------------------------------------------------------------------- *)
-(* AVK-CR (Definition C.2, aggregate-key collision resistance): a       *)
+(* AVK-CR ([def:stms-avk-cr], aggregate-key collision resistance): a    *)
 (* public game, without stateful oracles.                               *)
 module type Adv_AvkCR (RO : Oracle) = {
   proc find(pp : pp) : avk * vk option list * int list

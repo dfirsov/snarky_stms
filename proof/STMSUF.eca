@@ -1,13 +1,14 @@
 (* ==================================================================== *)
-(* Theorem C.1 (iii): aggregate-signature unforgeability of             *)
-(* STMS[MS, Hash, VC, PS].                                              *)
+(* [thm:stms-modular-security] (iii): aggregate-signature               *)
+(* unforgeability of STMS[MS, Hash, VC, PS].                            *)
 (*                                                                      *)
 (* Oracle model.  The component oracle is a fixed function h, drawn     *)
-(* once at initialization from an arbitrary distribution dh (App. B.1:  *)
-(* "a fixed setup output or random-oracle table is held fixed           *)
-(* throughout the run"; App. B.2: lazy sampling is the same as picking  *)
-(* the whole function).  dh is arbitrary: a Dirac distribution gives    *)
-(* the standard model, the uniform one the random-oracle model.         *)
+(* once at initialization from an arbitrary distribution dh             *)
+(* ([sec:basic-conventions]: "a fixed setup output or random-oracle     *)
+(* table is held fixed throughout the run"; [sec:random-oracle-model]:  *)
+(* lazy sampling is the same as picking the whole function).  dh is     *)
+(* arbitrary: a Dirac distribution gives the standard model, the        *)
+(* uniform one the random-oracle model.                                 *)
 (*                                                                      *)
 (* Determinism (Step 0).  "Deterministic for fixed parameters and       *)
 (* oracle" is stated as: the procedure computes an operator of h and    *)
@@ -52,11 +53,11 @@ op listver_f h pms (m : ms_msg) (l : (vk * sig) list) =
 
 (* Eligible(pp, avk, m, gamma).                                         *)
 op lot_in (pms : ms_pp) (m : msg) (g : share) =
-  enc_lot g.`s_vk (enc_top m.`1) g.`s_idx (oget (MS.proj pms g.`s_stop)).
+  enc_lot (enc_top m.`1) g.`s_idx (oget (MS.proj pms g.`s_stop)).
 
 op elig_f h (p : rpp) (a : avk) (m : msg) (g : share) =
      g.`s_pos <= a.`2
-  /\ VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_w, g.`s_th) g.`s_open
+  /\ VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_th) g.`s_open
   /\ MS.proj p.`1 g.`s_stop <> None
   /\ lot_in p.`1 m g <> None
   /\ eval_f h p.`2 (oget (lot_in p.`1 m g)) < g.`s_th.
@@ -86,7 +87,7 @@ op ind_f h pms (m : msg) (z : share list) =
 
 (* Every extracted opening agrees with the final registry (Cons_open).  *)
 op cons_open (vks : vk option list) (ws : int list) (z : share list) =
-  all (fun g => (Some g.`s_vk, g.`s_w, g.`s_th) =
+  all (fun g => (Some g.`s_vk, g.`s_th) =
                 nth witness (registry vks ws) (g.`s_pos - 1)) z.
 
 (* Every past signing registry with key avk is the final one (Cons_reg).*)
@@ -153,7 +154,7 @@ qed.
 
 (* The first share whose opening disagrees with the registry.           *)
 op bad_pred (vks : vk option list) (ws : int list) (g : share) =
-  (Some g.`s_vk, g.`s_w, g.`s_th) <> nth witness (registry vks ws) (g.`s_pos - 1).
+  (Some g.`s_vk, g.`s_th) <> nth witness (registry vks ws) (g.`s_pos - 1).
 
 op bad_share (vks : vk option list) (ws : int list) (z : share list) =
   nth witness z (find (bad_pred vks ws) z).
@@ -163,7 +164,7 @@ op bvc_out (pvc : vc_pp) (vks : vk option list) (ws : int list) (a : avk)
            (z : share list) =
   let g  = bad_share vks ws z in
   let ca = oget (reg_commit pvc vks ws) in
-  (a.`1, g.`s_pos, (Some g.`s_vk, g.`s_w, g.`s_th), g.`s_open,
+  (a.`1, g.`s_pos, (Some g.`s_vk, g.`s_th), g.`s_open,
    nth witness (registry vks ws) (g.`s_pos - 1),
    oget (VC.vopen pvc ca.`1 ca.`2 g.`s_pos)).
 
@@ -404,7 +405,7 @@ module BBatch (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
 (* B_MS: plays AGG-UF.  STMS signing is simulated with the SIGN oracle  *)
 (* of the MS game; key generation and corruption are forwarded.         *)
 
-(* STMS.Sig (lines 13-26) with the topic- and body-signing calls        *)
+(* STMS.Sig () with the topic- and body-signing calls                   *)
 (* replaced by SIGN(i, <m.top>_T) and SIGN(i, <m>_B).                   *)
 module SigF (H : LH.Scheme) (O : MS.Oracle) (MO : MS.GOracles) = {
   proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
@@ -423,7 +424,7 @@ module SigF (H : LH.Scheme) (O : MS.Oracle) (MO : MS.GOracles) = {
         o    <@ MO.sign(i, enc_top m.`1);
         stop <- oget o;
         zf   <- MS.proj pms stop;
-        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        l    <- if zf = None then None else enc_lot (enc_top m.`1) j (oget zf);
         if (l <> None) {
           v <@ H(PS.Traced(O)).eval(k, oget l);
           if (v < thi) {
@@ -431,7 +432,7 @@ module SigF (H : LH.Scheme) (O : MS.Oracle) (MO : MS.GOracles) = {
             if (p <> None) {
               o  <@ MO.sign(i, enc_full m);
               sb <- oget o;
-              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_th = thi;
                             s_open = oget p; s_stop = stop; s_sig = sb |};
             }
           }
@@ -562,7 +563,7 @@ qed.
 lemma registry_nth vks ws i :
   size ws = size vks => 0 <= i < size vks =>
   nth witness (registry vks ws) i
-  = (nth None vks i, nth 0 ws i, theta (nth 0 ws i) (wtotal ws)).
+  = (nth None vks i, theta (nth 0 ws i) (wtotal ws)).
 proof.
 move=> hs hi; rewrite /registry (nth_map (None, 0)) ?size_zip 1:/# /=.
 by rewrite nth_zip 1:/#.
@@ -613,7 +614,7 @@ case: (valid_stakes vks ws) => hvs //.
 case _: (VC.commit p.`3 (registry vks ws)) => // ca hca /= ha hcreg.
 have hpa : g.`s_pos <= size vks by move: hpos; rewrite -ha.
 have hvsz : size ws = size vks by move: hvs; rewrite /valid_stakes.
-have := hco; move/allP => /(_ g hgz); rewrite /= registry_nth // 1:/# => -[#] hvk _ _.
+have := hco; move/allP => /(_ g hgz); rewrite /= registry_nth // 1:/# => -[#] hvk _.
 move: hgn; rewrite hcu !in_fsetU !negb_or => -[#] hnc' hns hnsg.
 have hvkm : vkm.[g.`s_pos] = Some g.`s_vk.
 - move: hns; rewrite /STMS.substituted mem_oflist mem_filter mem_range /STMS.nth1.
@@ -701,8 +702,8 @@ lemma counted_win h (p : rpp) vks a m zo cu sg ws nn ww ext creg copen ind cnt
            s.`2 \in cuU /\ STMS.nth1 vks s.`2 <> None
         /\ ver_f h p.`1 k0 x s.`3
         /\ MS.proj p.`1 s.`3 <> None
-        /\ enc_lot k0 x s.`1 (oget (MS.proj p.`1 s.`3)) <> None
-        /\ eval_f h p.`2 (oget (enc_lot k0 x s.`1 (oget (MS.proj p.`1 s.`3))))
+        /\ enc_lot x s.`1 (oget (MS.proj p.`1 s.`3)) <> None
+        /\ eval_f h p.`2 (oget (enc_lot x s.`1 (oget (MS.proj p.`1 s.`3))))
            < theta (nth 0 ws (s.`2 - 1)) ww).
 proof.
 rewrite /sim_post => -[#] hsz _ hac hww hmd -> -> -> -> -> hcu hst hws hsg hdown.
@@ -737,7 +738,7 @@ split; 1: by rewrite /slots sorted_map.
 split.
 - apply/allP => s0 /mapP [g [hg ->]] /=.
   move/allP: hall => /(_ g hg); rewrite /elig_f /lot_in => -[#] _ _ _ hl _.
-  exact: (enc_lot_idx _ _ _ _ hl).
+  exact: (enc_lot_idx _ _ _ hl).
 move=> k hk.
 have hkz : 0 <= k < size z by rewrite hszt.
 rewrite /slots (nth_map witness) //=.
@@ -746,7 +747,7 @@ have hg : g \in z by apply mem_nth.
 move/allP: hall => /(_ g hg); rewrite /elig_f /lot_in => -[#] hpos hver hpr hl hev.
 have [hp1 _] := VC.verify_pos _ _ _ _ _ hver.
 have hpa : g.`s_pos <= size vks by move: hpos; rewrite -ha.
-move/allP: hco => /(_ g hg); rewrite /= registry_nth // 1:/# => -[#] hvk hw hth.
+move/allP: hco => /(_ g hg); rewrite /= registry_nth // 1:/# => -[#] hvk hth.
 have hvk1 : STMS.nth1 vks g.`s_pos = Some g.`s_vk by rewrite /STMS.nth1 -hvk.
 move/allP: hind => /(_ g hg) /= [hvt _].
 rewrite hvk1 /= hvt hpr hl /= hwt -hth hev /=.
@@ -763,8 +764,8 @@ op ug_slot h (pms : ms_pp) (hk : hk) (ws : int list) (ww : int) (cu : int fset)
      s.`2 \in cu /\ STMS.nth1 vks s.`2 <> None
   /\ ver_f h pms k0 x s.`3
   /\ MS.proj pms s.`3 <> None
-  /\ enc_lot k0 x s.`1 (oget (MS.proj pms s.`3)) <> None
-  /\ eval_f h hk (oget (enc_lot k0 x s.`1 (oget (MS.proj pms s.`3))))
+  /\ enc_lot x s.`1 (oget (MS.proj pms s.`3)) <> None
+  /\ eval_f h hk (oget (enc_lot x s.`1 (oget (MS.proj pms s.`3))))
      < theta (nth 0 ws (s.`2 - 1)) ww.
 
 op ug_ok h (pms : ms_pp) (hk : hk) (pvc : vc_pp) (ws : int list) (ww nn : int)
@@ -837,7 +838,7 @@ module SigU (H : LH.Scheme) (O : MS.Oracle) (UO : UGOracles) = {
         o    <@ UO.reveal(i, enc_top m.`1);
         stop <- oget o;
         zf   <- MS.proj pms stop;
-        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        l    <- if zf = None then None else enc_lot (enc_top m.`1) j (oget zf);
         if (l <> None) {
           v <@ H(PS.Traced(O)).eval(k, oget l);
           if (v < thi) {
@@ -845,7 +846,7 @@ module SigU (H : LH.Scheme) (O : MS.Oracle) (UO : UGOracles) = {
             if (p <> None) {
               o  <@ UO.reveal(i, enc_full m);
               sb <- oget o;
-              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_th = thi;
                             s_open = oget p; s_stop = stop; s_sig = sb |};
             }
           }
@@ -1007,10 +1008,10 @@ declare axiom eval_det k x (g : glob H) :
   phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
           ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r.
 
-(* The augmented setup simulates the honest setup (Definition B.14):    *)
-(* same public parameters, same component states, same oracle.  The    *)
-(* honest setup leaves the state of P as setup_plus does (it does not   *)
-(* touch it).                                                           *)
+(* The augmented setup simulates the honest setup                       *)
+(* ([def:ps-knowledge-soundness]): same public parameters, same         *)
+(* component states, same oracle.  The honest setup leaves the state of *)
+(* P as setup_plus does (it does not touch it).                         *)
 declare axiom setup_plus_sim :
   equiv [P(RS(MSc, H, FO), FO).setup ~ X(PS.Traced(FO)).setup_plus :
          ={arg, glob FO, glob P, glob MSc, glob H}
@@ -1215,7 +1216,8 @@ proof. by conseq rs_eval_ll (rs_eval_h p0 x0 z0 gm gh). qed.
 (* -------------------------------------------------------------------- *)
 (* The analysis game: the unforgeability game with every party on the   *)
 (* traced oracle and the augmented PS setup, followed by extraction and *)
-(* the terminal events of the proof of Theorem C.1(iii).                *)
+(* the terminal events of the proof of                                  *)
+(* [thm:stms-modular-security](iii).                                    *)
 local module G = {
   proc main() : bool = {
     var q, w, ok, z;
@@ -2096,7 +2098,7 @@ qed.
 (* -------------------------------------------------------------------- *)
 (* Hop G5': shares at counted positions, by UnGrind.                    *)
 
-(* STMS.Sig with the MS signing calls forwarded to i0 \in MS.signed_on UGO.rvld{2} (enc_top tp0)EAL.  The topic   *)
+(* STMS.Sig with the MS signing calls forwarded to REVEAL.  The topic  *)
 (* is revealed whenever the registry has the topic's aggregate key.     *)
 local lemma SigU_eq i0 tp0 vks0 pvc0 ws0 :
   equiv [STMSc(MSc, H, P, PS.Traced(FO)).sig ~ SigU(H, FO, UGO(MSc, FO)).sig :
@@ -2352,7 +2354,7 @@ seq 4 4 : (={glob A, glob MSc, glob H, glob P, glob X, glob GV, glob FO, PS.Trac
            /\ GV.p{2} = (UGO.pms{2}, UGO.hk{2}, UGO.pvc{2})
            /\ q{1} = GV2.q{2} /\ STMS.STMSO.pp{2} = (GV.p{2}, GV2.q{2})
            /\ w{1} = w0{2} /\ ok{1} = ok0{2}
-           /\ ok{1} = (size w{1} <= nmax /\ 0 < sumz w{1} /\ all (fun x => 0 <= x) w{1})
+           /\ ok{1} = (size w{1} <= nmax /\ 0 < sumz w{1} <= wmax /\ all (fun x => 0 <= x) w{1})
            /\ (ok{1} => STMS.STMSO.ws{1} = w{1} /\ STMS.STMSO.nn{1} = size w{1}
                         /\ STMS.STMSO.ww{1} = sumz w{1})).
 - inline STMS.STMSO(STMSc(MSc, H, P), PS.Traced(FO)).setw.
@@ -2545,7 +2547,7 @@ exact: G1_ungrind.
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* Theorem C.1 (iii).                                                   *)
+(* [thm:stms-modular-security] (iii).                                   *)
 lemma stms_uf &m :
   VC.perfectly_correct =>
   Pr[STMS.UF(STMSc(MSc, H, P), FO, A).main() @ &m : res]

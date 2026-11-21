@@ -1,5 +1,5 @@
 (* ==================================================================== *)
-(* Hashing schemes (paper: Appendix B.3).                               *)
+(* Hashing schemes (paper: [sec:hashing-schemes]).                      *)
 (*                                                                      *)
 (* Hash = (Gen, Eval).  Gen outputs a public key; Eval is deterministic *)
 (* and total on the domain.  The domain D and range R are types here;   *)
@@ -30,7 +30,7 @@ module type Scheme (RO : Oracle) = {
 }.
 
 (* -------------------------------------------------------------------- *)
-(* Collision resistance (Definition B.1).                               *)
+(* Collision resistance ([def:hash-collision-resistance]).              *)
 module type Adv_CR (RO : Oracle) = {
   proc find(k : hk) : dom * dom
 }.

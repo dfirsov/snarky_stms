@@ -1,12 +1,13 @@
 (* ==================================================================== *)
-(* Projected multisignature schemes (paper: Section 2, Appendix B.4).    *)
+(* Projected multisignature schemes (paper:                             *)
+(* [sec:preliminaries-overview], [sec:ms-component]).                   *)
 (*                                                                      *)
 (* A multisignature scheme                                              *)
 (*   MS = (Setup, Gen, Check, Msp, Sig, Ver, AKey, ASig, AVer)          *)
 (* extended with a deterministic projection Proj.  All algorithms may   *)
-(* query the component random oracle RO (declared oracle model, App.    *)
-(* B.2).  Msp and Proj are oracle-free in every realization of the      *)
-(* paper (Schnorr, List-Schnorr, BLS-PoP, List-BLS), so we model them   *)
+(* query the component random oracle RO (declared oracle model,         *)
+(* [sec:random-oracle-model]).  Msp and Proj are oracle-free in every   *)
+(* realization of the paper (Schnorr, List-BLS), so we model them       *)
 (* as operators.                                                        *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap.
@@ -22,7 +23,8 @@ type apk.    (* aggregate keys                                          *)
 type asig.   (* aggregate signatures                                    *)
 type proj.   (* signature projections (D_Proj)                          *)
 
-(* Random-oracle interface shared by all components (App. B.2).         *)
+(* Random-oracle interface shared by all components                     *)
+(* ([sec:random-oracle-model]).                                         *)
 type in_t, out_t.
 
 (* -------------------------------------------------------------------- *)
@@ -61,9 +63,10 @@ module type Scheme (RO : Oracle) = {
   proc aver(pp : pp, avk : apk, m : msg, t : asig) : bool
 }.
 
-(* Aggregate verification of a nonempty ordered list (App. B.4,        *)
-(* "Aggregation inside a proof relation"): AKey and ASig on the same    *)
-(* list, then AVer.  Failure of either aggregation call rejects.        *)
+(* Aggregate verification of a nonempty ordered list                    *)
+(* ([sec:ms-component], "Aggregation inside a proof relation"): AKey    *)
+(* and ASig on the same list, then AVer.  Failure of either aggregation *)
+(* call rejects.                                                        *)
 module ListVer (S : Scheme) (RO : Oracle) = {
   proc run(pp : pp, m : msg, l : (pk * sig) list) : bool = {
     var avk, tau, b;
@@ -185,7 +188,7 @@ module type Adv_ProjUnique (RO : Oracle) (O : GOracles) = {
 (* Finalizers.  Each game is "F o MS" for one finalizer F.              *)
 (* ==================================================================== *)
 
-(* SIG-CORR (Definition B.2, individual correctness).                   *)
+(* SIG-CORR ([def:ms-correctness], individual correctness).             *)
 module SigCorr (S : Scheme) (RO : Oracle_i) (A : Adv_HM) = {
   proc main() : bool = {
     var i, m, s, b;
@@ -203,7 +206,7 @@ module SigCorr (S : Scheme) (RO : Oracle_i) (A : Adv_HM) = {
   }
 }.
 
-(* AGG-CORR (Definition B.2, aggregate correctness).                    *)
+(* AGG-CORR ([def:ms-correctness], aggregate correctness).              *)
 module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
   proc main() : bool = {
     var m, vks, ss, ok, b, i;
@@ -230,7 +233,7 @@ module AggCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AggCorr) = {
   }
 }.
 
-(* AVK-CORR (Definition B.3, MS aggregate-key correctness).             *)
+(* AVK-CORR ([def:ms-avk-correctness], MS aggregate-key correctness).   *)
 module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
   proc main() : bool = {
     var vks, ok, b, i, avk;
@@ -257,8 +260,8 @@ module AvkCorr (S : Scheme) (RO : Oracle_i) (A : Adv_AvkCorr) = {
   }
 }.
 
-(* BATCH (Definition B.4, batch-verification soundness).  The aggregate *)
-(* verification of the finalizer is the designated test.                *)
+(* BATCH ([def:ms-batch-soundness], batch-verification soundness).  The *)
+(* aggregate verification of the finalizer is the designated test.      *)
 module Batch (S : Scheme) (RO : Oracle_i) (A : Adv_Batch) = {
   proc main() : bool = {
     var m, l, bad, b, i;
@@ -282,7 +285,7 @@ module Batch (S : Scheme) (RO : Oracle_i) (A : Adv_Batch) = {
   }
 }.
 
-(* INDV-UF (Definition B.5, individual unforgeability).                 *)
+(* INDV-UF ([def:ms-ind-uf], individual unforgeability).                *)
 module IndvUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
   proc main() : bool = {
     var i, m, s, b;
@@ -298,7 +301,7 @@ module IndvUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
   }
 }.
 
-(* PROJ-UF (Definition B.6, projection unforgeability).                 *)
+(* PROJ-UF ([def:ms-f-uf], projection unforgeability).                 *)
 module ProjUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
   proc main() : bool = {
     var i, m, s, sf, b;
@@ -316,7 +319,7 @@ module ProjUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
   }
 }.
 
-(* AGG-UF (Definition B.7, aggregate unforgeability).  Some listed key *)
+(* AGG-UF ([def:ms-agg-uf], aggregate unforgeability).  Some listed key *)
 (* is the stored key of an honest handle that never signed m.           *)
 module AggUF (S : Scheme) (RO : Oracle_i) (A : Adv_AggUF) = {
   proc main() : bool = {
@@ -338,7 +341,7 @@ module AggUF (S : Scheme) (RO : Oracle_i) (A : Adv_AggUF) = {
   }
 }.
 
-(* PROJ-UNIQUE (Definition B.8, projection uniqueness).                 *)
+(* PROJ-UNIQUE ([def:ms-f-unique], projection uniqueness).              *)
 module ProjUnique (S : Scheme) (RO : Oracle_i) (A : Adv_ProjUnique) = {
   proc main() : bool = {
     var vk, m, s0, s1, b0, b1, b;
@@ -356,7 +359,7 @@ module ProjUnique (S : Scheme) (RO : Oracle_i) (A : Adv_ProjUnique) = {
   }
 }.
 
-(* PROJ-PRED (Definition B.9, projection unpredictability).             *)
+(* PROJ-PRED ([def:ms-f-pred], projection unpredictability).            *)
 module ProjPred (S : Scheme) (RO : Oracle_i) (A : Adv_HMP) = {
   proc main() : bool = {
     var i, m, sf, s, b;
@@ -373,6 +376,7 @@ module ProjPred (S : Scheme) (RO : Oracle_i) (A : Adv_HMP) = {
   }
 }.
 
-(* Projection canonicity (Definition D.4) is relative to a function val *)
-(* of the random oracles; it is only used by the random-oracle lottery  *)
-(* bound (Theorem D.1) and is defined with the ROM instantiation.       *)
+(* Projection canonicity ([def:ms-projection-canonicity]) is relative   *)
+(* to a function val of the random oracles; it is only used by the      *)
+(* random-oracle lottery bound ([thm:lottery-ro-fixing]) and is defined *)
+(* with the ROM instantiation.                                          *)

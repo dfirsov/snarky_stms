@@ -1,15 +1,17 @@
 (* ==================================================================== *)
-(* The modular construction STMS[MS, Hash, VC, PS] (paper: Section 4,   *)
-(* Appendix C.1), its proof relation RS_STMS (Section 4.3), and the two *)
-(* lottery hypotheses of Theorem C.1: hash randomness (Definition B.10) *)
-(* and lottery grinding resistance (Definition D.1), together with      *)
-(* commitment binding (Definition D.2).                                 *)
+(* The modular construction STMS[MS, Hash, VC, PS] (paper:              *)
+(* [sec:stms-construction], [app:stms-construction-conventions]), its   *)
+(* proof relation RS_STMS ([sec:proof-relation]), and the two lottery   *)
+(* hypotheses of [thm:stms-modular-security]: hash randomness           *)
+(* ([def:hash-projection-extraction]) and lottery grinding resistance   *)
+(* ([def:lottery-notions]), together with commitment binding            *)
+(* ([def:com-binding]).                                                 *)
 (*                                                                      *)
-(* This is the two-signature construction of Section 4: each share     *)
-(* carries a topic signature, which decides lottery eligibility, and a  *)
-(* full-message signature, which binds the body.                        *)
+(* This is the two-signature construction of [sec:stms-construction]:   *)
+(* each share carries a topic signature, which decides lottery          *)
+(* eligibility, and a full-message signature, which binds the body.     *)
 (* ==================================================================== *)
-require import AllCore List FSet FMap Distr DBool DInterval.
+require import AllCore List FSet FMap Distr DBool DInterval RealExp.
 require MultiSig HashScheme VectorCommitment ProofSystem STMSDef StdOrder.
 
 (* ==================================================================== *)
@@ -28,8 +30,9 @@ type vc_pp, com, aux, opening.
 (* Proof-system types.                                                  *)
 type ps_pp, prf, td.
 
-(* The component random oracle shared by all components (App. B.2) and *)
-(* the part of it that belongs to the proof system.                     *)
+(* The component random oracle shared by all components                 *)
+(* ([sec:random-oracle-model]) and the part of it that belongs to the   *)
+(* proof system.                                                        *)
 type in_t, out_t.
 op ps_dom : in_t -> bool.
 
@@ -45,11 +48,15 @@ axiom ge1_t    : 1 <= t.
 axiom t_le_n   : t <= n.
 axiom ge1_nmax : 1 <= nmax.
 
+(* Public bound W_max on the total stake.                               *)
+op wmax : int.
+axiom ge1_wmax : 1 <= wmax.
+
 (* Hash range size M (1/M negligible) and stake function phi.           *)
 op M : int.
 axiom ge2_M : 2 <= M.
 
-(* The stake function phi : [0,1] -> [0,1] (Section 4.1).              *)
+(* The stake function phi : [0,1] -> [0,1] ([sec:stms-construction]).   *)
 op phi : real -> real.
 
 axiom phi_range (r : real) : 0%r <= r <= 1%r => 0%r <= phi r <= 1%r.
@@ -72,19 +79,19 @@ type avk = com * int * int.
 type topic = avk * utag.
 type msg   = topic * body.
 
-(* Registry entry (vk_I, w_I, theta_I); key positions may be bottom.    *)
-type entry = vk option * int * int.
+(* Registry entry (vk_I, theta_I); key positions may be bottom.  The    *)
+(* stakes are not committed; with W they determine the thresholds.      *)
+type entry = vk option * int.
 
 (* Relation parameters pp = (ppMS, hk, ppVC); full STMS parameters add  *)
 (* ppPS.                                                                *)
 type rpp = ms_pp * hk * vc_pp.
 
-(* Share gamma = (I, j, vk_I, w_I, theta_I, p_I, sigma_top, sigma).     *)
+(* Share gamma = (I, j, vk_I, theta_I, p_I, sigma_top, sigma).          *)
 type share = {
   s_pos  : int;       (* registry position I                            *)
   s_idx  : int;       (* lottery index j                                *)
   s_vk   : vk;        (* registry key vk_I                              *)
-  s_w    : int;       (* stake w_I                                      *)
   s_th   : int;       (* threshold theta_I                              *)
   s_open : opening;   (* registry opening p_I                           *)
   s_stop : sig;       (* topic signature                                *)
@@ -134,7 +141,7 @@ clone ProofSystem as PS with
   op   ps_dom <- ps_dom.
 
 (* ==================================================================== *)
-(* Encodings and conventions (Appendix C.1)                             *)
+(* Encodings and conventions ([app:stms-construction-conventions])      *)
 (* ==================================================================== *)
 
 (* Tagged MS messages: <x>_T for topics and <m>_B for full messages.    *)
@@ -145,15 +152,17 @@ axiom enc_top_inj  : injective enc_top.
 axiom enc_full_inj : injective enc_full.
 axiom enc_top_full (x : topic) (m : msg) : enc_top x <> enc_full m.
 
-(* Lottery encoding <vk, x^, j, z>_L into D_h; fails (None) on an index *)
-(* outside [1..n] and on other invalid inputs.                          *)
-op enc_lot : vk -> ms_msg -> int -> sproj -> lin option.
+(* Lottery encoding <x^, j, z>_L into D_h of an encoded topic, an index *)
+(* and a projection; it omits the verification key and the registry    *)
+(* position.  It fails (None) on an index outside [1..n] and on other   *)
+(* invalid inputs.                                                      *)
+op enc_lot : ms_msg -> int -> sproj -> lin option.
 
-axiom enc_lot_idx k x j z : enc_lot k x j z <> None => 1 <= j <= n.
-axiom enc_lot_inj k x j z k' x' j' z' :
-  enc_lot k x j z <> None =>
-  enc_lot k x j z = enc_lot k' x' j' z' =>
-  (k, x, j, z) = (k', x', j', z').
+axiom enc_lot_idx x j z : enc_lot x j z <> None => 1 <= j <= n.
+axiom enc_lot_inj x j z x' j' z' :
+  enc_lot x j z <> None =>
+  enc_lot x j z = enc_lot x' j' z' =>
+  (x, j, z) = (x', j', z').
 
 (* Application message space: field types and size bounds, without     *)
 (* comparing the embedded key with a registry.                          *)
@@ -177,11 +186,11 @@ op theta (w ww : int) : int = floor (M%r * phi (w%r / ww%r)).
 op wtotal (ws : int list) = sumz ws.
 
 op valid_stakes (vks : vk option list) (ws : int list) =
-  size ws = size vks /\ 0 < wtotal ws /\ all (fun x => 0 <= x) ws.
+  size ws = size vks /\ 0 < wtotal ws <= wmax /\ all (fun x => 0 <= x) ws.
 
-(* The committed registry R = [(vk_I, w_I, theta_I)]_{I=1}^N.           *)
+(* The committed registry R = [(vk_I, theta_I)]_{I=1}^N.                *)
 op registry (vks : vk option list) (ws : int list) : entry list =
-  map (fun (p : vk option * int) => (p.`1, p.`2, theta p.`2 (wtotal ws)))
+  map (fun (p : vk option * int) => (p.`1, theta p.`2 (wtotal ws)))
       (zip vks ws).
 
 (* VC.Commit on the registry (C, aux), when the stakes are valid.       *)
@@ -215,31 +224,83 @@ rewrite /theta hw0 /=; split.
 have := floor_le (M%r * phi (w%r / (wtotal ws)%r)); smt().
 qed.
 
-(* STMS.AKey (Section 4.2, lines 27-32).                                *)
+(* The parameter f of the stake function phi(r) = 1 - (1-f)^r, which   *)
+(* parts (ii)-(iv) of [thm:stms-modular-security] assume.               *)
+op f : real.
+
+op phi_exp = 0%r < f < 1%r /\ phi = (fun r => 1%r - exp (r * ln (1%r - f))).
+
+(* [lem:threshold-injective]: for phi(r) = 1 - (1-f)^r and              *)
+(* 1 <= W <= f(1-f)M, distinct stakes in [0..W] have distinct           *)
+(* thresholds.                                                          *)
+lemma threshold_injective (w w' ww : int) :
+  phi_exp => 1 <= ww => ww%r <= f * (1%r - f) * M%r =>
+  0 <= w' => w' < w => w <= ww => theta w' ww < theta w ww.
+proof.
+rewrite /phi_exp /theta; move=> [[hf0 hf1] hphi] hW hWM hw' hlt hw; rewrite hphi /=.
+pose c := ln (1%r - f).
+have hc : c <= - f by have := le_ln_up (1%r - f) _; smt().
+have hc0 : c < 0%r by smt().
+have hWr : 0%r < ww%r by smt().
+pose d := (w - w')%r / ww%r.
+have hd : 1%r / ww%r <= d.
+- by rewrite /d; apply StdOrder.RealOrder.ler_pmul2r; smt(StdOrder.RealOrder.invr_gt0).
+(* exp(w c / W) >= exp c = 1 - f *)
+have hA : 1%r - f <= exp (w%r / ww%r * c).
+- have -> : 1%r - f = exp c by rewrite /c expK; smt().
+  rewrite exp_mono; have : w%r / ww%r <= 1%r.
+  + by rewrite StdOrder.RealOrder.ler_pdivr_mulr //; smt().
+  have : 0%r <= w%r / ww%r by smt(StdOrder.RealOrder.divr_ge0).
+  smt().
+(* exp(-d c) >= 1 + d f *)
+have hB : 1%r + d * f <= exp (- d * c).
+- have h1 := le1Dx_exp (- d * c) _; 1: smt().
+  smt().
+have hsplit : exp (w'%r / ww%r * c) = exp (w%r / ww%r * c) * exp (- d * c).
+- rewrite -expD; congr; rewrite /d; field; smt().
+have hdiff : 1%r <= M%r * (1%r - exp (w%r / ww%r * c)) - M%r * (1%r - exp (w'%r / ww%r * c)).
+- rewrite hsplit.
+  have hM : 0%r < M%r by smt(ge2_M).
+  have : (1%r - f) * (d * f) <= exp (w%r / ww%r * c) * (exp (- d * c) - 1%r).
+  + apply StdOrder.RealOrder.ler_pmul; smt(exp_gt0 StdOrder.RealOrder.divr_ge0).
+  have : f * (1%r - f) * M%r / ww%r <= M%r * ((1%r - f) * (d * f)).
+  + have -> : M%r * ((1%r - f) * (d * f)) = f * (1%r - f) * M%r * d by ring.
+    have -> : f * (1%r - f) * M%r / ww%r = f * (1%r - f) * M%r * (1%r / ww%r) by field; smt().
+    apply StdOrder.RealOrder.ler_wpmul2l; smt().
+  have : 1%r <= f * (1%r - f) * M%r / ww%r.
+  + by rewrite StdOrder.RealOrder.ler_pdivl_mulr //; smt().
+  smt().
+pose x := M%r * (1%r - exp (w%r / ww%r * c)).
+pose y := M%r * (1%r - exp (w'%r / ww%r * c)).
+have : floor (y + 1%r) <= floor x by apply floor_mono; smt().
+by rewrite from_int_floor_addr; smt().
+qed.
+
+(* STMS.AKey ([sec:stms-construction]).                                 *)
 op akey (pvc : vc_pp) (vks : vk option list) (ws : int list) : avk option =
   omap (fun (ca : com * aux) => (ca.`1, size vks, wtotal ws))
        (reg_commit pvc vks ws).
 
-(* STMS.ACheck (lines 33-34).                                           *)
+(* STMS.ACheck.                                                         *)
 op acheck (pvc : vc_pp) vks ws (a : avk) = akey pvc vks ws = Some a.
 
 (* Strictly increasing lottery indices.                                 *)
 op idx_sorted (z : share list) = sorted (fun g1 g2 => g1.`s_idx < g2.`s_idx) z.
 
-(* Share parsing (App. C.1, "Registry and shares"): w_I is a           *)
-(* nonnegative integer and theta_I lies in {0, ..., M}.  The relation   *)
-(* rejects witnesses with a malformed share, and aggregation ignores    *)
-(* malformed shares.                                                    *)
-op share_ok (g : share) = 0 <= g.`s_w /\ 0 <= g.`s_th <= M.
+(* Share parsing ([app:stms-construction-conventions], "Registry and    *)
+(* shares"): theta_I lies in {0, ..., M}.  The relation rejects         *)
+(* witnesses with a malformed share, and aggregation ignores malformed  *)
+(* shares.                                                              *)
+op share_ok (g : share) = 0 <= g.`s_th <= M.
 
 (* The lexicographic order on canonical share encodings.  The encoding  *)
 (* is canonical and injective on the tuple of share fields, so this is  *)
 (* a total order enc_lex on field tuples, abstract because the encoding *)
 (* is.                                                                  *)
-type share_enc = int * int * vk * int * int * opening * sig * sig.
+type share_enc = int * int * vk * int * opening * sig * sig.
 
 op share_fields (g : share) : share_enc =
-  (g.`s_pos, g.`s_idx, g.`s_vk, g.`s_w, g.`s_th, g.`s_open, g.`s_stop, g.`s_sig).
+  (g.`s_pos, g.`s_idx, g.`s_vk, g.`s_th, g.`s_open, g.`s_stop, g.`s_sig).
 
 op enc_lex : share_enc -> share_enc -> bool.
 
@@ -264,8 +325,9 @@ lemma share_lex_trans (g1 g2 g3 : share) :
   share_lex g1 g2 => share_lex g2 g3 => share_lex g1 g3.
 proof. exact: enc_lex_trans. qed.
 
-(* Aggregation order (App. C.1, "Enumeration in aggregation"): by       *)
-(* numeric index, then lexicographically by canonical share encoding.   *)
+(* Aggregation order ([app:stms-construction-conventions], "Enumeration *)
+(* in aggregation"): by numeric index, then lexicographically by        *)
+(* canonical share encoding.                                            *)
 op cand_le (g1 g2 : share) =
   g1.`s_idx < g2.`s_idx \/ (g1.`s_idx = g2.`s_idx /\ share_lex g1 g2).
 
@@ -300,7 +362,8 @@ lemma cand_ok (sigma : (int, (vk * share option) list) fmap) g :
 proof. by rewrite /candidates mem_sort mem_filter. qed.
 
 (* ==================================================================== *)
-(* The generic STMS syntax and games (Section 3), for this construction *)
+(* The generic STMS syntax and games ([sec:stms-model]), for this       *)
+(* construction                                                         *)
 (* ==================================================================== *)
 clone STMSDef as STMS with
   type pp    <- rpp * ps_pp,
@@ -316,6 +379,7 @@ clone STMSDef as STMS with
   op   n     <- n,
   op   t     <- t,
   op   nmax  <- nmax,
+  op   wmax  <- wmax,
   op   alpha <- alpha,
   op   beta_ <- beta_,
   op   msp   <- (fun (_ : rpp * ps_pp) (m : msg) => app_msp m),
@@ -324,15 +388,16 @@ proof *.
 realize ge1_t        by exact: ge1_t.
 realize t_le_n       by exact: t_le_n.
 realize ge1_nmax     by exact: ge1_nmax.
+realize ge1_wmax     by exact: ge1_wmax.
 realize alpha_bounds by exact: alpha_bounds.
 realize beta_bounds  by exact: beta_bounds.
 realize mdom_msp     by move=> _ a m @/mdom.
 
 (* ==================================================================== *)
-(* The relation scheme RS_STMS (Section 4.3)                            *)
+(* The relation scheme RS_STMS ([sec:proof-relation])                   *)
 (* ==================================================================== *)
 module RS (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
-  (* RS_STMS.Setup: lines 2-4 of STMS.Setup.                            *)
+  (* RS_STMS.Setup: the MS, Hash and VC setups of STMS.Setup.           *)
   proc setup() : rpp = {
     var pms, pvc, k;
 
@@ -348,10 +413,10 @@ module RS (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
 
     b <- false;
     if (g.`s_pos <= a.`2 /\
-        VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_w, g.`s_th) g.`s_open) {
+        VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_th) g.`s_open) {
       zf <- MS.proj p.`1 g.`s_stop;
       if (zf <> None) {
-        l <- enc_lot g.`s_vk (enc_top m.`1) g.`s_idx (oget zf);
+        l <- enc_lot (enc_top m.`1) g.`s_idx (oget zf);
         if (l <> None) {
           v <@ H(RO).eval(p.`2, oget l);
           b <- v < g.`s_th;
@@ -392,7 +457,7 @@ module RS (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
 }.
 
 (* ==================================================================== *)
-(* The scheme STMS[MS, Hash, VC, PS] (Section 4.2)                      *)
+(* The scheme STMS[MS, Hash, VC, PS] ([sec:stms-construction])          *)
 (* ==================================================================== *)
 module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
   proc setup() : rpp * ps_pp = {
@@ -425,7 +490,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return acheck pp.`1.`3 vks ws a;
   }
 
-  (* Sig(pp, vk, w, I, sk, j, m), lines 13-26.                          *)
+  (* Sig(pp, vk, w, I, sk, j, m).                                       *)
   proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
            i : int, s : sk, j : int, m : msg) : share option = {
     var pms, k, pvc, ca, a, vki, wi, thi, stop, zf, l, v, p, sb, r;
@@ -441,14 +506,14 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
         thi  <- theta wi (wtotal ws);
         stop <@ MSc(RO).sig(pms, s, enc_top m.`1);
         zf   <- MS.proj pms stop;
-        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        l    <- if zf = None then None else enc_lot (enc_top m.`1) j (oget zf);
         if (l <> None) {
           v <@ H(RO).eval(k, oget l);
           if (v < thi) {
             p <- VC.vopen pvc (oget ca).`1 (oget ca).`2 i;
             if (p <> None) {
               sb <@ MSc(RO).sig(pms, s, enc_full m);
-              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_th = thi;
                             s_open = oget p; s_stop = stop; s_sig = sb |};
             }
           }
@@ -458,7 +523,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return r;
   }
 
-  (* ASig(pp, avk, m, Sigma), lines 35-44.                              *)
+  (* ASig(pp, avk, m, Sigma).                                           *)
   proc asig(pp : rpp * ps_pp, a : avk, m : msg,
             sigma : (int, (vk * share option) list) fmap) : prf option = {
     var cands, sel, js, g, e, b1, b2, pi, r;
@@ -493,7 +558,7 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
     return r;
   }
 
-  (* AVer(pp, avk, m, tau, W_in), lines 45-47.                          *)
+  (* AVer(pp, avk, m, tau, W_in).                                       *)
   proc aver(pp : rpp * ps_pp, a : avk, m : msg, tau : prf, w : int) : bool = {
     var b;
 
@@ -506,16 +571,17 @@ module STMSc (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
 }.
 
 (* ==================================================================== *)
-(* Hash randomness for signature projections (Definition B.10), with    *)
-(* the topic-signature projection and the lottery encoding of the       *)
-(* construction, and full-signature reveals.                            *)
+(* Hash randomness for signature projections                            *)
+(* ([def:hash-projection-extraction]), with the topic-signature         *)
+(* projection and the lottery encoding of the construction, and         *)
+(* full-signature reveals.                                              *)
 (*                                                                      *)
-(* Guessing-game convention (App. B.1): a failed check of an oracle or  *)
-(* of the finalizer ends the run as if the adversary had output b' = 0, *)
-(* so the run returns [b = 0].  A failed oracle check sets the flag fl; *)
-(* from then on the oracles answer None without effect and the          *)
-(* adversary's output is ignored, which is equivalent to ending the run *)
-(* at that query.                                                       *)
+(* Guessing-game convention ([sec:basic-conventions]): a failed check   *)
+(* of an oracle or of the finalizer ends the run as if the adversary    *)
+(* had output b' = 0, so the run returns [b = 0].  A failed oracle      *)
+(* check sets the flag fl; from then on the oracles answer None without *)
+(* effect and the adversary's output is ignored, which is equivalent to *)
+(* ending the run at that query.                                        *)
 (* ==================================================================== *)
 module type REOracles = {
   proc reveal(m : ms_msg) : sig option
@@ -538,7 +604,7 @@ module REO (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
   var zstar : sproj option         (* projection of the target          *)
   var fl    : bool                 (* a check failed: the run has ended *)
 
-  (* REVEAL(m), lines 6-8.                                              *)
+  (* REVEAL(m).                                                         *)
   proc reveal(m : ms_msg) : sig option = {
     var s, r;
 
@@ -555,7 +621,7 @@ module REO (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
     return r;
   }
 
-  (* CHALLENGE(m, j), lines 9-19.                                       *)
+  (* CHALLENGE(m, j).                                                   *)
   proc challenge(m : ms_msg, j : int) : int option = {
     var s, l, v, r;
 
@@ -569,7 +635,7 @@ module REO (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
         }
         if (mstar = Some m) {
           jj <- jj `|` fset1 j;
-          l  <- if zstar = None then None else enc_lot vk m j (oget zstar);
+          l  <- if zstar = None then None else enc_lot m j (oget zstar);
           if (l <> None) {
             v <@ H(RO).eval(hk, oget l);
             if (b) {
@@ -612,9 +678,9 @@ module RandExt (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_Ran
 }.
 
 (* ==================================================================== *)
-(* Lottery grinding resistance (Definition D.1) for the lottery         *)
-(* Lot = (Hash, Com, MS) with Com.Setup = VC.Setup and                  *)
-(* Com(ppVC, VK, w) = STMS.AKey(VK, w), as in Theorem C.1(iii).         *)
+(* Lottery grinding resistance ([def:lottery-notions]) for the lottery  *)
+(* Lot = (Hash, Com, MS) with Com.Setup = VC.Setup and Com(ppVC, VK, w) *)
+(* = STMS.AKey(VK, w), as in [thm:stms-modular-security](iii).          *)
 (* ==================================================================== *)
 module type UGOracles = {
   proc gen(i : int) : vk option
@@ -725,7 +791,7 @@ module UnGrind (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_UnG
               ok <@ MSc(RO).ver(UGO.pms, oget (STMS.nth1 vks i), x, om);
               zf <- MS.proj UGO.pms om;
               l  <- if zf = None then None
-                    else enc_lot (oget (STMS.nth1 vks i)) x j (oget zf);
+                    else enc_lot x j (oget zf);
               if (ok /\ l <> None) {
                 v <@ H(RO).eval(UGO.hk, oget l);
                 b <- v < theta (nth 0 UGO.ws (i - 1)) UGO.ww;
@@ -741,7 +807,7 @@ module UnGrind (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle_i) (A : Adv_UnG
 }.
 
 (* ==================================================================== *)
-(* Commitment binding (Definition D.2) for Com = STMS.AKey.             *)
+(* Commitment binding ([def:com-binding]) for Com = STMS.AKey.          *)
 (* ==================================================================== *)
 module type Adv_ComBinding = {
   proc find(pvc : vc_pp) : vk option list * int list * vk option list * int list
@@ -760,8 +826,9 @@ module ComBinding (A : Adv_ComBinding) = {
 }.
 
 (* ==================================================================== *)
-(* Sanity: every game of Theorem C.1 is well formed on the construction *)
-(* (functor applications are only type-checked when used).              *)
+(* Sanity: every game of [thm:stms-modular-security] is well formed on  *)
+(* the construction (functor applications are only type-checked when    *)
+(* used).                                                               *)
 (* ==================================================================== *)
 section Sanity.
 declare module MSc <: MS.Scheme.

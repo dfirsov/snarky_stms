@@ -1,5 +1,5 @@
 (* ==================================================================== *)
-(* Theorem C.1 (ii): aggregate-signature correctness of                 *)
+(* [thm:stms-modular-security] (ii): aggregate-signature correctness of *)
 (* STMS[MS, Hash, VC, PS].                                              *)
 (*                                                                      *)
 (* Same oracle model as part (iii): the component oracle is the fixed   *)
@@ -53,7 +53,7 @@ op projf : (in_t -> out_t) -> ms_pp -> sk -> ms_msg -> sproj option.
 (* The lottery row of a key on an encoded topic: the values at indices  *)
 (* 1..n (M, a losing value, when the encoding fails).                   *)
 op lrow h (pms : ms_pp) (hk : hk) (s : sk) (v : vk) (x : ms_msg) : int list =
-  map (fun j => let l = enc_lot v x j (oget (projf h pms s x)) in
+  map (fun j => let l = enc_lot x j (oget (projf h pms s x)) in
                 if l = None then M else eval_f h hk (oget l))
       (range 1 (n + 1)).
 
@@ -244,7 +244,7 @@ qed.
 lemma lrow_nth h pms hk s v x j :
   1 <= j <= n =>
   nth M (lrow h pms hk s v x) (j - 1)
-  = let l = enc_lot v x j (oget (projf h pms s x)) in
+  = let l = enc_lot x j (oget (projf h pms s x)) in
     if l = None then M else eval_f h hk (oget l).
 proof.
 move=> hj; rewrite /lrow (nth_map 0) ?size_range 1:/# /=.
@@ -420,11 +420,9 @@ lemma scan_stop h p a m cs sel js :
 proof. by case: cs => //= g cs hs; rewrite ltzNge hs. qed.
 
 (* ==================================================================== *)
-(* The coverage tail (equation (6) of the paper and the product bound  *)
-(* before it, combined).                                               *)
+(* The coverage tail ([eq:stms-honest-coverage-tail] of the paper and   *)
+(* the product bound before it, combined).                              *)
 (* ==================================================================== *)
-op f : real.
-
 op bminus = phi beta_ - nmax%r / M%r.
 op eta_   = (bminus - t%r / n%r) ^ 2 / (2%r * bminus).
 op tailb  = exp (- eta_ * n%r).
@@ -613,7 +611,7 @@ module SigR (H : LH.Scheme) (RO : MS.Oracle) (O : REOracles) = {
         o    <@ O.reveal(enc_top m.`1);
         stop <- oget o;
         zf   <- MS.proj pms stop;
-        l    <- if zf = None then None else enc_lot vki (enc_top m.`1) j (oget zf);
+        l    <- if zf = None then None else enc_lot (enc_top m.`1) j (oget zf);
         if (l <> None) {
           v <@ H(RO).eval(k, oget l);
           if (v < thi) {
@@ -621,7 +619,7 @@ module SigR (H : LH.Scheme) (RO : MS.Oracle) (O : REOracles) = {
             if (p <> None) {
               o  <@ O.reveal(enc_full m);
               sb <- oget o;
-              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_w = wi; s_th = thi;
+              r  <- Some {| s_pos = i; s_idx = j; s_vk = vki; s_th = thi;
                             s_open = oget p; s_stop = stop; s_sig = sb |};
             }
           }
@@ -756,7 +754,7 @@ module Brand (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (A : STMS.Adv_AggCorr
               s <@ MSc(RO).sig(pms, oget STMS.STMSO.sk.[i], x);
               j <- 1;
               while (j <= n) {
-                lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+                lv <- enc_lot x j (oget (MS.proj pms s));
                 u  <- M;
                 if (lv <> None) {
                   u <@ H(RO).eval(hk, oget lv);
@@ -895,11 +893,12 @@ declare axiom kp_pp h pms s v : kp_valid h pms s v => pp_ok h pms.
 
 declare axiom dgen_ll h pms : is_lossless (dgen h pms).
 
-(* Perfect individual correctness and honest-projection uniqueness:     *)
-(* for a valid key pair and an admissible message, honest signing       *)
-(* terminates, the signature verifies (Definition B.2), and its         *)
+(* Perfect individual correctness and honest-projection uniqueness: for *)
+(* a valid key pair and an admissible message, honest signing           *)
+(* terminates, the signature verifies ([def:ms-correctness]), and its   *)
 (* projection is projf, an operator of the key and message, the same    *)
-(* for all signing coins (hypothesis of Theorem C.1(ii)).  Needed:      *)
+(* for all signing coins (hypothesis of                                 *)
+(* [thm:stms-modular-security](ii)).  Needed:                           *)
 (*  - terminal shares of T pass the individual checks of ASig and the   *)
 (*    eligibility test of the relation;                                 *)
 (*  - Short is defined with reference rows lrow (from projf), and the   *)
@@ -911,27 +910,27 @@ declare axiom sig_ok pms s v x :
   phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
           ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r.
 
-(* Every honest projection on an encoded topic encodes at every lottery  *)
-(* index: neither the projection nor the lottery encoding               *)
-(* <vk, <tp>_T, j, sigma_f>_L fails ("each challenge uses a valid       *)
-(* encoded input", proof of (ii)).  Only encoded topics: the lottery    *)
-(* encoding fails on any other input (App. C.1).                        *)
-(* Needed: otherwise CHALLENGE returns bottom instead of a uniform      *)
-(* value, so B_rand does not bridge adjacent hybrids, and honest rows   *)
-(* could lose at an index, contradicting the premise of coverage_tail.  *)
-(* See HYPOTHESES.md.                                                   *)
+(* Every honest projection on an encoded topic encodes at every lottery *)
+(* index: neither the projection nor the lottery encoding <<tp>_T, j,   *)
+(* sigma_f>_L fails ("each challenge uses a valid encoded input",       *)
+(* proof of (ii)).  Only encoded topics: the lottery encoding fails on  *)
+(* any other input ([app:stms-construction-conventions]). Needed:       *)
+(* otherwise CHALLENGE returns bottom instead of a uniform value, so    *)
+(* B_rand does not bridge adjacent hybrids, and honest rows could lose  *)
+(* at an index, contradicting the premise of coverage_tail. See         *)
+(* HYPOTHESES.md.                                                       *)
 declare axiom enc_ok h pms s v (tp : topic) j :
   kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
   projf h pms s (enc_top tp) <> None
-  /\ enc_lot v (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None.
+  /\ enc_lot (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None.
 
 (* Admissible encoded topics.                                           *)
 op tmsp (pms : ms_pp) (x : ms_msg) = MS.msp pms x /\ exists tp, x = enc_top tp.
 
 local lemma enc_okx h pms s v x j :
   kp_valid h pms s v => tmsp pms x => 1 <= j <= n =>
-  projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None.
-proof. by move=> hkp [hm [tp ->>]]; apply: enc_ok. qed.
+  projf h pms s x <> None /\ enc_lot x j (oget (projf h pms s x)) <> None.
+proof. by move=> hkp [hm [tp ->>]]; apply (enc_ok h pms s v). qed.
 
 (* Perfect aggregate correctness (covering adversarially supplied valid *)
 (* signatures): under honest parameters, a nonempty list of             *)
@@ -1170,7 +1169,7 @@ local lemma term_valid h pms hk pvc vks ws i sk vk j (m : msg) stop sb :
   MS.proj pms stop = projf h pms sk (enc_top m.`1) =>
   ver_f h pms vk (enc_full m) sb =>
   valid_share h (pms, hk, pvc) m.`1.`1 m
-    {| s_pos = i; s_idx = j; s_vk = vk; s_w = nth 0 ws (i - 1);
+    {| s_pos = i; s_idx = j; s_vk = vk;
        s_th = theta (nth 0 ws (i - 1)) (wtotal ws);
        s_open = oget (VC.vopen pvc (oget (reg_commit pvc vks ws)).`1
                                    (oget (reg_commit pvc vks ws)).`2 i);
@@ -1185,8 +1184,9 @@ have hvs' : size ws = size vks by move: hca; rewrite /reg_commit /valid_stakes; 
 have hvst : valid_stakes vks ws by move: hca; rewrite /reg_commit; case: (valid_stakes vks ws).
 rewrite /valid_share /elig_f /lot_in /= hvt hvs /= hpr hpn /= hen /=.
 split; last first.
-- rewrite /share_ok /=; apply theta_range; 1,2: smt().
-  by apply mem_nth; smt().
+- have hm : nth 0 ws (i - 1) \in ws by apply mem_nth; smt().
+  have := theta_range ws (nth 0 ws (i - 1)) _ _ hm; 1,2: smt().
+  by rewrite /share_ok.
 rewrite -ha /=; split; 1: smt().
 split.
 - move: hver; rewrite registry_nth // 1:/#.
@@ -1223,9 +1223,9 @@ seq 4 : (#pre /\ vki = vk0 /\ wi = nth 0 ws0 (i0 - 1) /\ thi = theta wi (wtotal 
   auto => /> &hr; rewrite /mdom; smt(app_msp_ms).
 sp; rcondt 1.
 - auto => /> &hr; rewrite /mdom; smt(app_msp_ms enc_ok).
-seq 1 : (#pre /\ v = eval_f h0 hk0 (oget (enc_lot vk0 (enc_top m0.`1) j0
+seq 1 : (#pre /\ v = eval_f h0 hk0 (oget (enc_lot (enc_top m0.`1) j0
                                      (oget (projf h0 pms0 sk0 (enc_top m0.`1)))))).
-- call (eval_det_h hk0 (oget (enc_lot vk0 (enc_top m0.`1) j0
+- call (eval_det_h hk0 (oget (enc_lot (enc_top m0.`1) j0
                                 (oget (projf h0 pms0 sk0 (enc_top m0.`1))))) gh).
   auto => /> &hr [#] -> -> _ hkp _ _ hap _ hj1 hjn _ _ hpr; rewrite hpr.
   have [hn _] := enc_ok h0 pms0 sk0 vk0 m0.`1 j0 hkp _ _; 1,2: smt(app_msp_ms).
@@ -2500,7 +2500,7 @@ local module REOc (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
       }
       if (REO.mstar = Some m) {
         REO.jj <- REO.jj `|` fset1 j;
-        l  <- if REO.zstar = None then None else enc_lot REO.vk m j (oget REO.zstar);
+        l  <- if REO.zstar = None then None else enc_lot m j (oget REO.zstar);
         if (l <> None) {
           v <@ H(RO).eval(REO.hk, oget l);
           if (REO.b) {
@@ -2592,7 +2592,7 @@ local module BrandK = {
               s <@ MSc(FO).sig(pms, oget STMS.STMSO.sk.[i], x);
               j <- 1;
               while (j <= n) {
-                lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+                lv <- enc_lot x j (oget (MS.proj pms s));
                 u  <- M;
                 if (lv <> None) {
                   u <@ H(FO).eval(hk, oget lv);
@@ -2632,7 +2632,7 @@ local module RW = {
       s <@ MSc(FO).sig(pms, oget STMS.STMSO.sk.[i], x);
       j <- 1;
       while (j <= n) {
-        lv <- enc_lot (oget STMS.STMSO.vk.[i]) x j (oget (MS.proj pms s));
+        lv <- enc_lot x j (oget (MS.proj pms s));
         u  <- M;
         if (lv <> None) {
           u <@ H(FO).eval(hk, oget lv);
@@ -3121,7 +3121,7 @@ qed.
 (* -------------------------------------------------------------------- *)
 (* The rows of B_rand.                                                  *)
 op lval h (pms : ms_pp) (hk : hk) (s : sk) (v : vk) (x : ms_msg) (j : int) =
-  let l = enc_lot v x j (oget (projf h pms s x)) in
+  let l = enc_lot x j (oget (projf h pms s x)) in
   if l = None then M else eval_f h hk (oget l).
 
 lemma lrow_lval h pms hk s v x :
@@ -3204,12 +3204,12 @@ move=> hj; apply/fsetP => z; rewrite in_fsetU in_fset1 !mem_oflist !mem_range /#
 qed.
 
 lemma lval_some h pms hk s v x j :
-  enc_lot v x j (oget (projf h pms s x)) <> None =>
-  lval h pms hk s v x j = eval_f h hk (oget (enc_lot v x j (oget (projf h pms s x)))).
+  enc_lot x j (oget (projf h pms s x)) <> None =>
+  lval h pms hk s v x j = eval_f h hk (oget (enc_lot x j (oget (projf h pms s x)))).
 proof. by rewrite /lval /= => ->. qed.
 
 lemma lval_none h pms hk s v x j :
-  enc_lot v x j (oget (projf h pms s x)) = None => lval h pms hk s v x j = M.
+  enc_lot x j (oget (projf h pms s x)) = None => lval h pms hk s v x j = M.
 proof. by rewrite /lval /= => ->. qed.
 
 (* A row of a position other than the reserved one is its real row.     *)
@@ -4288,11 +4288,12 @@ smt().
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* Theorem C.1 (ii) without perfect VC correctness and PS             *)
-(* completeness: bound (2) plus a VC-correctness and a PS-completeness  *)
-(* term, for any Q_open >= 1.  The paper now assumes both perfect       *)
-(* (Section 2, "Component correctness"); stms_aggcorr_perfect below is  *)
-(* bound (2) as stated.                                                 *)
+(* [thm:stms-modular-security] (ii) without perfect VC correctness and  *)
+(* PS completeness: [eq:stms-modular-aggregate-correctness] plus a      *)
+(* VC-correctness and a PS-completeness term, for any Q_open >= 1.  The *)
+(* paper now assumes both perfect ([sec:component-correctness]);       *)
+(* stms_aggcorr_perfect below is                                        *)
+(* [eq:stms-modular-aggregate-correctness] as stated.                   *)
 lemma stms_aggcorr &m (qopen : int) :
   1 <= qopen =>
   0%r < f < 1%r =>
@@ -4336,12 +4337,13 @@ have hc : Pr[VC.Corr(BVCc(MSc, H, P, A)).main() @ &m : res]
 smt().
 qed.
 
-(* Theorem C.1 (ii) as stated, bound (2): under the standing perfect VC *)
-(* correctness and perfect PS completeness of Section 2 ("Component     *)
-(* correctness"), the VC and PS terms of stms_aggcorr vanish.  Perfect  *)
-(* completeness is pointwise: every admissible pair chosen by any       *)
-(* adversary that does not touch the prover or the oracle is proved and *)
-(* accepted.                                                            *)
+(* [thm:stms-modular-security] (ii) as stated,                          *)
+(* [eq:stms-modular-aggregate-correctness]: under the standing perfect  *)
+(* VC correctness and perfect PS completeness of                        *)
+(* [sec:preliminaries-overview] ("Component correctness"), the VC and   *)
+(* PS terms of stms_aggcorr vanish.  Perfect completeness is pointwise: *)
+(* every admissible pair chosen by any adversary that does not touch    *)
+(* the prover or the oracle is proved and accepted.                     *)
 lemma stms_aggcorr_perfect &m :
   VC.perfectly_correct =>
   (forall (B <: PS.Adv_Complete {-P, -FO}),

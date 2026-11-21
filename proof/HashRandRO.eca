@@ -1,5 +1,6 @@
 (* ==================================================================== *)
-(* Theorem B.1: random-oracle hashing of unpredictable projections.    *)
+(* [thm:ro-hash-unpredictable-outputs]: random-oracle hashing of        *)
+(* unpredictable projections.                                           *)
 (*                                                                      *)
 (*   Adv^RandExt_{A,Hash,MS} <= Q_lot * Adv^PROJ-PRED_{B,MS}            *)
 (*                                                                      *)
@@ -7,9 +8,9 @@
 (* lottery encoding enc_lot and topic-signature projections), when the  *)
 (* lottery hash is Hash.Eval(hk, z) = H(<hk, z>) for a random oracle H. *)
 (* The adversary may run the public MS and Hash algorithms (RandExtA,   *)
-(* lemma B1).  At the end, part (ii) composed with it: the term         *)
-(* Q_gen Q_lot Adv^PROJ-PRED of App. C.4 (lemmas stms_aggcorr_ro and    *)
-(* stms_aggcorr_ro_perfect).                                            *)
+(* lemma B1).  At the end, part (ii) composed with it: the term Q_gen   *)
+(* Q_lot Adv^PROJ-PRED of [sec:stms-lottery-lemmas] (lemmas             *)
+(* stms_aggcorr_ro and stms_aggcorr_ro_perfect).                        *)
 (*                                                                      *)
 (* Oracle model.  As in parts (ii) and (iii) the component oracle is    *)
 (* the fixed function FO.h drawn once from dh.  Here its domain and     *)
@@ -139,8 +140,8 @@ op hpar : hin -> (hk * lin) option.
 op dec : lin -> sproj option.
 
 (* Messages on which honest projections encode (hypothesis enc_pub).    *)
-(* For the lottery encoding of App. C.1 this is tmsp: admissible        *)
-(* encoded topics.                                                      *)
+(* For the lottery encoding of [app:stms-construction-conventions] this *)
+(* is tmsp: admissible encoded topics.                                  *)
 op encp : ms_pp -> ms_msg -> bool.
 
 (* Q_lot: bound on the distinct queries of the adversary to H.         *)
@@ -149,7 +150,7 @@ op qlot : int.
 (* Hidden inputs y_j = <hk, enc(vk, m^, j, sf^)> at the indices        *)
 (* j in [1..n] where the encoding is defined.                           *)
 op ys (k : hk) (v : vk) (x : ms_msg) (z : sproj) : hin list =
-  pmap (fun j => omap (hq k) (enc_lot v x j z)) (range 1 (n + 1)).
+  pmap (fun j => omap (hq k) (enc_lot x j z)) (range 1 (n + 1)).
 
 (* -------------------------------------------------------------------- *)
 (* Query counting for the adversary's queries to H.                     *)
@@ -258,7 +259,8 @@ by inline *; auto.
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* The reduction B against PROJ-PRED (proof of Theorem B.1).            *)
+(* The reduction B against PROJ-PRED (proof of                          *)
+(* [thm:ro-hash-unpredictable-outputs]).                                *)
 (* -------------------------------------------------------------------- *)
 op h0 = 0.   (* the handle B generates *)
 
@@ -420,7 +422,7 @@ declare module A <: Adv_RandExtA
 declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
 
 (* The decoder inverts the lottery encoding.                            *)
-declare axiom dec_enc v x j z l : enc_lot v x j z = Some l => dec l = Some z.
+declare axiom dec_enc x j z l : enc_lot x j z = Some l => dec l = Some z.
 
 (* Hash.Eval(hk, z) = H(<hk, z>), deterministic, state unchanged.       *)
 declare axiom eval_ro k x (g : glob H) :
@@ -474,7 +476,7 @@ declare axiom sig_proj pms s v x (g : glob MSc) :
 (* messages accepted by the public predicate encp.                      *)
 declare axiom enc_pub h pms s v x j :
   kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
-  (projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None)
+  (projf h pms s x <> None /\ enc_lot x j (oget (projf h pms s x)) <> None)
   <=> encp pms x.
 
 (* PPT: the algorithms terminate.                                       *)
@@ -548,7 +550,7 @@ local module RE2 = {
         if (! REO.fl) {
           if (REO.mstar = Some m) {
             l <- if REO.zstar = None then None
-                 else enc_lot REO.vk m j (oget REO.zstar);
+                 else enc_lot m j (oget REO.zstar);
             if (l <> None) {
               REO.jj <- REO.jj `|` fset1 j;
               v <@ H(FO).eval(REO.hk, oget l);
@@ -866,7 +868,7 @@ local module RO2 (CV : CVal) = {
         if (! REO.fl) {
           if (REO.mstar = Some m) {
             l <- if REO.zstar = None then None
-                 else enc_lot REO.vk m j (oget REO.zstar);
+                 else enc_lot m j (oget REO.zstar);
             if (l <> None) {
               REO.jj <- REO.jj `|` fset1 j;
               v <@ CV.cv(hq REO.hk (oget l));
@@ -1063,14 +1065,14 @@ local op badp (ms : ms_msg option) (zs : sproj option) (k : hk) (v : vk) (lg : h
 local op hp_inv (hp : (hin, int) fmap) (ms : ms_msg option) (zs : sproj option)
                 (k : hk) (v : vk) (jj : int fset) =
   forall a, a \in hp => ms <> None /\ zs <> None /\
-    exists j l, j \in jj /\ 1 <= j <= n /\ enc_lot v (oget ms) j (oget zs) = Some l
+    exists j l, j \in jj /\ 1 <= j <= n /\ enc_lot (oget ms) j (oget zs) = Some l
                 /\ a = hq k l.
 
 local lemma hq_inj k1 z1 k2 z2 : hq k1 z1 = hq k2 z2 => k1 = k2 /\ z1 = z2.
 proof. by move=> h; have := hpar_hq k1 z1; rewrite h hpar_hq. qed.
 
 local lemma mem_ys k v x z j l :
-  1 <= j <= n => enc_lot v x j z = Some l => hq k l \in ys k v x z.
+  1 <= j <= n => enc_lot x j z = Some l => hq k l \in ys k v x z.
 proof.
 move=> hj he; rewrite /ys pmapP; exists j.
 by rewrite /= he /=; smt(mem_range).
@@ -1079,10 +1081,10 @@ qed.
 (* A fresh hidden input is not yet in H'.                               *)
 local lemma hp_fresh hp ms zs k v jj j l :
   hp_inv hp ms zs k v jj => ! (j \in jj) => ms <> None => zs <> None =>
-  enc_lot v (oget ms) j (oget zs) = Some l => ! (hq k l \in hp).
+  enc_lot (oget ms) j (oget zs) = Some l => ! (hq k l \in hp).
 proof.
 move=> hi hj _ _ he; apply/negP => /hi [_ [_ [j' l' [hj' [_ [he' /hq_inj [_ ->>]]]]]]].
-have := enc_lot_inj v (oget ms) j (oget zs) v (oget ms) j' (oget zs).
+have := enc_lot_inj (oget ms) j (oget zs) (oget ms) j' (oget zs).
 by rewrite he he' /=; smt().
 qed.
 
@@ -1225,7 +1227,7 @@ local lemma fresh_ch (m2 hp : (hin, int) fmap) lg ms zs k v jj j l :
   hp_inv hp ms zs k v jj =>
   ! badp ms zs k v lg =>
   ms <> None => zs <> None => 1 <= j <= n => ! (j \in jj) =>
-  enc_lot v (oget ms) j (oget zs) = Some l =>
+  enc_lot (oget ms) j (oget zs) = Some l =>
   ! (hq k l \in m2 + hp).
 proof.
 move=> hlog hhp hb hms hzs hj hjj he; rewrite mem_join negb_or; split.
@@ -1242,7 +1244,7 @@ qed.
 
 local lemma hp_inv_add hp ms zs k v jj j l r :
   hp_inv hp ms zs k v jj => ms <> None => zs <> None => 1 <= j <= n =>
-  enc_lot v (oget ms) j (oget zs) = Some l =>
+  enc_lot (oget ms) j (oget zs) = Some l =>
   hp_inv hp.[hq k l <- r] ms zs k v (jj `|` fset1 j).
 proof.
 move=> hhp hms hzs hj he a; rewrite mem_set => -[/hhp [_ [_ [j' l' [hj' hr]]]] | ->>].
@@ -1387,20 +1389,20 @@ call (: badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl,
             + inline CVb(HRO.LRO).cv CVp.cv; rcondf{1} 3; 1: by auto.
               by inline HRO.LRO.get; wp; rnd; wp; skip => /> /#.
             seq 0 0 : (#pre /\ REO.zstar{2} <> None
-                       /\ enc_lot REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = l{2}
+                       /\ enc_lot m{2} j{2} (oget REO.zstar{2}) = l{2}
                        /\ ! (hq REO.hk{2} (oget l{2}) \in HRO.RO.m{1})).
             + skip => /> &1 &2 _ hlog hhp hj1 hj2 hjj _ hl hb.
               have hz : REO.zstar{2} <> None by move: hl; case: (REO.zstar{2}).
               rewrite hz /=.
-              have [l0 hl0] : exists l0, enc_lot REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
-              - by move: hl; rewrite hz /=; case: (enc_lot _ _ _ _) => // l0 _; exists l0.
+              have [l0 hl0] : exists l0, enc_lot m{2} j{2} (oget REO.zstar{2}) = Some l0.
+              - by move: hl; rewrite hz /=; case: (enc_lot _ _ _) => // l0 _; exists l0.
               rewrite hl0 /=.
               by apply (fresh_ch HRO.RO.m{2} Glog.hp{2} Glog.log{2} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2} j{2}).
             inline CVb(HRO.LRO).cv CVp.cv; rcondf{1} 3; 1: by auto.
             inline HRO.LRO.get; wp; rnd; wp; skip => /> &1 &2.
             move=> _ _ hhp hj1 hj2 _ _ hl _ hz hfr _ r _ _.
-            have [l0 hl0] : exists l0, enc_lot REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
-            - by move: hl; rewrite hz /=; case: (enc_lot _ _ _ _) => // l0 _; exists l0.
+            have [l0 hl0] : exists l0, enc_lot m{2} j{2} (oget REO.zstar{2}) = Some l0.
+            - by move: hl; rewrite hz /=; case: (enc_lot _ _ _) => // l0 _; exists l0.
             move: hfr; rewrite hl0 /= mem_join negb_or => -[_ hnp].
             rewrite hnp /= join_set_r joinE mem_set /=.
             by apply (hp_inv_add Glog.hp{2} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2}
@@ -1469,8 +1471,8 @@ call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.
   sp; if; 1, 3: by auto.
   inline CVp.cv CVu.cv; wp; rnd; wp; skip => /> &1 &2 hhp hj1 hj2 hjj _ hl r _.
   have hz : REO.zstar{2} <> None by move: hl; case: (REO.zstar{2}).
-  have [l0 hl0] : exists l0, enc_lot REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
-  - by move: hl; rewrite hz /=; case: (enc_lot _ _ _ _) => // l0 _; exists l0.
+  have [l0 hl0] : exists l0, enc_lot m{2} j{2} (oget REO.zstar{2}) = Some l0.
+  - by move: hl; rewrite hz /=; case: (enc_lot _ _ _) => // l0 _; exists l0.
   rewrite hz /= hl0 /=.
   have hnp := hp_fresh Glog.hp{1} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}
                 j{2} l0 hhp hjj _ hz _ => //.
@@ -1526,8 +1528,8 @@ call (: ={FO.h}); 1: by sim.
 by wp; rnd; rnd; auto.
 qed.
 
-(* Collecting: the RandExt advantage |2 Pr[win] - 1| of Definition B.10 *)
-(* is at most Pr[GU : bad].                                             *)
+(* Collecting: the RandExt advantage |2 Pr[win] - 1| of                 *)
+(* [def:hash-projection-extraction] is at most Pr[GU : bad].            *)
 local lemma adv_GU &m :
   `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
   <= Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
@@ -1692,7 +1694,7 @@ rewrite hz /=.
 have -> : ys k v (oget ms) z = [].
 - rewrite /ys; apply/mem_eq0 => a; rewrite pmapP; apply/negP => -[j [hj]].
   have := enc_pub h pms s v (oget ms) j hkp hm _; 1: smt(mem_range).
-  by rewrite he hz /=; case: (enc_lot v (oget ms) j z).
+  by rewrite he hz /=; case: (enc_lot (oget ms) j z).
 by apply/negP => /List.hasP [x [_]]; rewrite in_nil.
 qed.
 
@@ -1715,7 +1717,7 @@ qed.
 
 local lemma enc_iff h pms s v m j zs :
   kp_valid h pms s v => MS.msp pms m => 1 <= j <= n => zs = projf h pms s m =>
-  ((if zs = None then None else enc_lot v m j (oget zs)) <> None <=> encp pms m).
+  ((if zs = None then None else enc_lot m j (oget zs)) <> None <=> encp pms m).
 proof.
 move=> hkp hm hj ->; rewrite -(enc_pub h pms s v m j hkp hm hj).
 by case: (projf h pms s m).
@@ -1944,9 +1946,9 @@ have [z hz] : exists z, projf h pms s m = Some z.
 - have := enc_pub h pms s v m 1 hkp hm _; 1: smt(ge1_n).
   by rewrite he /=; case: (projf h pms s m) => // z _; exists z.
 rewrite hz /= /ys pmapP => -[j [_ hj]].
-have [l [hl ha]] : exists l, enc_lot v m j z = Some l /\ nth witness lg i = hq kh l.
-- by move: hj => /=; case: (enc_lot v m j z) => //= l hl; exists l.
-by rewrite ha hpar_hq /= (dec_enc v m j z l hl).
+have [l [hl ha]] : exists l, enc_lot m j z = Some l /\ nth witness lg i = hq kh l.
+- by move: hj => /=; case: (enc_lot m j z) => //= l hl; exists l.
+by rewrite ha hpar_hq /= (dec_enc m j z l hl).
 qed.
 
 (* The adversary's queries in G3 and in B.                             *)
@@ -2108,13 +2110,16 @@ qed.
 end section HashRand.
 
 (* ==================================================================== *)
-(* Composition with Theorem C.1(ii) (App. C.4): the hash-randomness     *)
-(* term of bound (2) is at most Q_gen Q_lot Adv^PROJ-PRED.              *)
+(* Composition with [thm:stms-modular-security](ii)                     *)
+(* ([sec:stms-lottery-lemmas]): the hash-randomness term of             *)
+(* [eq:stms-modular-aggregate-correctness] is at most Q_gen Q_lot       *)
+(* Adv^PROJ-PRED.                                                       *)
 (*                                                                      *)
-(* B_rand runs MS and Hash itself, so it is not an adversary of Theorem *)
-(* B.1 for the same MS and Hash as a module (it uses them).  Brand2 is  *)
-(* B_rand with MS and Hash taken from the algorithm oracles MA and HA;  *)
-(* in RandExtA these oracles are the scheme, so both games are equal.   *)
+(* B_rand runs MS and Hash itself, so it is not an adversary of         *)
+(* [thm:ro-hash-unpredictable-outputs] for the same MS and Hash as a    *)
+(* module (it uses them).  Brand2 is B_rand with MS and Hash taken from *)
+(* the algorithm oracles MA and HA; in RandExtA these oracles are the   *)
+(* scheme, so both games are equal.                                     *)
 (* ==================================================================== *)
 module MSF (MA : MSAlg) (RO : MS.Oracle) = {
   proc setup = MA.setup
@@ -2149,9 +2154,9 @@ declare module A <: STMS.Adv_AggCorr
   {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc, -H, -P}.
 
 (* -------------------------------------------------------------------- *)
-(* The hypotheses of Theorem C.1(ii) (section Corr of STMSCorr.eca),    *)
-(* with the setup of the proof system terminating for every relation   *)
-(* (psetup_gen_ll below) instead of for RS only.                        *)
+(* The hypotheses of [thm:stms-modular-security](ii) (section Corr of   *)
+(* STMSCorr.eca), with the setup of the proof system terminating for    *)
+(* every relation (psetup_gen_ll below) instead of for RS only.         *)
 
 (* Determinism of the MS verifiers and aggregation, and of Hash.Eval    *)
 (* (Step 0, as in part (iii)).                                          *)
@@ -2195,11 +2200,12 @@ declare axiom kp_pp h pms s v : kp_valid h pms s v => pp_ok h pms.
 
 declare axiom dgen_ll h pms : is_lossless (dgen h pms).
 
-(* Perfect individual correctness and honest-projection uniqueness:     *)
-(* for a valid key pair and an admissible message, honest signing       *)
-(* terminates, the signature verifies (Definition B.2), and its         *)
+(* Perfect individual correctness and honest-projection uniqueness: for *)
+(* a valid key pair and an admissible message, honest signing           *)
+(* terminates, the signature verifies ([def:ms-correctness]), and its   *)
 (* projection is projf, an operator of the key and message, the same    *)
-(* for all signing coins (hypothesis of Theorem C.1(ii)).  Needed:      *)
+(* for all signing coins (hypothesis of                                 *)
+(* [thm:stms-modular-security](ii)).  Needed:                           *)
 (*  - terminal shares of T pass the individual checks of ASig and the   *)
 (*    eligibility test of the relation;                                 *)
 (*  - Short is defined with reference rows lrow (from projf), and the   *)
@@ -2211,19 +2217,19 @@ declare axiom sig_ok pms s v x :
   phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
           ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r.
 
-(* Every honest projection on an encoded topic encodes at every lottery  *)
-(* index: neither the projection nor the lottery encoding               *)
-(* <vk, <tp>_T, j, sigma_f>_L fails ("each challenge uses a valid       *)
-(* encoded input", proof of (ii)).  Only encoded topics: the lottery    *)
-(* encoding fails on any other input (App. C.1).                        *)
-(* Needed: otherwise CHALLENGE returns bottom instead of a uniform      *)
-(* value, so B_rand does not bridge adjacent hybrids, and honest rows   *)
-(* could lose at an index, contradicting the premise of coverage_tail.  *)
-(* See HYPOTHESES.md.                                                   *)
+(* Every honest projection on an encoded topic encodes at every lottery *)
+(* index: neither the projection nor the lottery encoding <<tp>_T, j,   *)
+(* sigma_f>_L fails ("each challenge uses a valid encoded input",       *)
+(* proof of (ii)).  Only encoded topics: the lottery encoding fails on  *)
+(* any other input ([app:stms-construction-conventions]). Needed:       *)
+(* otherwise CHALLENGE returns bottom instead of a uniform value, so    *)
+(* B_rand does not bridge adjacent hybrids, and honest rows could lose  *)
+(* at an index, contradicting the premise of coverage_tail. See         *)
+(* HYPOTHESES.md.                                                       *)
 declare axiom enc_ok h pms s v (tp : topic) j :
   kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
   projf h pms s (enc_top tp) <> None
-  /\ enc_lot v (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None.
+  /\ enc_lot (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None.
 
 
 
@@ -2258,9 +2264,10 @@ declare axiom A_find_ll (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
 declare axiom A_qgen (O <: STMS.GOracles {-A, -CntO}) :
   hoare [A(FO, CntO(O)).find : CntO.ng = 0 /\ CntO.seen = fset0 ==> CntO.ng <= qgen].
 (* -------------------------------------------------------------------- *)
-(* The hypotheses of Theorem B.1 not already stated above.              *)
+(* The hypotheses of [thm:ro-hash-unpredictable-outputs] not already    *)
+(* stated above.                                                        *)
 declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
-declare axiom dec_enc v x j z l : enc_lot v x j z = Some l => dec l = Some z.
+declare axiom dec_enc x j z l : enc_lot x j z = Some l => dec l = Some z.
 
 declare axiom eval_ro k x (g : glob H) :
   phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
@@ -2304,7 +2311,7 @@ declare axiom sig_proj pms s v x (g : glob MSc) :
 
 declare axiom enc_pub h pms s v x j :
   kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
-  (projf h pms s x <> None /\ enc_lot v x j (oget (projf h pms s x)) <> None)
+  (projf h pms s x <> None /\ enc_lot x j (oget (projf h pms s x)) <> None)
   <=> encp pms x.
 
 declare axiom mcheck_ll : islossless MSc(FO).check.
@@ -2318,8 +2325,9 @@ declare axiom psetup_gen_ll (R <: PS.Relation {-P}) (RO <: PS.Oracle {-P}) :
   islossless P(R, RO).setup.
 
 (* Q_lot bounds the distinct queries to H of the complete reduction     *)
-(* B_rand outside the challenge evaluations (App. C.4): those of A, of  *)
-(* the proof system's setup, and the Hash.Eval calls of B_rand.         *)
+(* B_rand outside the challenge evaluations                             *)
+(* ([sec:stms-lottery-lemmas]): those of A, of the proof system's       *)
+(* setup, and the Hash.Eval calls of B_rand.                            *)
 declare axiom Brand_qlot (RO <: MS.Oracle {-QH, -A, -P, -GR, -STMS.STMSO})
                          (O <: REOracles {-QH, -A, -P, -GR, -STMS.STMSO}) :
   hoare [Brand2(P, A, QH(RO), O, MSc(FO), HAo(H(FO), QH(RO))).guess
@@ -2493,9 +2501,10 @@ by wp; call hsg; auto => />; smt(size_behead size_ge0).
 qed.
 
 (* -------------------------------------------------------------------- *)
-(* Theorem C.1(ii) with Theorem B.1: stms_aggcorr with the             *)
-(* hash-randomness term replaced by Q_gen Q_lot Adv^PROJ-PRED (App.     *)
-(* C.4).                                                                *)
+(* [thm:stms-modular-security](ii) with                                 *)
+(* [thm:ro-hash-unpredictable-outputs]: stms_aggcorr with the           *)
+(* hash-randomness term replaced by Q_gen Q_lot Adv^PROJ-PRED           *)
+(* ([sec:stms-lottery-lemmas]).                                         *)
 lemma stms_aggcorr_ro &m (qopen : int) :
   1 <= qopen =>
   0%r < f < 1%r =>
@@ -2524,8 +2533,9 @@ smt().
 qed.
 
 (* The same under the standing perfect VC correctness and perfect PS    *)
-(* completeness (Section 2, "Component correctness"): bound (2) as the  *)
-(* paper states it, with the hash-randomness term replaced as above.    *)
+(* completeness ([sec:component-correctness]):                          *)
+(* [eq:stms-modular-aggregate-correctness] as the paper states it, with *)
+(* the hash-randomness term replaced as above.                          *)
 lemma stms_aggcorr_ro_perfect &m :
   VC.perfectly_correct =>
   (forall (B <: PS.Adv_Complete {-P, -FO}),

@@ -1,18 +1,19 @@
 (* ==================================================================== *)
-(* Relation schemes and proof systems (paper: Section 2, Appendix B.7). *)
+(* Relation schemes and proof systems (paper:                           *)
+(* [sec:preliminaries-overview], [sec:proof-system-syntax]).            *)
 (*                                                                      *)
-(* A relation scheme RS = (Setup, Eval); a proof system                 *)
-(* PS = (Setup, Prove, Verify) for RS.  Knowledge soundness is the      *)
-(* straight-line notion of Definition B.14: one augmented setup and one *)
+(* A relation scheme RS = (Setup, Eval); a proof system PS = (Setup,    *)
+(* Prove, Verify) for RS.  Knowledge soundness is the straight-line     *)
+(* notion of [def:ps-knowledge-soundness]: one augmented setup and one  *)
 (* extractor are fixed before the adversary; the extractor gets the     *)
 (* trapdoor, the statement, the proof, and the trace of the queries to  *)
 (* the proof-system oracle H_PS, and never runs the adversary.          *)
 (*                                                                      *)
 (* Oracle model.  All components share one random oracle with domain    *)
-(* separation (App. B.2).  The proof-system oracle H_PS is the part of  *)
-(* that oracle selected by the predicate ps_dom; the trace records      *)
-(* exactly the queries in that part, from every party.  The adversary   *)
-(* keeps access to the whole oracle.                                    *)
+(* separation ([sec:random-oracle-model]).  The proof-system oracle     *)
+(* H_PS is the part of that oracle selected by the predicate ps_dom;    *)
+(* the trace records exactly the queries in that part, from every       *)
+(* party.  The adversary keeps access to the whole oracle.              *)
 (* ==================================================================== *)
 require import AllCore List.
 
@@ -55,9 +56,10 @@ module type PS (R : Relation) (RO : Oracle) = {
   proc verify(pp : ppps, x : stm, pi : prf) : bool
 }.
 
-(* Augmented setup and straight-line extractor (Definition B.14).       *)
-(* setup_plus must output pp with the distribution of PS.setup, jointly *)
-(* with the random oracle (hypothesis of the theorems).                 *)
+(* Augmented setup and straight-line extractor                          *)
+(* ([def:ps-knowledge-soundness]). setup_plus must output pp with the   *)
+(* distribution of PS.setup, jointly with the random oracle (hypothesis *)
+(* of the theorems).                                                    *)
 module type Extractor (RO : Oracle) = {
   proc setup_plus(p : rpp) : ppps * td
   proc extract(t : td, pp : ppps, x : stm, pi : prf,
@@ -85,7 +87,8 @@ module Traced (RO : Oracle) = {
 }.
 
 (* -------------------------------------------------------------------- *)
-(* Completeness (Definition B.13), with respect to the honest setup.    *)
+(* Completeness ([def:ps-completeness]), with respect to the honest     *)
+(* setup.                                                               *)
 module type Adv_Complete (RO : Oracle) = {
   proc find(p : rpp, pp : ppps) : stm * wit
 }.
@@ -110,9 +113,9 @@ module Complete (R : RelationRO) (P : PS) (RO : Oracle_i) (A : Adv_Complete) = {
 }.
 
 (* -------------------------------------------------------------------- *)
-(* Knowledge soundness (Definition B.14).  Every party, including the   *)
-(* relation and the verifier run by the finalizer, queries the traced   *)
-(* oracle.                                                              *)
+(* Knowledge soundness ([def:ps-knowledge-soundness]).  Every party,    *)
+(* including the relation and the verifier run by the finalizer,        *)
+(* queries the traced oracle.                                           *)
 module type Adv_Extract (RO : Oracle) = {
   proc find(p : rpp, pp : ppps) : stm * prf
 }.

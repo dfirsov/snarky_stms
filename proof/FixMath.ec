@@ -1,5 +1,6 @@
 (* ==================================================================== *)
-(* Probability facts for the proof of Lemma D.3 (fixing from binding).  *)
+(* Probability facts for the proof of [lem:fixing-from-binding] (fixing *)
+(* from binding).                                                       *)
 (*                                                                      *)
 (*  - a most likely valid opening exists (the selector E);              *)
 (*  - with E that opening, b^2 <= d for one saved prefix, where b is    *)
