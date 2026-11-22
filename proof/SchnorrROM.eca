@@ -3293,3 +3293,1020 @@ smt().
 qed.
 
 end section AggUFBound.
+
+(* ==================================================================== *)
+(* [thm:schnorr-ms-security] (vii): projection unpredictability.        *)
+(*                                                                      *)
+(* The hops of (iii) with the Proj-Pred finalizer.  By part (i), the     *)
+(* honest projection of m under x is enc(H_1(m)^x), so the finalizer    *)
+(* only needs H_1(m).                                                    *)
+(* ==================================================================== *)
+
+(* G_1 of (vii): encoded H_1 entries and keyless signing.               *)
+module PP2 (A : MS.Adv_HMP) = {
+  var fi : int
+  var fm : msg
+  var fp : sproj
+
+  proc main() : bool = {
+    var b, h;
+
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yv <$ dZqs;
+    RS.yg <- g ^ RS.yv;
+    RS.ab <- empty;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    RS.cq <- 0;
+    CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
+    MS.MSO(Schnorr, ERO).init();
+    (fi, fm, fp) <@ A(Cnt(ERO), CntG(KO2)).run(MS.MSO.pp);
+    if (fi \in MS.MSO.hon /\ msp_dom fm /\ ! (fi \in MS.signed_on MS.MSO.sgnd fm)) {
+      h <@ Schnorr(ERO).h1(MS.MSO.pp.`1, fm);
+      b <- enc (h ^ oget MS.MSO.sk.[fi]) = fp;
+    }
+    return b;
+  }
+}.
+
+(* G_2 of (vii): guess the target generation J.                         *)
+module PP3 (A : MS.Adv_HMP) = {
+  proc main() : bool = {
+    var b;
+
+    b <@ PP2(A).main();
+    RS.jg <$ [0 .. qgen - 1];
+    return b /\ RS.gi.[RS.jg] = Some PP2.fi;
+  }
+}.
+
+(* The DDH adversary of (vii): the reduction of (iii) with the guarded   *)
+(* Proj-Pred finalizer, which compares the prediction with enc(Z^a X^b)  *)
+(* for the exponents (a, b) of the H_1 entry of the message.             *)
+module BP (A : MS.Adv_HMP) : Adv_DDH = {
+  proc guess(gx gy gz : group) : bool = {
+    var b, h, ab;
+
+    RS.jg <$ [0 .. qgen - 1];
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yg <- gy;
+    RS.xg <- gx;
+    RS.zg <- gz;
+    RS.ab <- empty;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    RS.cq <- 0;
+    CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
+    RS.badc <- false;
+    RS.badf <- false;
+    RS.pg <- empty;
+    MS.MSO(Schnorr, ERO).init();
+    (PP2.fi, PP2.fm, PP2.fp) <@ A(Cnt(EROB), CntG(KOB)).run(MS.MSO.pp);
+    if (PP2.fi \in MS.MSO.hon /\ msp_dom PP2.fm /\ ! (PP2.fi \in MS.signed_on MS.MSO.sgnd PP2.fm)) {
+      h  <@ Schnorr(ERO).h1(MS.MSO.pp.`1, PP2.fm);
+      ab <- oget RS.ab.[Q1 MS.MSO.pp.`1 PP2.fm];
+      b  <- enc (RS.zg ^ ab.`1 * RS.xg ^ ab.`2) = PP2.fp;
+    }
+    return b /\ ! RS.badc /\ RS.gi.[RS.jg] = Some PP2.fi;
+  }
+}.
+
+lemma sro_ll : islossless SRO.get.
+proof. by proc; if; auto; smt(dout_ll). qed.
+
+lemma h1_ero0 : equiv [Schnorr(SRO).h1 ~ Schnorr(ERO).h1 :
+  ={arg, SRO.m} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m}].
+proof. by proc; call get_ero0; auto. qed.
+
+(* The random-tuple world of (vii) ([app:schnorr-ms-proofs], (vii), the   *)
+(* final game): an H_1 entry is h = g^w, and the exponent a of its       *)
+(* encoding h = Y^a g^b (b = w - y a) is kept by the oracle AO.  With     *)
+(* PROM's RO, a is sampled when the entry is created; with LRO, at its    *)
+(* first use: signing under generation J, or the final test.             *)
+clone PROM.FullRO as ARO with
+  type in_t    <- in_t,
+  type out_t   <- exp,
+  op   dout    <- (fun (_ : in_t) => dZqs),
+  type d_in_t  <- unit,
+  type d_out_t <- bool.
+
+module ES = {
+  var xv : exp
+  var zv : exp
+}.
+
+module EROE (AO : ARO.RO) : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var r, w;
+
+    if (isQ2 x) {
+      RS.cq <- RS.cq + 1;
+    }
+    if (x \notin SRO.m) {
+      if (isQ2 x) {
+        r <$ dout x;
+      } else {
+        AO.sample(x);
+        w <$ dZqs;
+        r <- R1 (g ^ w);
+      }
+      SRO.m.[x] <- r;
+    }
+    return oget SRO.m.[x];
+  }
+}.
+
+module KOE (AO : ARO.RO) : MS.GOracles = {
+  proc gen     = KOB.gen
+  proc corrupt = KOB.corrupt
+
+  proc sign(i : int, m : msg) : sig option = {
+    var h, u, a, sg, c, t, s, r;
+
+    r <- None;
+    if (i \in MS.MSO.hon /\ msp_dom m) {
+      h <@ Schnorr(EROE(AO)).h1(MS.MSO.pp.`1, m);
+      if (RS.gi.[RS.jg] = Some i) {
+        a <@ AO.get(Q1 MS.MSO.pp.`1 m);
+        u <- RS.zg ^ a * RS.xg ^ (loge h - RS.yv * a);
+      } else {
+        u <- h ^ oget MS.MSO.sk.[i];
+      }
+      sg <$ dt;
+      c  <$ dt;
+      t  <- (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg * inv (u ^ c), g ^ sg * inv (oget MS.MSO.vk.[i] ^ c));
+      if (Q2 MS.MSO.pp.`2 t \in SRO.m) {
+        if (RS.cq <= qchal) {
+          RS.badp <- true;
+        } else {
+          RS.bado <- true;
+        }
+      } else {
+        SRO.m.[Q2 MS.MSO.pp.`2 t] <- R2 c;
+      }
+      RS.ns <- RS.ns + 1;
+      s <- (u, c, sg);
+      MS.MSO.sgnd.[m]      <- odflt fset0 MS.MSO.sgnd.[m] `|` fset1 i;
+      MS.MSO.sigs.[(i, m)] <- odflt [] MS.MSO.sigs.[(i, m)] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+(* The H_1 entries of the two representations.                         *)
+op abrel (m : (in_t, out_t) fmap) (ab : (in_t, exp * exp) fmap) (am : (in_t, exp) fmap) (yv : exp) =
+  (forall q, q \in am => q \in m)
+  /\ (forall q, q \in m => ! isQ2 q =>
+        q \in am /\ ab.[q] = Some (oget am.[q], loge (ofR1 (oget m.[q])) - yv * oget am.[q])).
+
+(* The final test with a fresh exponent: for z <> x y the test value      *)
+(* X^w g^((z - x y) a) is injective in a.                                 *)
+lemma pred_fresh (x y z w : exp) (p : sproj) : z <> x * y =>
+  mu dZqs (fun a => enc (g ^ z ^ a * g ^ x ^ (w - y * a)) = p) <= 1%r / (order - 1)%r.
+proof.
+move=> hz.
+case: (exists a0, enc (g ^ z ^ a0 * g ^ x ^ (w - y * a0)) = p); last first.
+- by move=> hn; rewrite (mu_eq _ _ pred0) 1:/# mu0; smt(gt1_order).
+move=> [a0 ha0].
+apply (ler_trans (mu1 dZqs a0)).
+- apply mu_sub => a /= ha; rewrite /pred1.
+  have e1 : g ^ z ^ a * g ^ x ^ (w - y * a) = g ^ z ^ a0 * g ^ x ^ (w - y * a0).
+  + by apply enc_inj; rewrite ha ha0.
+  move: e1; rewrite -!expM -!expD -pow_bij -ZModpRing.subr_eq0 => e.
+  have e2 : (z - x * y) * (a - a0) = zero by rewrite -e; ring.
+  move/ZModpField.mulf_eq0: e2 => -[h1 | h2].
+  + by move: h1; rewrite ZModpRing.subr_eq0 => h1; move: hz; rewrite h1.
+  by move: h2; rewrite ZModpRing.subr_eq0.
+by rewrite dZqs1E; case: (a0 = zero) => _ //; smt(gt1_order).
+qed.
+
+(* In the lazy world, the exponent of the entry of m has been drawn only  *)
+(* if the handle of generation J signed m.                                *)
+op einv (am : (in_t, exp) fmap) (gi : (int, int) fmap) (jg ng : int)
+        (sgnd : (msg, int fset) fmap) (pp : pp) =
+  (ng <= jg => gi.[jg] = None)
+  /\ (forall m, Q1 pp.`1 m \in am => exists i, gi.[jg] = Some i /\ i \in MS.signed_on sgnd m).
+
+lemma einv_sign am gi jg ng (sgnd : (msg, int fset) fmap) (pp : pp) i m (am' : (in_t, exp) fmap) :
+  einv am gi jg ng sgnd pp =>
+  (forall q, q \in am' => q \in am \/ (q = Q1 pp.`1 m /\ gi.[jg] = Some i)) =>
+  einv am' gi jg ng sgnd.[m <- odflt fset0 sgnd.[m] `|` fset1 i] pp.
+proof.
+rewrite /einv /MS.signed_on => -[h1 h2] ham; split => // m2 hm2.
+case: (ham _ hm2) => [hin | [eq hg]].
+- have [i2 [hg2 hs2]] := h2 m2 hin; exists i2; split; 1: done.
+  rewrite get_setE; case: (m2 = m) => [hm | _] //=.
+  by rewrite in_fsetU; left; rewrite -hm.
+have hm : m2 = m by move: eq => /=.
+by exists i; split; 1: done; rewrite hm get_set_sameE /= in_fsetU in_fset1.
+qed.
+
+lemma h1e_true : hoare [Schnorr(EROE(ARO.LRO)).h1 : true ==> true].
+proof. by proc; inline *; seq 2 : true; [auto | wp; if; [if; auto | auto]]. qed.
+
+lemma lget_true : hoare [ARO.LRO.get : true ==> true].
+proof. by proc; auto. qed.
+
+lemma abrel_setQ2 m ab am yv q r : abrel m ab am yv => isQ2 q => abrel m.[q <- r] ab am yv.
+proof.
+rewrite /abrel => -[h1 h2] hq; split; 1: smt(mem_set).
+move=> q'; rewrite mem_set get_setE; case: (q' = q) => [-> _ /# | hne /= hm hq'].
+exact (h2 q' hm hq').
+qed.
+
+lemma abrel_setQ1 m ab am yv q (a b : exp) :
+  abrel m ab am yv => ! isQ2 q => q \notin m =>
+  abrel m.[q <- R1 (g ^ (yv * a + b))] ab.[q <- (a, b)] am.[q <- a] yv.
+proof.
+rewrite /abrel => -[h1 h2] hq hn; split; 1: smt(mem_set).
+move=> q'; rewrite !mem_set !get_setE; case: (q' = q) => [-> _ _ /= | hne /= hm hq'].
+- by rewrite loggK /=; ring.
+have [ha he] := h2 q' hm hq'; split; 1: done.
+by rewrite he.
+qed.
+
+
+lemma sub_neg_eq (w c : exp) : (w - c = - c) = (w = zero).
+proof.
+rewrite eq_iff; split => h.
+- have -> : w = w - c + c by ring.
+  by rewrite h; ring.
+by rewrite h; ring.
+qed.
+
+lemma get_be0 : equiv [ERO.get ~ EROE(ARO.RO).get :
+  ={x, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+  ==> ={res, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}].
+proof.
+proc; seq 1 1 : (#pre); 1: by auto.
+if => //.
+if => //.
+- by wp; rnd; auto => /> *; apply abrel_setQ2.
+inline ARO.RO.sample ARO.RO.get.
+rcondt{2} 4; 1: by auto => /> &hr; rewrite /abrel; smt().
+wp; rnd (fun b => RS.yv{2} * a{1} + b) (fun w => w - RS.yv{2} * a{1}).
+wp; rnd; auto => /> &1 &2 hab hx hq hq2 a0 ha0.
+have eg : forall bL, g ^ RS.yv{2} ^ a0 * g ^ bL = g ^ (RS.yv{2} * a0 + bL).
+- by move=> bL; rewrite expD expM.
+split; 1: by move=> *; ring.
+move=> _; split.
+- move=> wR hw; have hw0 := dZqs_ne _ hw.
+  by rewrite dZqs1E dbc_exc dtx1E hw0 /= sub_neg_eq hw0.
+move=> _ bL; rewrite dbc_exc supp_dexcepted /pred1 /= => -[_ hb].
+have hz : RS.yv{2} * a0 + bL <> zero.
+- apply/negP => h0; apply hb.
+  have -> : bL = (RS.yv{2} * a0 + bL) - RS.yv{2} * a0 by ring.
+  by rewrite h0; ring.
+split; 1: by rewrite /dZqs supp_dexcepted /pred1 hz /=; smt(dt_fu).
+move=> _; split; 1: by ring.
+move=> _; rewrite !eg /=.
+have := abrel_setQ1 SRO.m{2} RS.ab{1} ARO.RO.m{2} RS.yv{2} x{2} a0 bL _ hq2 hq.
+- by rewrite /abrel; split; [exact hab | exact hx].
+by rewrite /abrel => -[h1 h2]; split; [exact h1 | exact h2].
+qed.
+
+lemma get_beB : equiv [EROB.get ~ EROE(ARO.RO).get :
+  ={x, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+  ==> ={res, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}].
+proof.
+proc; seq 1 1 : (#pre); 1: by auto.
+if => //.
+if => //.
+- by wp; rnd; auto => /> *; apply abrel_setQ2.
+inline ARO.RO.sample ARO.RO.get.
+rcondt{2} 4; 1: by auto => /> &hr; rewrite /abrel; smt().
+wp; rnd (fun b => RS.yv{2} * a{1} + b) (fun w => w - RS.yv{2} * a{1}).
+wp; rnd; auto => /> &1 &2 hab hx hq hq2 a0 ha0.
+have eg : forall bL, g ^ RS.yv{2} ^ a0 * g ^ bL = g ^ (RS.yv{2} * a0 + bL).
+- by move=> bL; rewrite expD expM.
+split; 1: by move=> *; ring.
+move=> _; split.
+- move=> wR hw; have hw0 := dZqs_ne _ hw.
+  by rewrite dZqs1E dbc_exc dtx1E hw0 /= sub_neg_eq hw0.
+move=> _ bL; rewrite dbc_exc supp_dexcepted /pred1 /= => -[_ hb].
+have hz : RS.yv{2} * a0 + bL <> zero.
+- apply/negP => h0; apply hb.
+  have -> : bL = (RS.yv{2} * a0 + bL) - RS.yv{2} * a0 by ring.
+  by rewrite h0; ring.
+split; 1: by rewrite /dZqs supp_dexcepted /pred1 hz /=; smt(dt_fu).
+move=> _; split; 1: by ring.
+move=> _; rewrite !eg /=.
+have := abrel_setQ1 SRO.m{2} RS.ab{1} ARO.RO.m{2} RS.yv{2} x{2} a0 bL _ hq2 hq.
+- by rewrite /abrel; split; [exact hab | exact hx].
+by rewrite /abrel => -[h1 h2]; split; [exact h1 | exact h2].
+qed.
+
+lemma get_be : equiv [Cnt(EROB).get ~ Cnt(EROE(ARO.RO)).get :
+  ={x, SRO.m, RS.cq, Cnt.c} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+  ==> ={res, SRO.m, RS.cq, Cnt.c} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}].
+proof. by proc; call get_beB; auto. qed.
+
+lemma ero_get_mem q : hoare [ERO.get : x = q ==> q \in SRO.m /\ res = oget SRO.m.[q]].
+proof. by proc; seq 1 : (x = q); [auto | if; [if; auto; smt(mem_set) | auto]]. qed.
+
+lemma h1_be k0 m0 : equiv [Schnorr(ERO).h1 ~ Schnorr(EROE(ARO.RO)).h1 :
+  arg{1} = (k0, m0) /\ ={arg, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2}
+  /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+  ==> ={res, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+      /\ Q1 k0 m0 \in SRO.m{1} /\ res{1} = ofR1 (oget SRO.m{1}.[Q1 k0 m0])].
+proof.
+proc; wp.
+call (_ : x{1} = Q1 k0 m0 /\ ={x, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2}
+          /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+          ==> ={res, SRO.m, RS.cq} /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+              /\ Q1 k0 m0 \in SRO.m{1} /\ res{1} = oget SRO.m{1}.[Q1 k0 m0]).
+- by conseq get_be0 (ero_get_mem (Q1 k0 m0)) => /#.
+by auto => /> /#.
+qed.
+
+lemma sign_be : equiv [KOB.sign ~ KOE(ARO.RO).sign :
+  ={arg} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+  /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+  ==> ={res} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+  /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}].
+proof.
+proc; sp; if => //.
+exlim MS.MSO.pp{1}, m{1} => pp0 mm0.
+seq 1 1 : (={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+  /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2} /\ ={i, m, h, r} /\ i{1} \in MS.MSO.hon{1}
+           /\ Q1 pp0.`1 mm0 \in SRO.m{1} /\ h{1} = ofR1 (oget SRO.m{1}.[Q1 pp0.`1 mm0])
+           /\ pp0 = MS.MSO.pp{1} /\ mm0 = m{1}).
+- by call (h1_be pp0.`1 mm0); auto => />.
+seq 2 1 : (={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+  /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2} /\ ={i, m, h, u, r}).
+- if{2}.
+  + inline ARO.RO.get; rcondf{2} 3; 1: by auto => /> &hr; rewrite /abrel; smt().
+    wp; rnd{2}; auto => /> &1 &2 _ h2 _ hq _; split; 1: exact dZqs_ll.
+    by move=> _ r _; have [_ ->] := h2 _ hq _.
+  by auto => /> &1 &2 _ _ _ _ _ hn; rewrite hn.
+seq 3 3 : (={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+  /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2} /\ ={i, m, h, u, r, sg, c, t}); 1: by auto.
+if => //.
+- by auto.
+by auto => /> &1 &2 *; apply abrel_setQ2.
+qed.
+
+section ProjUnpredictability.
+
+declare module A <: MS.Adv_HMP {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -RS, -UF2, -PP2, -XRO.RO, -XRO.FRO, -ES, -ARO.RO, -ARO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
+
+(* Hop G_0 -> G_1: encoded H_1 entries and keyless signing, up to a     *)
+(* programming failure; the finalizer keeps only H_1(m).                *)
+local lemma pp_pp2 : equiv [MS.ProjPred(Schnorr, SRO, A).main ~ PP2(A).main : ={glob A}
+  ==> ! (RS.badp \/ RS.bado){2} => ={res}].
+proof.
+proc.
+seq 3 16 : (={glob A, b, SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+            /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2} /\ ! RS.badp{2} /\ ! RS.bado{2}).
+- by inline *; auto => />; split; [exact dZqs_ll | move=> *; rewrite /keyinv; smt(in_fset0)].
+seq 1 1 : (! (RS.badp \/ RS.bado){2} =>
+             ={b, SRO.m, glob MS.MSO} /\ i{1} = PP2.fi{2} /\ m{1} = PP2.fm{2}
+             /\ sf{1} = PP2.fp{2} /\ RS.yg{2} = g ^ RS.yv{2}).
+- call (_ : RS.badp \/ RS.bado, ={SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+                                /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2}).
+  + by move=> O RO hg hc hs hr; apply (A_ll O RO).
+  + proc; inline *; seq 0 1 : (#pre); 1: by auto.
+    sp; if => //; auto => /> &2 _ hk _ _ x _ j; rewrite /keyinv in_fsetU in_fset1 !get_setE.
+    by case: (j = i{2}) => // _ /= hj; apply hk.
+  + by move=> &2 _; islossless; exact dZqs_ll.
+  + by move=> _; proc; inline *; sp; if; auto => />; smt(dZqs_ll).
+  + by proc; inline *; auto => /> &1 &2 hk j; rewrite in_fsetD in_fset1 => -[/hk].
+  + by move=> &2 _; islossless.
+  + by move=> &1; proc; inline *; auto.
+  + by proc*; inline CntG(KO2).sign; wp; call sign_12; auto => /> &2 _ hk; exact hk.
+  + by move=> &2 _; islossless; smt(dout_ll).
+  + move=> _; conseq (_ : true ==> true) (_ : RS.badp \/ RS.bado ==> RS.badp \/ RS.bado) => //.
+    * proc; inline *; sp; if; 2: by auto.
+      by seq 5 : (RS.badp \/ RS.bado); [sp; if; [wp; if; auto => /> /# | auto => /> /#] | auto].
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by proc*; inline Cnt(ERO).get; wp; call get_ero0; auto.
+  + by move=> &2 _; exact sro_ll.
+  + move=> _; conseq (_ : true ==> true) (_ : RS.badp \/ RS.bado ==> RS.badp \/ RS.bado) => //.
+    * proc; inline *; sp; if; 2: by auto => /> /#.
+      by wp; if; auto => /> /#.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by auto => />; smt().
+case (RS.badp{2} \/ RS.bado{2}).
+- conseq (_ : RS.badp{2} \/ RS.bado{2} ==> RS.badp{2} \/ RS.bado{2}) => //.
+  if{1}; [wp; call{1} (_ : true ==> true); 1: by islossless; smt(dout_ll dt_ll) | ].
+  + by if{2}; [wp; call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; auto.
+  by if{2}; [wp; call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; auto.
+if; 1: smt().
+- inline{1} Schnorr(SRO).sig.
+  wp; call{1} (_ : true ==> true); 1: by islossless; smt(dout_ll).
+  wp; rnd{1}; wp; call h1_ero0; auto => /> /#.
+by auto => /> /#.
+qed.
+
+local lemma a2_inv : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c
+  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c].
+proof.
+proc (RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c) => //.
+- by proc; inline *; sp; if; auto => /> /#.
+- by proc; inline *; auto.
+- proc; inline CntG(KO2).sign KO2.sign; sp; if; 2: by auto => /> /#.
+  seq 5 : (RS.ns <= CntG.ns - 1 /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c).
+  + by inline *; sp; if; [wp; if; auto => /> /# | auto => /> /#].
+  by auto => /> /#.
+by proc; inline *; sp; if; [wp; if; auto => /> /# | auto => /> /#].
+qed.
+
+local module PK : POr = {
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    r <@ Cnt(ERO).get(x);
+    return r;
+  }
+
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ KO2.gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ KO2.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ KO2.sign(i, m);
+    return r;
+  }
+}.
+
+local lemma pk_eq : equiv [A(Cnt(ERO), CntG(KO2)).run ~ A(ROv(PK), CntG(GOv(PK))).run :
+  ={arg, glob A, Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}
+  ==> ={Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}].
+proof.
+proc (={Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}) => //.
+- by proc; inline *; sim.
+- by proc; inline *; sim.
+- by proc; inline *; sim.
+by proc; inline *; sim.
+qed.
+
+local lemma A_qsign2 : hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+proof. by conseq pk_eq (A_qsign PK) => /#. qed.
+
+local lemma A_qgen2 :
+  hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+proof. by conseq pk_eq (A_qgen PK) => /#. qed.
+
+local lemma a2_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0 /\ Cnt.c = 0
+  ==> RS.ns <= qsign /\ ! RS.bado].
+proof.
+have h1 : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0
+  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns <= qsign].
+- by conseq a2_inv A_qsign2.
+by conseq h1 (A_qchal ERO (CntG(KO2))) => /> /#.
+qed.
+
+local lemma pp2_post : hoare [PP2(A).main : true ==> ! RS.bado /\ RS.ns <= qsign].
+proof.
+proc.
+seq 16 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
+seq 1 : (! RS.bado /\ RS.ns <= qsign); 1: by call a2_run; auto.
+if; 2: by auto.
+inline *; seq 4 : (! RS.bado /\ RS.ns <= qsign); 1: by auto.
+by wp; if; [if; auto | auto].
+qed.
+
+local lemma pp2_fel &m :
+  Pr[PP2(A).main() @ &m : RS.badp /\ RS.ns <= qsign]
+  <= qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+proof.
+fel 16 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
+  [KO2.sign : (i \in MS.MSO.hon /\ msp_dom m); ERO.get : false]
+  (nq2 SRO.m <= RS.cq + RS.ns) => //.
+- rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qsign).
+- by inline *; auto => />; rewrite /nq2 fdom0 filter0 fcards0.
+- move=> b c; proc; sp; if.
+  + by if; auto => /> *; smt(nq2_set).
+  by auto => /> /#.
+- proc; rcondt 2; 1: by auto.
+  inline Schnorr(ERO).h1 ERO.get.
+  seq 9 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
+          1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+  + swap 2 -1.
+    seq 1 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
+            1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+    * wp; rnd (fun sg => Q2 MS.MSO.pp.`2 (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg / u ^ c,
+                                           g ^ sg / oget MS.MSO.vk.[i] ^ c) \in SRO.m /\ RS.cq <= qchal).
+      auto => /> &hr hb hn h0 hq.
+      case: (RS.cq{hr} <= qchal) => hc /=.
+      - apply (ler_trans _ _ _ (prog_pr SRO.m{hr} MS.MSO.pp{hr}.`2 m{hr} h{hr} (oget MS.MSO.vk{hr}.[i{hr}]) u{hr} c{hr})).
+        rewrite RField.mul1r; apply ler_wpmul2r; 1: smt(gt0_order invr_ge0).
+        smt().
+      by rewrite (mu_eq _ _ pred0) // mu0; smt(gt0_order ge0_qchal ge0_qsign invr_ge0).
+    by hoare; auto.
+  hoare; sp; if; [wp; if; auto => /> *; smt(nq2_setQ1 nq2_setQ2) | auto => /> *; smt()].
+- move=> c; proc; rcondt 2; 1: by auto.
+  by inline *; sp; if; [wp; if; auto => /> *; smt(nq2_setQ1 nq2_setQ2) | auto => /> *; smt(nq2_setQ1 nq2_setQ2)].
+move=> b c; proc; rcondf 2; 1: by auto.
+by auto.
+qed.
+
+(* Hop G_0 -> G_1 ([app:schnorr-ms-proofs], (vii), G_1).                *)
+local lemma hop_prog &m :
+  Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
+  <= Pr[PP2(A).main() @ &m : res] + qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+proof.
+have h1 : Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
+          <= Pr[PP2(A).main() @ &m : res \/ (RS.badp \/ RS.bado)].
+- by byequiv pp_pp2 => // /#.
+have h2 : Pr[PP2(A).main() @ &m : res \/ (RS.badp \/ RS.bado)]
+          <= Pr[PP2(A).main() @ &m : res \/ (RS.badp /\ RS.ns <= qsign)].
+- byequiv (_ : ={glob A} ==> ={res, RS.badp, RS.bado, RS.ns} /\ ! RS.bado{1} /\ RS.ns{1} <= qsign) => //; 2: smt().
+  conseq (_ : ={glob A} ==> ={res, RS.badp, RS.bado, RS.ns}) pp2_post _ => //.
+  by proc; sim.
+apply (ler_trans _ _ _ h1); apply (ler_trans _ _ _ h2); rewrite Pr[mu_or].
+have := pp2_fel &m; smt(ge0_mu).
+qed.
+
+local lemma a2_gen : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
+  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng].
+proof.
+proc (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng) => //.
+- proc; inline *; sp; if; auto => /> &hr.
+  + move=> hpre hi hc x _; case: hpre => [[sn n] [#] hn hs hns hg hle hsub h0 | [#] his hg hle hsub h0].
+    * split; 1: by apply ginv_add.
+      split; 1: smt().
+      split; 2: smt().
+      by rewrite hs subsetP => y; rewrite !in_fsetU in_fset1; smt(subsetP in_fsetU).
+    have : i{hr} \in MS.MSO.hon{hr} `|` MS.MSO.cor{hr} by smt(subsetP).
+    smt(in_fsetU).
+  move=> [[sn n] [#] hn hs hns hg hle hsub h0 | [#] his hg hle hsub h0] hf; 2: done.
+  rewrite hs; do 2! (split; 1: smt()).
+  split; 2: done.
+  by rewrite subsetP => y; rewrite in_fsetU in_fset1; smt(subsetP in_fsetU).
+- proc; inline *; auto => /> &hr hg hle hsub h0; split; 1: by apply ginv_sub.
+  move=> x; rewrite !in_fsetU in_fset1 in_fsetD in_fset1; smt(subsetP in_fsetU).
+- by proc; inline CntG(KO2).sign; wp; call (_ : true); auto.
+by proc; call (_ : true); auto.
+qed.
+
+local lemma a2_gen_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
+  /\ CntG.ng = 0 /\ CntG.seen = fset0
+  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen].
+proof. by conseq a2_gen A_qgen2 => /> /#. qed.
+
+local lemma pp2_guess : hoare [PP2(A).main : true ==>
+  res => exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi].
+proof.
+proc.
+seq 16 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor
+          /\ 0 <= RS.ng /\ CntG.ng = 0 /\ CntG.seen = fset0 /\ ! b).
+- by inline *; auto => />; smt(in_fset0 sub0set).
+seq 1 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen /\ ! b); 1: by call a2_gen_run; auto.
+if; 2: by auto.
+inline *; seq 4 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen /\ PP2.fi \in MS.MSO.hon); 1: by auto.
+by wp; if; [if; auto => />; smt() | auto => />; smt()].
+qed.
+
+(* Hop G_1 -> G_2 ([app:schnorr-ms-proofs], (vii), G_2).                *)
+local lemma hop_guess &m :
+  Pr[PP2(A).main() @ &m : res] <= qgen%r * Pr[PP3(A).main() @ &m : res].
+proof.
+have h : Pr[PP2(A).main() @ &m : res] * (1%r / qgen%r) <= Pr[PP3(A).main() @ &m : res].
+- byphoare (_ : (glob A) = (glob A){m} ==> res) => //.
+  proc.
+  seq 1 : (b /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi)
+          (Pr[PP2(A).main() @ &m : res]) (1%r / qgen%r) _ 0%r => //.
+  + call (_ : (glob A) = (glob A){m} ==> res /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi); 2: by auto.
+    bypr => &m0 hg.
+    have <- : Pr[PP2(A).main() @ &m0 : res] = Pr[PP2(A).main() @ &m : res].
+    * by byequiv (_ : ={glob A} ==> ={res}) => //; proc; sim.
+    byequiv (_ : ={glob A} ==> ={res, RS.gi, PP2.fi}
+                 /\ (res{1} => exists j, 0 <= j < qgen /\ RS.gi{1}.[j] = Some PP2.fi{1})) => //; 2: smt().
+    by conseq (_ : ={glob A} ==> ={res, RS.gi, PP2.fi}) pp2_guess _ => //; proc; sim.
+  + rnd (fun j => RS.gi.[j] = Some PP2.fi); skip => /> &hr hb j hj0 hj1 hgj.
+    apply (ler_trans (mu1 (DInterval.dinter 0 (qgen - 1)) j)).
+    * by rewrite DInterval.dinter1E; smt().
+    by apply mu_sub => x /= ->.
+have h1 : 0%r < qgen%r by smt(ge1_qgen).
+have -> : Pr[PP2(A).main() @ &m : res] = qgen%r * (Pr[PP2(A).main() @ &m : res] * (1%r / qgen%r)).
+- by field; smt().
+by apply ler_wpmul2l; smt().
+qed.
+
+(* G_2 with J sampled first and the key of generation J from XO.         *)
+local module D3p (XO : XRO.RO) = {
+  proc distinguish(x : unit) : bool = {
+    var b, h;
+
+    RS.jg <$ [0 .. qgen - 1];
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yv <$ dZqs;
+    RS.yg <- g ^ RS.yv;
+    RS.ab <- empty;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    RS.cq <- 0;
+    CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
+    RS.badc <- false;
+    MS.MSO(Schnorr, ERO).init();
+    (PP2.fi, PP2.fm, PP2.fp) <@ A(Cnt(ERO), CntG(KO3(XO))).run(MS.MSO.pp);
+    if (PP2.fi \in MS.MSO.hon /\ msp_dom PP2.fm /\ ! (PP2.fi \in MS.signed_on MS.MSO.sgnd PP2.fm)) {
+      h <@ Schnorr(ERO).h1(MS.MSO.pp.`1, PP2.fm);
+      b <- enc (h ^ oget MS.MSO.sk.[PP2.fi]) = PP2.fp;
+    }
+    return b /\ RS.gi.[RS.jg] = Some PP2.fi;
+  }
+}.
+
+local lemma pp3_lazy : equiv [PP3(A).main ~ XRO.MainD(D3p, XRO.RO).distinguish :
+  ={glob A} ==> ={res}].
+proof.
+proc; inline{1} PP2(A).main; inline{2} D3p(XRO.RO).distinguish.
+swap{1} 20 -19.
+seq 17 20 : (={glob A, RS.jg, SRO.m, glob MS.MSO, Cnt.c, RS.yv, RS.yg, RS.ab, RS.badp, RS.bado, RS.ns,
+               RS.ng, RS.gi, RS.cq, glob CntG} /\ b0{1} = b{2} /\ XRO.RO.m{2} = empty /\ RS.ng{2} = 0).
+- by inline *; auto.
+seq 1 1 : (={RS.jg, SRO.m, glob MS.MSO, Cnt.c, RS.yv, RS.yg, RS.ab, RS.badp, RS.bado, RS.ns,
+             RS.ng, RS.gi, RS.cq, glob CntG, PP2.fi, PP2.fm, PP2.fp} /\ b0{1} = b{2}).
+- call (_ : ={SRO.m, glob MS.MSO, Cnt.c, RS.yv, RS.yg, RS.ab, RS.badp, RS.bado, RS.ns,
+              RS.ng, RS.gi, RS.cq, RS.jg, glob CntG} /\ (RS.ng{2} <= RS.jg{2} => XRO.RO.m{2} = empty)).
+  + proc; inline CntG(KO2).gen CntG(KO3(XRO.RO)).gen KO2.gen KO3(XRO.RO).gen.
+    seq 2 2 : (#pre /\ ={i0}); 1: by auto.
+    sp; if => //; 2: by auto.
+    if{2}.
+    * inline XRO.RO.get; rcondt{2} 3; 1: by auto => />; smt(mem_empty).
+      by wp; rnd; auto => /> &2 _ _ _ x _; rewrite !get_set_sameE /= /#.
+    by wp; rnd; auto => /> /#.
+  + by proc; inline *; auto.
+  + proc; inline CntG(KO2).sign CntG(KO3(XRO.RO)).sign; wp.
+    call (_ : ={arg, SRO.m, glob MS.MSO, RS.yg, RS.ab, RS.badp, RS.bado, RS.ns, RS.cq} ==> ={res, SRO.m, glob MS.MSO, RS.yg, RS.ab, RS.badp, RS.bado, RS.ns, RS.cq}); 1: by sim.
+    by auto.
+  + by proc; inline Cnt(ERO).get; wp; call (_ : ={arg, SRO.m, RS.ab, RS.yg, RS.cq} ==> ={res, SRO.m, RS.ab, RS.yg, RS.cq}); [sim | auto].
+  by auto.
+wp; if => //.
+wp; call (_ : ={arg, SRO.m, RS.ab, RS.yg, RS.cq} ==> ={res}); 1: by sim.
+by auto.
+qed.
+
+local lemma pp3_eager &m :
+  Pr[PP3(A).main() @ &m : res] = Pr[XRO.MainD(D3p, XFE.FinRO).distinguish() @ &m : res].
+proof.
+have -> : Pr[PP3(A).main() @ &m : res] = Pr[XRO.MainD(D3p, XRO.RO).distinguish() @ &m : res].
+- by byequiv pp3_lazy.
+have hll : forall (x : unit), is_lossless dZqs by move=> _; exact dZqs_ll.
+exact (XFE.pr_RO_FinRO_D hll D3p &m tt (fun b => b)).
+qed.
+
+local lemma pp3_B : equiv [XRO.MainD(D3p, XFE.FinRO).distinguish ~ DDH1(BP(A)).main : ={glob A} ==> ={res}].
+proof.
+proc; inline{1} D3p(XFE.FinRO).distinguish XFE.FinRO.init; inline{2} BP(A).guess.
+unroll{1} 3; rcondt{1} 3; 1: by move=> &m; inline XRO.RO.init; auto.
+rcondf{1} 5; 1: by move=> &m; inline *; auto.
+inline{1} XRO.RO.sample XRO.RO.get XRO.RO.init.
+swap{2} 6 -4.
+seq 26 26 : (={glob A, SRO.m, glob MS.MSO, Cnt.c, RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado,
+               RS.ns, glob CntG, RS.badc, RS.yg} /\ b{1} = b0{2}
+             /\ RS.yg{1} = g ^ RS.yv{1} /\ XRO.RO.m{1} = empty.[tt <- r0{1}]
+             /\ RS.xg{2} = g ^ r0{1} /\ RS.zg{2} = g ^ (r0{1} * RS.yv{1})
+             /\ SRO.m{1} = empty /\ RS.gi{1} = empty /\ RS.ng{1} = 0 /\ 0 <= RS.jg{1}
+             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0 /\ ! RS.badc{2} /\ ! b{1}).
+- inline *; auto => />.
+  move=> r0 _; split => [_ j hj *| h]; [smt(DInterval.supp_dinter) | smt(mem_empty)].
+seq 1 1 : (if RS.badc{2}
+           then RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ ! b{1} /\ ! b0{2}
+           else ={SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+                  RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg,
+                  PP2.fi, PP2.fm, PP2.fp} /\ b{1} = b0{2} /\ ! b{1}
+                /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+                       MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+- call (_ : RS.badc,
+    ={SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+      RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg}
+    /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+           MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1},
+    RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+  + by move=> O RO hg hc hs hr; apply (A_ll O RO).
+  + proc; inline CntG(KO3(XFE.FinRO)).gen CntG(KOB).gen KO3(XFE.FinRO).gen KOB.gen.
+    seq 1 1 : (#pre); 1: by auto.
+    sp; if => //; 2: by auto => />.
+    if => //.
+    * inline XFE.FinRO.get; auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0 hi hc.
+      split.
+      - move=> i1; rewrite !get_setE /= => hne.
+        have hii : i1 <> i{2} by apply/negP => e; apply hne; rewrite e.
+        by rewrite hii /=; apply hsk; rewrite hnone.
+      split; 1: by move=> i1; rewrite !get_setE /= => <-.
+      split; 1: smt().
+      by move=> i1; rewrite get_setE /= => <-; rewrite !in_fsetU in_fset1.
+    auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0 hi hc hne x _.
+    have egi : RS.gi{2}.[RS.ng{2} <- i{2}].[RS.jg{2}] = RS.gi{2}.[RS.jg{2}] by rewrite get_setE; smt().
+    rewrite !egi; split.
+    * by move=> i1 h; rewrite !get_setE; case: (i1 = i{2}) => // _; apply hsk.
+    split.
+    * move=> i1 h; have hii : i1 <> i{2}.
+      - by apply/negP => e; have := hin i1 h; rewrite e in_fsetU; smt().
+      by rewrite !get_setE hii /=; apply hskJ.
+    split; 1: smt().
+    by move=> i1 /hin; rewrite !in_fsetU in_fset1; smt().
+  + move=> &2 _; proc; inline *; sp; if.
+    * by wp; if; auto => />; smt(lost_gen dZqs_ll).
+    by auto => /> /#.
+  + move=> &1; proc; inline *; sp; if; 2: by auto => /> /#.
+    by wp; if; auto => />; smt(dZqs_ll).
+  + proc; inline *; auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0; split.
+    * move=> hg; split; 1: smt().
+      by exists i{2}; rewrite hg /= in_fsetD in_fsetU !in_fset1.
+    move=> hg; split; 1: by apply hsk.
+    by move=> i1 /hin; rewrite !in_fsetU in_fsetD in_fset1; smt().
+  + move=> &2 _; proc; inline *; auto => /> &1 _ _ i1 hg hh hc.
+    by exists i1; rewrite hg /= in_fsetD in_fsetU hh hc.
+  + by move=> &1; proc; inline *; auto.
+  + proc; inline CntG(KO3(XFE.FinRO)).sign CntG(KOB).sign KO3(XFE.FinRO).sign KOB.sign.
+    sp; if => //.
+    exlim MS.MSO.pp{1}, m0{1} => pp0 mm0.
+    seq 1 1 : (={i0, m0, h, SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+                 RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg}
+               /\ ! RS.badc{2} /\ r0{1} = None /\ r0{2} = None /\ i0{1} \in MS.MSO.hon{1}
+               /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+                      MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1}
+               /\ pp0 = MS.MSO.pp{1} /\ mm0 = m0{1} /\ Q1 pp0.`1 mm0 \in SRO.m{1}
+               /\ h{1} = ofR1 (oget SRO.m{1}.[Q1 pp0.`1 mm0])).
+    * by call (h1_eq pp0.`1 mm0); auto => /> &1 &2.
+    seq 1 2 : (#pre /\ ={u}).
+    * auto => /> &1 &2 hb hh hx hab hsk hskJ hnone hin h0 hq.
+      case: (RS.gi{2}.[RS.jg{2}] = Some i0{2}) => hg /=; 2: by rewrite (hsk _ hg).
+      have [a b [eab [ha em]]] := hab (Q1 pp0.`1 mm0) hq _; 1: done.
+      have [hs _] := hskJ _ hg.
+      by rewrite eab em /= hs /=; exact tuple_eq.
+    seq 3 3 : (#pre /\ ={sg, c, t}); 1: by auto.
+    if => //.
+    * by auto => />.
+    by auto => /> &1 &2 hb hh hx hab hsk hskJ hnone hin h0 hq hn; apply abinv_setQ2.
+  + by auto => />.
+  + move=> &2 _; conseq (_ : true ==> true) (_ : RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor
+                                              ==> RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor) => //.
+    * by proc; inline CntG(KO3(XFE.FinRO)).sign; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + move=> &1; conseq (_ : true ==> true) (_ : RS.badc ==> RS.badc) => //.
+    * proc; inline CntG(KOB).sign KOB.sign; sp; if; 2: by auto.
+      seq 1 : RS.badc; 1: by call (_ : true); auto.
+      auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by proc*; call get_erob; auto => /> &1 &2.
+  + move=> &2 _; conseq (_ : true ==> true) (_ : RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor
+                                              ==> RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor) => //.
+    * by proc; inline Cnt(ERO).get; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + move=> &1; conseq (_ : true ==> true) (_ : RS.badc ==> RS.badc) => //.
+    * by proc; inline Cnt(EROB).get; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  skip => /> &1 &2 *; split.
+  split; 1: by rewrite mem_set.
+  split; 1: by rewrite get_set_sameE.
+  split; 1: by rewrite get_set_sameE.
+  split; 1: by move=> q; rewrite mem_empty.
+  split; 1: by move=> i; rewrite emptyE.
+  split; 1: by rewrite emptyE.
+  by move=> i; rewrite emptyE.
+  by move=> *; smt().
+  case (RS.badc{2}).
+- wp; if{1}.
+  + wp; call{1} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll).
+    if{2}; [wp; call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; skip => />; rewrite /lost; smt().
+  by if{2}; [wp; call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; skip => />; smt().
+if; 1: smt().
+- exlim MS.MSO.pp{1}, PP2.fm{1} => pp0 fm0.
+  wp; call (h1_eq pp0.`1 fm0).
+  auto => /> &1 &2 hpre hb hh hm hs; move: hpre; rewrite hb /= => -[#] eqm epp evk ehon ecor esgnd esigs ec eab eng egi ejg ecq ebp ebo eng2 ens2 eseen ebc eyg efi efm efs eb hcpl hnb.
+  rewrite /cpl => -[#] hy hx hxg hzg hab hsk hskJ hnone hin h0.
+  split; 1: by rewrite -epp /= hab.
+  move=> _ _ _ _ _ _ _ ab' m' hab' hmem.
+  rewrite -egi -ejg -efm -epp -eb.
+  case: (RS.gi{1}.[RS.jg{1}] = Some PP2.fi{1}) => hg //=.
+  have [hsJ _] := hskJ _ hg.
+  have [a b [eab' [_ em]]] := hab' _ hmem _; 1: done.
+  by rewrite em eab' /= hsJ /= hxg hzg -efi hy tuple_eq.
+by auto => /> /#.
+qed.
+
+(* The final game, as a PROM distinguisher over AO.                      *)
+local module DE (AO : ARO.RO) = {
+  proc distinguish(u : unit) : bool = {
+    var b, h, a;
+
+    ES.xv <$ dZqs;
+    RS.yv <$ dZqs;
+    ES.zv <$ dt;
+    RS.jg <$ [0 .. qgen - 1];
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yg <- g ^ RS.yv;
+    RS.xg <- g ^ ES.xv;
+    RS.zg <- g ^ ES.zv;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    RS.cq <- 0;
+    CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
+    RS.badc <- false;
+    MS.MSO(Schnorr, ERO).init();
+    (PP2.fi, PP2.fm, PP2.fp) <@ A(Cnt(EROE(AO)), CntG(KOE(AO))).run(MS.MSO.pp);
+    if (PP2.fi \in MS.MSO.hon /\ msp_dom PP2.fm /\ ! (PP2.fi \in MS.signed_on MS.MSO.sgnd PP2.fm)) {
+      h <@ Schnorr(EROE(AO)).h1(MS.MSO.pp.`1, PP2.fm);
+      a <@ AO.get(Q1 MS.MSO.pp.`1 PP2.fm);
+      b <- enc (RS.zg ^ a * RS.xg ^ (loge h - RS.yv * a)) = PP2.fp;
+    }
+    return b /\ ! RS.badc /\ RS.gi.[RS.jg] = Some PP2.fi;
+  }
+}.
+
+local lemma e_eq : equiv [DDH0(BP(A)).main ~ ARO.MainD(DE, ARO.RO).distinguish : ={glob A} ==> ={res}].
+proof.
+proc; inline{1} BP(A).guess; inline{2} DE(ARO.RO).distinguish ARO.RO.init.
+seq 27 23 : (={glob A, Cnt.c, glob CntG} /\ b0{1} = b{2} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+           /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}).
+- by inline *; auto => />; rewrite /abrel; smt(mem_empty).
+seq 1 1 : (={Cnt.c, glob CntG, PP2.fi, PP2.fm, PP2.fp} /\ b0{1} = b{2} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+           /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}).
+- call (_ : ={Cnt.c, glob CntG} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+           /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}).
+  + proc; inline *; seq 2 2 : (#pre /\ ={i0}); 1: by auto.
+    sp; if => //; 2: by auto.
+    by if => //; auto.
+  + by proc; inline *; auto.
+  + by proc; inline CntG(KOB).sign CntG(KOE(ARO.RO)).sign; wp; call sign_be; auto.
+  + by proc*; call get_be; auto.
+  by auto.
+if => //; 2: by auto.
+exlim MS.MSO.pp{1}, PP2.fm{1} => pp0 fm0.
+seq 1 1 : (={Cnt.c, glob CntG, PP2.fi, PP2.fm, PP2.fp, h} /\ b0{1} = b{2} /\ ={SRO.m, glob MS.MSO, RS.cq, RS.ng, RS.gi, RS.jg, RS.badp, RS.bado, RS.ns, RS.badc, RS.xg, RS.zg}
+           /\ RS.yg{1} = g ^ RS.yv{2} /\ abrel SRO.m{1} RS.ab{1} ARO.RO.m{2} RS.yv{2}
+           /\ Q1 pp0.`1 fm0 \in SRO.m{1} /\ h{1} = ofR1 (oget SRO.m{1}.[Q1 pp0.`1 fm0])
+           /\ pp0 = MS.MSO.pp{1} /\ fm0 = PP2.fm{1}).
+- by call (h1_be pp0.`1 fm0); auto => />.
+inline ARO.RO.get; rcondf{2} 3; 1: by auto => /> &hr; rewrite /abrel; smt().
+wp; rnd{2}; auto => /> &1 &2; rewrite /abrel => _ h2 hq; split; 1: exact dZqs_ll.
+by move=> _ r _; have [_ ->] := h2 _ hq _.
+qed.
+
+local lemma e_lro : equiv [ARO.MainD(DE, ARO.RO).distinguish ~ ARO.MainD(DE, ARO.LRO).distinguish :
+  ={glob A, glob MS.MSO, glob RS, glob ES, glob CntG, SRO.m, Cnt.c, PP2.fi, PP2.fm, PP2.fp, arg} ==> ={res}].
+proof.
+have hll : forall (x : in_t), is_lossless dZqs by move=> _; exact dZqs_ll.
+by conseq (ARO.FullEager.RO_LRO DE hll).
+qed.
+
+local lemma de_inv : hoare [A(Cnt(EROE(ARO.LRO)), CntG(KOE(ARO.LRO))).run :
+  einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp
+  ==> einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp].
+proof.
+proc (einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp) => //.
+- proc; inline *; sp; if; 2: by auto => /> /#.
+  by if; auto => />; smt(get_setE).
+- by proc; inline *; auto.
+- proc; inline *; sp; if; 2: by auto => />; smt(einv_sign).
+  seq 7 : (i0 = i /\ m0 = m /\ einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp /\ i0 \in MS.MSO.hon).
+  + seq 4 : (i0 = i /\ m0 = m /\ einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp /\ i0 \in MS.MSO.hon).
+    * by auto => /> /#.
+    seq 1 : (#pre); 1: by if; [if; auto | auto].
+    by auto.
+  if.
+  + auto => &hr [#] ->> ->> he hh hg /= r1 hr1.
+    have hA := einv_sign _ _ _ _ _ _ i{hr} m{hr} ARO.RO.m{hr}.[Q1 MS.MSO.pp{hr}.`1 m{hr} <- r1] he _.
+    * by move=> q; rewrite mem_set; smt().
+    have hB := einv_sign _ _ _ _ _ _ i{hr} m{hr} ARO.RO.m{hr} he _.
+    * by move=> q; smt().
+    by case: (Q1 MS.MSO.pp{hr}.`1 m{hr} \in ARO.RO.m{hr}) => _ /= sg _ c _; smt().
+  auto => &hr [#] ->> ->> he hh hg /= sg hsg c hc.
+  have hB := einv_sign _ _ _ _ _ _ i{hr} m{hr} ARO.RO.m{hr} he _.
+  + by move=> q; smt().
+  smt().
+proc; inline *; seq 3 : (#pre); 1: by auto.
+by wp; if; [if; auto | auto].
+qed.
+
+local lemma e_bound &m :
+  Pr[ARO.MainD(DE, ARO.LRO).distinguish() @ &m : res] <= 1%r / order%r + 1%r / (order - 1)%r.
+proof.
+byphoare => //; proc; inline DE(ARO.LRO).distinguish ARO.LRO.init.
+seq 5 : (ES.zv = ES.xv * RS.yv) (1%r / order%r) 1%r 1%r (1%r / (order - 1)%r) (ARO.RO.m = empty) => //.
+- by auto.
+- rnd (pred1 (ES.xv * RS.yv)); rnd; rnd; auto => /> x _ y _.
+  by rewrite dt1 RField.div1r.
+seq 19 : (ES.zv <> ES.xv * RS.yv /\ RS.xg = g ^ ES.xv /\ RS.zg = g ^ ES.zv /\ ! b
+          /\ einv ARO.RO.m RS.gi RS.jg RS.ng MS.MSO.sgnd MS.MSO.pp)
+          1%r (1%r / (order - 1)%r) 0%r 1%r => //.
+- case: (PP2.fi \in MS.MSO.hon /\ msp_dom PP2.fm /\ ! (PP2.fi \in MS.signed_on MS.MSO.sgnd PP2.fm)
+         /\ RS.gi.[RS.jg] = Some PP2.fi).
+  + rcondt 1; 1: by auto => /> /#.
+    seq 1 : (Q1 MS.MSO.pp.`1 PP2.fm \notin ARO.RO.m /\ ES.zv <> ES.xv * RS.yv
+             /\ RS.xg = g ^ ES.xv /\ RS.zg = g ^ ES.zv)
+            1%r (1%r / (order - 1)%r) 0%r 1%r => //.
+    * inline ARO.LRO.get; sp; rcondt 2; 1: by auto.
+      wp; rnd (fun a => enc (RS.zg ^ a * RS.xg ^ (loge h - RS.yv * a)) = PP2.fp); auto => /> &hr hq hz.
+      have hb := pred_fresh ES.xv{hr} RS.yv{hr} ES.zv{hr} (loge h{hr}) PP2.fp{hr} hz.
+      split; 1: by move: hb; rewrite RField.div1r.
+      by move=> _ v _; rewrite get_set_sameE.
+    hoare; call h1e_true.
+    auto => /> &hr _ _ _ h2 _ _ hs hg.
+    by apply/negP => hq; have := h2 _ hq; smt().
+  hoare; 1: by move=> *; smt(gt1_order).
+  if; 2: by auto => /> /#.
+  wp; call lget_true.
+  call h1e_true.
+  by auto => /> /#.
+hoare; call de_inv; inline *; auto => />; rewrite /einv; smt(mem_empty emptyE).
+qed.
+
+(* [thm:schnorr-ms-security] (vii): projection unpredictability under DDH. *)
+lemma schnorr_proj_pred &m :
+  Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
+  <= (qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+                 + 3%r / order%r).
+proof.
+have h1 := hop_prog &m.
+have h2 := hop_guess &m.
+have e3 : Pr[PP3(A).main() @ &m : res] = Pr[DDH1(BP(A)).main() @ &m : res].
+- by rewrite (pp3_eager &m); byequiv pp3_B.
+have e4 : Pr[DDH0(BP(A)).main() @ &m : res] = Pr[ARO.MainD(DE, ARO.RO).distinguish() @ &m : res].
+- by byequiv e_eq.
+have e5 : Pr[ARO.MainD(DE, ARO.RO).distinguish() @ &m : res]
+          = Pr[ARO.MainD(DE, ARO.LRO).distinguish() @ &m : res].
+- by byequiv e_lro.
+have h6 := e_bound &m.
+have h7 : 1%r / order%r + 1%r / (order - 1)%r <= 3%r / order%r.
+- have ho : 2 <= order by smt(gt1_order).
+  have hq : 2%r <= order%r by smt().
+  have -> : 3%r / order%r = 1%r / order%r + 1%r / (order - 1)%r
+                           + (order - 2)%r / (order%r * (order - 1)%r).
+  + rewrite !fromintB; field; 1,2: smt().
+    rewrite RField.expr2; have : 0%r < order%r * (order%r - 1%r) by apply mulr_gt0; smt().
+    smt().
+  have : 0%r <= (order - 2)%r / (order%r * (order - 1)%r).
+  + by apply divr_ge0; smt().
+  smt().
+have hq : 0%r <= qgen%r by smt(ge1_qgen).
+have h5 : Pr[PP3(A).main() @ &m : res]
+          <= `|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]| + 3%r / order%r by smt().
+have h8 := ler_wpmul2l _ hq _ _ h5.
+have -> : (qsign * (qchal + qsign))%r / order%r = qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+- by rewrite fromintM; field; smt(gt0_order).
+smt().
+qed.
+
+end section ProjUnpredictability.

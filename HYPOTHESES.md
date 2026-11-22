@@ -832,6 +832,41 @@ The paper's "no list-length factor" corresponds to `RO_LRO`. The terminal
 H_2 entries of the other constituents are dummy samplings and do not
 enter the count. The hypotheses are those of (iii).
 
+## [thm:schnorr-ms-security] (vii): projection unpredictability under DDH (`schnorr_proj_pred`, `proof/SchnorrROM.eca`)
+
+```
+Pr[ProjPred(Schnorr, SRO, A)]
+  <=  Q_sign (Q_chal + Q_sign) / q
+      + Q_gen ( |Pr[DDH1(BP(A))] - Pr[DDH0(BP(A))]| + 3 / q )
+```
+
+This is the bound of [app:schnorr-ms-proofs] (vii). `BP(A)` is the
+reduction of (iii) with the guarded Proj-Pred finalizer. That finalizer
+compares the prediction with enc(Z^a X^b) for the exponents (a, b) of the
+H_1 entry of the message.
+
+| Hop | EasyCrypt | Bound |
+|---|---|---|
+| G_0 -> G_1: encoded H_1 entries and keyless signing; the finalizer keeps only H_1(m) (the honest projection is enc(H_1(m)^x), part (i)) | `hop_prog` (`pp_pp2`, `pp2_fel`) | Q_sign (Q_chal + Q_sign)/q |
+| G_1 -> G_2: guess the generation J of the target handle | `hop_guess` | factor Q_gen |
+| G_2 = Game DDH with a real tuple | `pp3_eager`, `pp3_B` | equality |
+| Random tuple | `e_eq`, `e_lro`, `e_bound` | 1/q + 1/(q-1) <= 3/q |
+
+The last row follows the paper's final argument, in three steps:
+1. **Representation change (`e_eq`).** In the random-tuple world, an H_1
+   entry is sampled as h = g^w. The exponent a of its encoding goes to a
+   PROM oracle `ARO`, with b = w - y a.
+2. **Lazy sampling (`e_lro`).** `RO_LRO` delays the sampling of a to its
+   first use: signing under generation J, or the final test.
+3. **The bound (`e_bound`).** A winning prediction needs the handle of J
+   never to have signed m (invariant `einv`), so a is fresh at the test.
+   If z = xy, which has probability 1/q, the test may succeed. Otherwise
+   the test value X^w g^((z - xy) a) is injective in a, and a fresh a
+   matches the prediction with probability at most 1/(q-1)
+   (`pred_fresh`).
+
+The hypotheses are those of (iii).
+
 ## Modelling conventions
 
 - **Failed oracle checks continue the run.** In the paper, a failed check
