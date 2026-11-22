@@ -2135,4 +2135,60 @@ have [hq1 [hq2 hc]] := hr hr'.
 by apply (binv_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb2 hns hgi hq1 hq2 hc hf).
 qed.
 
+local lemma erob_cnt c0 q0 : hoare [Cnt(EROB).get : Cnt.c = c0 /\ x = q0 ==> Cnt.c = c0 + b2i (isQ2 q0)].
+proof.
+proc; inline EROB.get.
+seq 1 : (Cnt.c = c0 + b2i (isQ2 q0)); 1: by if; auto => /> /#.
+by sp; if; [if; auto | auto]; smt().
+qed.
+
+local lemma verb_cnt cc :
+  hoare [Schnorr(Cnt(EROB)).ver : Cnt.c = cc ==> Cnt.c <= cc + 1].
+proof.
+proc; inline Schnorr(Cnt(EROB)).h1 Schnorr(Cnt(EROB)).h2; sp; if; 2: by auto => /> /#.
+seq 3 : (Cnt.c = cc).
+- by ecall (erob_cnt cc (Q1 k m0)); auto.
+by wp; ecall (erob_cnt cc (Q2 k0 tr)); auto => />; smt().
+qed.
+
+local lemma b_cnt : hoare [B(A).guess : true ==> Cnt.c <= qchal + 1].
+proof.
+proc.
+seq 21 : (Cnt.c = 0); 1: by inline *; auto.
+seq 1 : (Cnt.c <= qchal); 1: by call (A_qchal EROB (CntG(KOB))); auto.
+if; 2: by auto => />; smt(ge0_qchal).
+exlim Cnt.c => cc; wp; call (verb_cnt cc); auto => /> /#.
+qed.
+
+local lemma erob_z : hoare [Cnt(EROB).get : (loge RS.zg <> loge RS.xg * loge RS.yg) ==> (loge RS.zg <> loge RS.xg * loge RS.yg)].
+proof.
+proc; inline EROB.get.
+seq 1 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by if; auto.
+by sp; if; [if; auto | auto]; smt().
+qed.
+
+(* B never changes X, Y, Z. *)
+local lemma b_z : hoare [B(A).guess : loge gz <> loge gx * loge gy ==> loge RS.zg <> loge RS.xg * loge RS.yg].
+proof.
+proc.
+seq 21 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by inline *; auto.
+seq 1 : (loge RS.zg <> loge RS.xg * loge RS.yg).
+- call (_ : (loge RS.zg <> loge RS.xg * loge RS.yg)) => //.
+  + proc; inline *; seq 2 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by if; auto.
+    by if; [if; auto | auto].
+  + by proc; inline *; auto.
+  + proc; inline *; sp; if; 2: by auto.
+    seq 3 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by auto.
+    seq 1 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by if; auto.
+    seq 1 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by if; [if; auto | auto].
+    seq 7 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by auto.
+    seq 1 : (loge RS.zg <> loge RS.xg * loge RS.yg); 1: by if; [if; auto | auto].
+    by auto.
+  + by conseq erob_z.
+if; 2: by auto.
+inline Schnorr(Cnt(EROB)).ver Schnorr(Cnt(EROB)).h1 Schnorr(Cnt(EROB)).h2.
+sp; if; 2: by auto.
+by wp; call erob_z; wp; call erob_z; auto.
+qed.
+
 end section IndvUnforgeability.
