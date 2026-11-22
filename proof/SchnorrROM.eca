@@ -1464,6 +1464,56 @@ move=> k' t'; rewrite mem_set get_setE mem_set; case: (Q2 k' t' = Q2 k t) => // 
 by apply (hbad k' t').
 qed.
 
+lemma kob_gen : hoare [CntG(KOB).gen : binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp].
+proof.
+proc; inline KOB.gen.
+seq 1 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp); 1: by auto.
+sp; if; 2: by auto.
+if.
+- auto; move=> &hr hpre; have hng : RS.ng{hr} = RS.jg{hr} by smt().
+  by rewrite /= hng; apply binv_genJ; smt().
+by auto; move=> &hr hpre x _ /=; apply binv_gen; smt().
+qed.
+
+lemma kob_cor : hoare [CntG(KOB).corrupt : binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp].
+proof. by proc; inline *; auto; move=> &hr hb /=; apply binv_cor. qed.
+
+lemma ero_binv x0 : hoare [ERO.get : x = x0 /\ ! isQ2 x /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp
+  ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ x0 \in SRO.m /\ res = oget SRO.m.[x0]].
+proof.
+proc; rcondf 1; 1: by auto.
+if; 2: by auto.
+rcondf 1; 1: by auto.
+wp; rnd; rnd; auto; move=> &hr [[-> [hq hb]] hnm] a ha b _ /=.
+split; 2: by rewrite mem_set.
+by apply binv_setQ1 => //; smt(supp_dexcepted).
+qed.
+
+lemma kob_sign : hoare [CntG(KOB).sign : binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp].
+proof.
+proc; inline KOB.sign.
+seq 1 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp); 1: by auto.
+sp; if; 2: by auto.
+exlim MS.MSO.pp, m0 => pp0 mm0.
+seq 1 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ i0 \in MS.MSO.hon /\ pp0 = MS.MSO.pp /\ mm0 = m0
+         /\ Q1 pp0.`1 mm0 \in SRO.m /\ h = ofR1 (oget SRO.m.[Q1 pp0.`1 mm0])).
+- inline Schnorr(ERO).h1; wp; ecall (ero_binv (Q1 pp0.`1 mm0)); auto; smt().
+seq 5 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ i0 \in MS.MSO.hon /\ pp0 = MS.MSO.pp /\ mm0 = m0
+         /\ Q1 pp0.`1 mm0 \in SRO.m /\ h = ofR1 (oget SRO.m.[Q1 pp0.`1 mm0])
+         /\ t.`1 = m0 /\ t.`3 = h /\ t.`4 = oget MS.MSO.vk.[i0]
+         /\ t.`5 = (if RS.gi.[RS.jg] = Some i0
+                    then RS.zg ^ (oget RS.ab.[Q1 MS.MSO.pp.`1 m0]).`1 * RS.xg ^ (oget RS.ab.[Q1 MS.MSO.pp.`1 m0]).`2
+                    else h ^ oget MS.MSO.sk.[i0])).
+- by auto.
+if.
+- by auto; move=> &hr [#] hb hi *; case: (RS.cq{hr} <= qchal) => _ /=; apply binv_rec.
+auto; move=> &hr [#] hb hi epp emm hq hh h1 h3 h4 h5 hin.
+rewrite /=; apply (binv_prog _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ m0{hr}) => //.
+- by rewrite -epp -emm.
+- by rewrite h3 hh epp emm.
+by rewrite h5 h3.
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
