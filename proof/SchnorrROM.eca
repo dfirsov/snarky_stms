@@ -620,8 +620,9 @@ module UF2 (A : MS.Adv_HMS) = {
     RS.ns <- 0;
     RS.ng <- 0;
     RS.gi <- empty;
+    CntG.ns <- 0;
     MS.MSO(Schnorr, ERO).init();
-    (fi, fm, fs) <@ A(Cnt(ERO), KO2).run(MS.MSO.pp);
+    (fi, fm, fs) <@ A(Cnt(ERO), CntG(KO2)).run(MS.MSO.pp);
     if (fi \in MS.MSO.hon /\ msp_dom fm /\ ! (fi \in MS.signed_on MS.MSO.sgnd fm)) {
       b <@ Schnorr(Cnt(ERO)).ver(MS.MSO.pp, oget MS.MSO.vk.[fi], fm, fs);
     }
@@ -773,6 +774,39 @@ rcondt{1} 1; 1: by auto.
 by auto => /> &1 &2 _ _; rewrite get_set_sameE.
 qed.
 
+(* Signing: honest signing and keyless signing agree until a          *)
+(* programming failure.                                                 *)
+lemma sign_12 : equiv [MS.MSO(Schnorr, SRO).sign ~ KO2.sign :
+  ={arg, SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+  /\ (forall j, j \in MS.MSO.hon{2} => MS.MSO.vk{2}.[j] = Some (g ^ oget MS.MSO.sk{2}.[j]))
+  ==> ! (RS.badp \/ RS.bado){2} => ={res, SRO.m, glob MS.MSO}].
+proof.
+transitivity KO1.sign (={arg, SRO.m, glob MS.MSO} ==> ={res, SRO.m, glob MS.MSO})
+  (={arg, SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+   /\ (forall j, j \in MS.MSO.hon{2} => MS.MSO.vk{2}.[j] = Some (g ^ oget MS.MSO.sk{2}.[j]))
+   ==> ! (RS.badp \/ RS.bado){2} => ={res, SRO.m, glob MS.MSO}) => //.
+- by move=> &1 &2 [#] *; exists SRO.m{1} MS.MSO.cor{1} MS.MSO.hon{1} MS.MSO.pp{1} MS.MSO.sgnd{1} MS.MSO.sigs{1} MS.MSO.sk{1} MS.MSO.vk{1} arg{1}; smt().
+- exact sign_ko1.
+exact sign_ko2.
+qed.
+
+lemma ver_eq2 : equiv [Schnorr(Cnt(BadRO)).ver ~ Schnorr(Cnt(ERO)).ver :
+  ={arg, SRO.m, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m, Cnt.c}].
+proof.
+proc; sp; if => //.
+inline Schnorr(Cnt(BadRO)).h1 Schnorr(Cnt(BadRO)).h2 Schnorr(Cnt(ERO)).h1 Schnorr(Cnt(ERO)).h2.
+by wp; call get_ero; wp; call get_ero; auto.
+qed.
+
+lemma badro_ll : islossless Cnt(BadRO).get.
+proof. by proc; inline *; sp; if; auto => />; smt(dout_ll). qed.
+
+lemma ero_ll : islossless ERO.get.
+proof. by proc; sp; if; [if; auto => />; smt(dout_ll dZqs_ll dbc_ll) | auto]. qed.
+
+op keyinv (hon : int fset) (sk : (int, exp) fmap) (vk : (int, group) fmap) =
+  forall j, j \in hon => vk.[j] = Some (g ^ oget sk.[j]).
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2}.
@@ -781,6 +815,17 @@ declare axiom ge0_qchal : 0 <= qchal.
 
 declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
   hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+(* A makes at most Q_sign signing calls.                                *)
+declare axiom A_qsign (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
+  hoare [A(O, CntG(Go)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+(* PPT: A terminates when its oracles do.                               *)
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
 
 (* Hop G_0 -> G_1: false statements.                                    *)
 local lemma uf_uf1 : equiv [MS.IndvUF(Schnorr, SRO, A).main ~ UF1(A).main : ={glob A} ==> ={res}].
@@ -855,5 +900,51 @@ have h : Pr[UF1(A).main() @ &m : res]
   by proc; sim.
 apply (ler_trans _ _ _ h); rewrite Pr[mu_or].
 have := uf1_fel &m; smt(ge0_mu).
+qed.
+(* Hop G_1 -> G_2: encoded H_1 entries and keyless signing, up to a     *)
+(* programming failure.                                                 *)
+local lemma uf1_uf2 : equiv [UF1(A).main ~ UF2(A).main : ={glob A}
+  ==> ! (RS.badp \/ RS.bado){2} =>
+      ={res, SRO.m, MS.MSO.pp, MS.MSO.vk} /\ UF1.fi{1} = UF2.fi{2} /\ UF1.fm{1} = UF2.fm{2} /\ UF1.fs{1} = UF2.fs{2}].
+proof.
+proc.
+seq 5 13 : (={glob A, b, SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
+            /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2} /\ ! RS.badp{2} /\ ! RS.bado{2}).
+- by inline *; auto => />; split; [exact dZqs_ll | move=> *; rewrite /keyinv; smt(in_fset0)].
+seq 1 1 : (! (RS.badp \/ RS.bado){2} =>
+             ={b, SRO.m, glob MS.MSO, Cnt.c} /\ UF1.fi{1} = UF2.fi{2} /\ UF1.fm{1} = UF2.fm{2}
+             /\ UF1.fs{1} = UF2.fs{2} /\ RS.yg{2} = g ^ RS.yv{2}).
+- call (_ : RS.badp \/ RS.bado, ={SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
+                                /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2}).
+  + by move=> O RO hg hc hs hr; apply (A_ll O RO).
+  + proc; inline *; seq 0 1 : (#pre); 1: by auto.
+    sp; if => //; auto => /> &2 _ hk _ _ x _ j; rewrite /keyinv in_fsetU in_fset1 !get_setE.
+    by case: (j = i{2}) => // _ /= hj; apply hk.
+  + by move=> &2 _; islossless; exact dZqs_ll.
+  + by move=> _; proc; inline *; sp; if; auto => />; smt(dZqs_ll).
+  + by proc; inline *; auto => /> &1 &2 hk j; rewrite in_fsetD in_fset1 => -[/hk].
+  + by move=> &2 _; islossless.
+  + by move=> &1; proc; inline *; auto.
+  + by proc*; inline CntG(KO2).sign; wp; call sign_12; auto => /> &2 _ hk; exact hk.
+  + by move=> &2 _; islossless; smt(dout_ll).
+  + move=> _; conseq (_ : true ==> true) (_ : RS.badp \/ RS.bado ==> RS.badp \/ RS.bado) => //.
+    * proc; inline *; sp; if; 2: by auto.
+      by seq 4 : (RS.badp \/ RS.bado); [sp; if; [if; auto | auto] | auto].
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by proc*; call get_ero; auto.
+  + by move=> &2 _; exact badro_ll.
+  + move=> _; conseq (_ : true ==> true) (_ : RS.badp \/ RS.bado ==> RS.badp \/ RS.bado) => //.
+    * proc; inline *; sp; if; 2: by auto => /> /#.
+      by wp; if; auto => /> /#.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by auto => />; smt().
+case (RS.badp{2} \/ RS.bado{2}).
+- conseq (_ : RS.badp{2} \/ RS.bado{2} ==> RS.badp{2} \/ RS.bado{2}) => //.
+  if{1}; [call{1} (_ : true ==> true); 1: by islossless; smt(dout_ll) | ].
+  + by if{2}; [call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; auto.
+  by if{2}; [call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; auto.
+if; 1: smt().
+- by wp; call ver_eq2; auto => /> /#.
+by auto => /> /#.
 qed.
 end section IndvUnforgeability.
