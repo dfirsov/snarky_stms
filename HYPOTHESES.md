@@ -715,6 +715,43 @@ over the H_2 queries of the adversary and of the two final verifications
 | `ge0_qchal` | `0 <= Q_chal` | |
 | `A_qchal` | A makes at most `Q_chal` queries to H_2, against any oracle and game oracles | the bound Q_chal of the theorem ("adversarial H_2 queries", including those of public algorithms, which A runs through its oracle). Signing entries are not counted, as in the paper |
 
+## [thm:schnorr-ms-security] (iii): individual unforgeability under DDH (`schnorr_indv_uf`, `proof/SchnorrROM.eca`)
+
+```
+Pr[IndvUF(Schnorr, SRO, A)]
+  <=  (Q_chal + 1 + Q_sign (Q_chal + Q_sign)) / q
+      + Q_gen ( |Pr[DDH1(B(A))] - Pr[DDH0(B(A))]| + (Q_chal + 2) / q )
+```
+
+This is the bound of [app:schnorr-ms-proofs] (iii). `DDH1`/`DDH0` are
+Game DDH ([def:ddh]) with x, y uniform in Z_q^* and Z = g^(xy) or Z
+uniform in G. `B(A)` is the reduction of the paper; it runs A once,
+without rewinding. The proof follows the paper's hops:
+
+| Hop | EasyCrypt | Bound |
+|---|---|---|
+| G_0 -> G_1: the final transcript is a true statement | `hop_false` (`uf1_fel`) | (Q_chal + 1)/q |
+| G_1 -> G_2: H_1 entries encoded as Y^a g^b (a != 0), keyless signing by programming H_2 | `hop_prog` (`uf1_uf2`, `uf2_fel`) | Q_sign (Q_chal + Q_sign)/q |
+| G_2 -> G_3: guess the generation J of the forged key | `hop_guess` | factor Q_gen |
+| G_3 = Game DDH with b = 1 | `uf3_eager` (PROM `FinEager` for the eager key), `uf3_B` | equality |
+| b = 0: Z uniform | `ddh0_bound` (`b_win`, `b_z`, `b_fel`) | (Q_chal + 2)/q |
+
+In the last hop, the invariant `binv` of B's run shows that a winning
+output has Z = g^(xy) (probability 1/q) or an unprogrammed H_2 entry of a
+false statement with an accepting answer (`badf`, at most
+(Q_chal + 1)/q by `fel`); `binv_final` is the algebraic step.
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `ge0_qchal`, `A_qchal` | as in (vi) | the bound Q_chal |
+| `ge0_qsign`, `A_qsign` | A makes at most `Q_sign` signing calls, against any oracles | the bound Q_sign |
+| `ge1_qgen`, `A_qgen` | A makes at most `Q_gen` fresh original-key generations (`CntG.ng`, counted once per handle) | the bound Q_gen |
+| `A_ll` | A terminates when its oracles do | PPT; needed by the up-to-bad steps |
+
+The adversary may not read the game's own state (the restriction on
+`A`). The ghost counter `RS.cq` duplicates `Cnt.c` because `A_qchal`
+forbids game oracles from reading `Cnt.c`.
+
 ## Modelling conventions
 
 - **Failed oracle checks continue the run.** In the paper, a failed check

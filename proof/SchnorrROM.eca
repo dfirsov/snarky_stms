@@ -2191,4 +2191,75 @@ sp; if; 2: by auto.
 by wp; call erob_z; wp; call erob_z; auto.
 qed.
 
+local lemma b_fel &m gx gy gz :
+  Pr[B(A).guess(gx, gy, gz) @ &m : RS.badf /\ Cnt.c <= qchal + 1] <= (qchal + 1)%r * (1%r / order%r).
+proof.
+fel 21 Cnt.c (fun _ => 1%r / order%r) (qchal + 1) RS.badf [Cnt(EROB).get : (isQ2 x)] => //.
+- rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qchal).
+- by inline *; auto.
+- proc; inline EROB.get; rcondt 1; 1: by auto.
+  sp; if; 2: by hoare; auto => />; smt(gt0_order).
+  rcondt 1; 1: by auto => /> /#.
+  wp; rnd (badq x0); auto => /> &hr *; have := badq_pr x0{hr}; smt().
+- move=> c; exlim arg => q.
+  conseq (erob_cnt c q); smt().
+move=> b c; proc; inline EROB.get; rcondf 1; 1: by auto.
+sp; if; 2: by auto => /> /#.
+by rcondf 1; auto => /> /#.
+qed.
+
+local lemma b_fel_ph : phoare [B(A).guess : true ==> RS.badf /\ Cnt.c <= qchal + 1]
+  <= ((qchal + 1)%r * (1%r / order%r)).
+proof. by bypr => &m0 _; apply (b_fel &m0 gx{m0} gy{m0} gz{m0}). qed.
+
+(* E4: the random-tuple world. *)
+local lemma ddh0_bound &m : Pr[DDH0(B(A)).main() @ &m : res] <= (qchal + 2)%r / order%r.
+proof.
+have h1 : Pr[DDH0(B(A)).main() @ &m : res]
+          <= Pr[DDH0(B(A)).main() @ &m : loge RS.zg = loge RS.xg * loge RS.yg \/ (RS.badf /\ Cnt.c <= qchal + 1)].
+- byequiv (_ : ={glob A} ==> ={res, RS.badf, Cnt.c, RS.xg, RS.yg, RS.zg}
+               /\ (res{1} => loge RS.zg{1} = loge RS.xg{1} * loge RS.yg{1} \/ RS.badf{1})
+               /\ Cnt.c{1} <= qchal + 1) => //; 2: smt().
+  conseq (_ : ={glob A} ==> ={res, RS.badf, Cnt.c, RS.xg, RS.yg, RS.zg})
+         (_ : true ==> (res => loge RS.zg = loge RS.xg * loge RS.yg \/ RS.badf) /\ Cnt.c <= qchal + 1) _ => //.
+  + by proc; call (_ : true ==> (res => loge RS.zg = loge RS.xg * loge RS.yg \/ RS.badf) /\ Cnt.c <= qchal + 1);
+       [conseq b_win b_cnt | auto].
+  by proc; sim.
+have h2 : Pr[DDH0(B(A)).main() @ &m : loge RS.zg = loge RS.xg * loge RS.yg] <= 1%r / order%r.
+- byphoare (_ : true ==> loge RS.zg = loge RS.xg * loge RS.yg) => //.
+  proc; seq 3 : (z = x * y) (1%r / order%r) 1%r _ 0%r => //.
+  + by rnd (pred1 (x * y)); rnd; rnd; auto => /> x _ y _; rewrite dt1 RField.div1r.
+  by hoare; call b_z; auto => /> &hr; rewrite !loggK.
+have h3 : Pr[DDH0(B(A)).main() @ &m : RS.badf /\ Cnt.c <= qchal + 1] <= (qchal + 1)%r * (1%r / order%r).
+- by byphoare (_ : true ==> RS.badf /\ Cnt.c <= qchal + 1) => //; proc; call b_fel_ph; auto.
+apply (ler_trans _ _ _ h1); rewrite Pr[mu_or].
+have -> : (qchal + 2)%r / order%r = 1%r / order%r + (qchal + 1)%r * (1%r / order%r).
+- by rewrite fromintD; field; smt(gt0_order).
+smt(ge0_mu).
+qed.
+
+(* [thm:schnorr-ms-security] (iii): individual unforgeability under DDH. *)
+lemma schnorr_indv_uf &m :
+  Pr[MS.IndvUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+have h0 := hop_false &m.
+have h1 := hop_prog &m.
+have h2 := hop_guess &m.
+have e3 : Pr[UF3(A).main() @ &m : res] = Pr[DDH1(B(A)).main() @ &m : res].
+- by rewrite (uf3_eager &m); byequiv uf3_B.
+have h4 := ddh0_bound &m.
+have hq : 0%r <= qgen%r by smt(ge1_qgen).
+have h5 : Pr[UF3(A).main() @ &m : res]
+          <= `|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+             + (qchal + 2)%r / order%r by smt().
+have h6 := ler_wpmul2l _ hq _ _ h5.
+have -> : (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+          = (qchal + 1)%r / order%r + qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+- by rewrite fromintD fromintM; field; smt(gt0_order).
+smt().
+qed.
+
 end section IndvUnforgeability.
