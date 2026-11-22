@@ -1212,6 +1212,21 @@ rewrite /lost => -[hj [i' [hg [hh hc]]]]; split; 1: done.
 by exists i'; rewrite hg /= in_fsetD in_fsetU hh hc.
 qed.
 
+lemma h1_eq k0 m0 : equiv [Schnorr(ERO).h1 ~ Schnorr(ERO).h1 :
+  arg{1} = (k0, m0) /\ ={arg, SRO.m, RS.ab, RS.yg, RS.cq} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+  ==> ={res, SRO.m, RS.ab, RS.yg, RS.cq} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+      /\ Q1 k0 m0 \in SRO.m{1} /\ res{1} = ofR1 (oget SRO.m{1}.[Q1 k0 m0])].
+proof.
+proc; inline ERO.get; sp.
+conseq (_ : x{1} = Q1 k0 m0 /\ ={x, SRO.m, RS.ab, RS.yg, RS.cq} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1} ==> _).
+- by move=> &1 &2 /> /#.
+if => //.
+- rcondf{1} 1; 1: by auto. rcondf{2} 1; 1: by auto.
+  wp; rnd; rnd; auto => /> &2 *; split; 2: smt(mem_set get_setE).
+  by apply abinv_setQ1 => //; smt(supp_dexcepted).
+by auto.
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
@@ -1601,7 +1616,7 @@ seq 26 26 : (={glob A, SRO.m, glob MS.MSO, Cnt.c, RS.ab, RS.ng, RS.gi, RS.jg, RS
              /\ RS.yg{1} = g ^ RS.yv{1} /\ XRO.RO.m{1} = empty.[tt <- r0{1}]
              /\ RS.xg{2} = g ^ r0{1} /\ RS.zg{2} = g ^ (r0{1} * RS.yv{1})
              /\ SRO.m{1} = empty /\ RS.gi{1} = empty /\ RS.ng{1} = 0 /\ 0 <= RS.jg{1}
-             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0).
+             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0 /\ ! RS.badc{2}).
 - inline *; auto => />.
   move=> r0 _; split => [_ j hj *| h]; [smt(DInterval.supp_dinter) | smt(mem_empty)].
 seq 1 1 : (if RS.badc{2}
@@ -1653,13 +1668,54 @@ seq 1 1 : (if RS.badc{2}
   + move=> &2 _; proc; inline *; auto => /> &1 _ _ i1 hg hh hc.
     by exists i1; rewrite hg /= in_fsetD in_fsetU hh hc.
   + by move=> &1; proc; inline *; auto.
-  + admit.
-  + admit.
-  + admit.
-  + admit.
-  + admit.
-  + admit.
-  + admit.
-admit.
+  + proc; inline CntG(KO3(XFE.FinRO)).sign CntG(KOB).sign KO3(XFE.FinRO).sign KOB.sign.
+    sp; if => //.
+    exlim MS.MSO.pp{1}, m0{1} => pp0 mm0.
+    seq 1 1 : (={i0, m0, h, SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+                 RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg}
+               /\ ! RS.badc{2} /\ r0{1} = None /\ r0{2} = None /\ i0{1} \in MS.MSO.hon{1}
+               /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+                      MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1}
+               /\ pp0 = MS.MSO.pp{1} /\ mm0 = m0{1} /\ Q1 pp0.`1 mm0 \in SRO.m{1}
+               /\ h{1} = ofR1 (oget SRO.m{1}.[Q1 pp0.`1 mm0])).
+    * by call (h1_eq pp0.`1 mm0); auto => /> &1 &2.
+    seq 1 2 : (#pre /\ ={u}).
+    * auto => /> &1 &2 hb hh hx hab hsk hskJ hnone hin h0 hq.
+      case: (RS.gi{2}.[RS.jg{2}] = Some i0{2}) => hg /=; 2: by rewrite (hsk _ hg).
+      have [a b [eab [ha em]]] := hab (Q1 pp0.`1 mm0) hq _; 1: done.
+      have [hs _] := hskJ _ hg.
+      by rewrite eab em /= hs /=; exact tuple_eq.
+    seq 3 3 : (#pre /\ ={sg, c, t}); 1: by auto.
+    if => //.
+    * by auto => />.
+    by auto => /> &1 &2 hb hh hx hab hsk hskJ hnone hin h0 hq hn; apply abinv_setQ2.
+  + by auto => />.
+  + move=> &2 _; conseq (_ : true ==> true) (_ : RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor
+                                              ==> RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor) => //.
+    * by proc; inline CntG(KO3(XFE.FinRO)).sign; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + move=> &1; conseq (_ : true ==> true) (_ : RS.badc ==> RS.badc) => //.
+    * proc; inline CntG(KOB).sign KOB.sign; sp; if; 2: by auto.
+      seq 1 : RS.badc; 1: by call (_ : true); auto.
+      auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + by proc*; call get_erob; auto => /> &1 &2.
+  + move=> &2 _; conseq (_ : true ==> true) (_ : RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor
+                                              ==> RS.badc /\ lost RS.gi RS.jg RS.ng MS.MSO.hon MS.MSO.cor) => //.
+    * by proc; inline Cnt(ERO).get; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  + move=> &1; conseq (_ : true ==> true) (_ : RS.badc ==> RS.badc) => //.
+    * by proc; inline Cnt(EROB).get; wp; call (_ : true); auto.
+    by islossless; smt(dout_ll dZqs_ll dbc_ll).
+  skip => /> &1 &2 *; split.
+  split; 1: by rewrite mem_set.
+  split; 1: by rewrite get_set_sameE.
+  split; 1: by rewrite get_set_sameE.
+  split; 1: by move=> q; rewrite mem_empty.
+  split; 1: by move=> i; rewrite emptyE.
+  split; 1: by rewrite emptyE.
+  by move=> i; rewrite emptyE.
+  by move=> *; smt().
+  admit.
 qed.
 end section IndvUnforgeability.
