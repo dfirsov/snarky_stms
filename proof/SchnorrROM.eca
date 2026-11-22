@@ -528,6 +528,10 @@ module RS = {
   var cq   : int                      (* ghost: H_2 queries to ERO      *)
   var jg   : int                      (* the guessed generation J        *)
   var badc : bool                     (* ghost: generation J corrupted   *)
+  var xg   : group                    (* X, Z of the DDH instance (B)    *)
+  var zg   : group
+  var badf : bool                     (* ghost: fresh accepting false H_2 entry *)
+  var pg   : (in_t, int) fmap         (* ghost: programmed H_2 inputs   *)
 }.
 
 (* The random oracle with encoded H_1 entries h = Y^a g^b.               *)
@@ -932,6 +936,282 @@ module KO3 (XO : XRO.RO) : MS.GOracles = {
   proc sign = KO2.sign
 }.
 
+(* -------------------------------------------------------------------- *)
+(* Game DDH ([def:ddh]): x, y uniform in Z_q^*, Z = g^(xy) (b = 1) or Z   *)
+(* uniform in G (b = 0).  Adv^DDH = |Pr[DDH1] - Pr[DDH0]|.                *)
+(* -------------------------------------------------------------------- *)
+module type Adv_DDH = {
+  proc guess(gx gy gz : group) : bool
+}.
+
+module DDH1 (B : Adv_DDH) = {
+  proc main() : bool = {
+    var x, y, b;
+
+    x <$ dZqs;
+    y <$ dZqs;
+    b <@ B.guess(g ^ x, g ^ y, g ^ (x * y));
+    return b;
+  }
+}.
+
+module DDH0 (B : Adv_DDH) = {
+  proc main() : bool = {
+    var x, y, z, b;
+
+    x <$ dZqs;
+    y <$ dZqs;
+    z <$ dt;
+    b <@ B.guess(g ^ x, g ^ y, g ^ z);
+    return b;
+  }
+}.
+
+(* The random oracle of the reduction: encoded H_1 entries, and a ghost  *)
+(* flag for fresh H_2 entries of false statements with an accepting      *)
+(* answer.                                                               *)
+module EROB : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var r, a, b;
+
+    if (isQ2 x) {
+      RS.cq <- RS.cq + 1;
+    }
+    if (x \notin SRO.m) {
+      if (isQ2 x) {
+        r <$ dout x;
+        RS.badf <- RS.badf \/ badq x r;
+      } else {
+        a <$ dZqs;
+        b <$ dbc RS.yg a;
+        r <- R1 (RS.yg ^ a * g ^ b);
+        RS.ab.[x] <- (a, b);
+      }
+      SRO.m.[x] <- r;
+    }
+    return oget SRO.m.[x];
+  }
+}.
+
+(* The oracles of the reduction: generation J gets the key X; signing    *)
+(* under generation J uses u = Z^a X^b for the H_1 entry Y^a g^b.        *)
+module KOB : MS.GOracles = {
+  proc gen(i : int) : group = {
+    var x;
+
+    if (! (i \in MS.MSO.hon) /\ ! (i \in MS.MSO.cor)) {
+      if (RS.ng = RS.jg) {
+        MS.MSO.sk.[i] <- zero;
+        MS.MSO.vk.[i] <- RS.xg;
+      } else {
+        x <$ dZqs;
+        MS.MSO.sk.[i] <- x;
+        MS.MSO.vk.[i] <- g ^ x;
+      }
+      MS.MSO.hon    <- MS.MSO.hon `|` fset1 i;
+      RS.gi.[RS.ng] <- i;
+      RS.ng         <- RS.ng + 1;
+    }
+    return oget MS.MSO.vk.[i];
+  }
+
+  proc corrupt = KO3(XRO.RO).corrupt
+
+  proc sign(i : int, m : msg) : sig option = {
+    var h, u, sg, c, t, s, r, ab;
+
+    r <- None;
+    if (i \in MS.MSO.hon /\ msp_dom m) {
+      h  <@ Schnorr(ERO).h1(MS.MSO.pp.`1, m);
+      ab <- oget RS.ab.[Q1 MS.MSO.pp.`1 m];
+      u  <- if RS.gi.[RS.jg] = Some i then RS.zg ^ ab.`1 * RS.xg ^ ab.`2 else h ^ oget MS.MSO.sk.[i];
+      sg <$ dt;
+      c  <$ dt;
+      t  <- (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg * inv (u ^ c), g ^ sg * inv (oget MS.MSO.vk.[i] ^ c));
+      if (Q2 MS.MSO.pp.`2 t \in SRO.m) {
+        if (RS.cq <= qchal) {
+          RS.badp <- true;
+        } else {
+          RS.bado <- true;
+        }
+      } else {
+        SRO.m.[Q2 MS.MSO.pp.`2 t] <- R2 c;
+        RS.pg.[Q2 MS.MSO.pp.`2 t] <- i;
+      }
+      RS.ns <- RS.ns + 1;
+      s <- (u, c, sg);
+      MS.MSO.sgnd.[m]      <- odflt fset0 MS.MSO.sgnd.[m] `|` fset1 i;
+      MS.MSO.sigs.[(i, m)] <- odflt [] MS.MSO.sigs.[(i, m)] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+(* The DDH adversary B of [thm:schnorr-ms-security] (iii).               *)
+module B (A : MS.Adv_HMS) : Adv_DDH = {
+  proc guess(gx gy gz : group) : bool = {
+    var b;
+
+    RS.jg <$ [0 .. qgen - 1];
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yg <- gy;
+    RS.xg <- gx;
+    RS.zg <- gz;
+    RS.ab <- empty;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    RS.cq <- 0;
+    CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
+    RS.badc <- false;
+    RS.badf <- false;
+    RS.pg <- empty;
+    MS.MSO(Schnorr, ERO).init();
+    (UF2.fi, UF2.fm, UF2.fs) <@ A(Cnt(EROB), CntG(KOB)).run(MS.MSO.pp);
+    if (UF2.fi \in MS.MSO.hon /\ msp_dom UF2.fm /\ ! (UF2.fi \in MS.signed_on MS.MSO.sgnd UF2.fm)) {
+      b <@ Schnorr(Cnt(EROB)).ver(MS.MSO.pp, oget MS.MSO.vk.[UF2.fi], UF2.fm, UF2.fs);
+    }
+    return b /\ ! RS.badc /\ RS.gi.[RS.jg] = Some UF2.fi
+             /\ UF2.fs.`1 = RS.zg ^ (oget RS.ab.[Q1 MS.MSO.pp.`1 UF2.fm]).`1
+                            * RS.xg ^ (oget RS.ab.[Q1 MS.MSO.pp.`1 UF2.fm]).`2;
+  }
+}.
+
+(* Every H_1 entry is encoded: h = Y^a g^b with a <> 0.                  *)
+op abinv (m : (in_t, out_t) fmap) (ab : (in_t, exp * exp) fmap) (yg : group) =
+  forall q, q \in m => ! isQ2 q =>
+    exists a b, ab.[q] = Some (a, b) /\ a <> zero /\ m.[q] = Some (R1 (yg ^ a * g ^ b)).
+
+lemma abinv_setQ1 m ab yg q (a b : exp) :
+  abinv m ab yg => a <> zero => abinv m.[q <- R1 (yg ^ a * g ^ b)] ab.[q <- (a, b)] yg.
+proof.
+move=> h ha q'; rewrite mem_set !get_setE; case: (q' = q) => [-> _ _ | hne /= hq hq2].
+- by exists a b.
+exact (h q' hq hq2).
+qed.
+
+lemma abinv_setQ2 m ab yg q r : abinv m ab yg => isQ2 q => abinv m.[q <- r] ab yg.
+proof.
+move=> h hq q'; rewrite mem_set get_setE; case: (q' = q) => [-> _ /# | hne /= hq' hq2].
+exact (h q' hq' hq2).
+qed.
+
+(* The encoded answer to the x-th power is Z^a X^b for X = g^x, Z = X^y. *)
+lemma tuple_eq (x y a b : exp) : (g ^ y ^ a * g ^ b) ^ x = g ^ (x * y) ^ a * g ^ x ^ b.
+proof.
+rewrite -!expM -!expD -expM; congr; ring.
+qed.
+
+(* The coupling of G_3 (eager key) with the reduction in the real-tuple  *)
+(* world, before generation J is corrupted.                             *)
+op cpl (m1 : (in_t, out_t) fmap) (ab1 : (in_t, exp * exp) fmap) (yg1 : group) (yv : exp)
+       (xm : (unit, exp) fmap) (xg zg : group) (gi : (int, int) fmap) (jg ng : int)
+       (sk1 sk2 : (int, exp) fmap) (vk1 : (int, group) fmap) (hon cor : int fset) =
+  yg1 = g ^ yv /\ tt \in xm /\ xg = g ^ oget xm.[tt] /\ zg = g ^ (oget xm.[tt] * yv)
+  /\ abinv m1 ab1 yg1
+  /\ (forall i, gi.[jg] <> Some i => sk1.[i] = sk2.[i])
+  /\ (forall i, gi.[jg] = Some i => sk1.[i] = Some (oget xm.[tt]) /\ vk1.[i] = Some xg)
+  /\ (ng <= jg => gi.[jg] = None)
+  /\ (forall i, gi.[jg] = Some i => i \in hon `|` cor)
+  /\ 0 <= jg.
+
+(* After the corruption of generation J: its handle stays corrupted.     *)
+op lost (gi : (int, int) fmap) (jg ng : int) (hon cor : int fset) =
+  jg < ng /\ exists i, gi.[jg] = Some i /\ i \notin hon /\ i \in cor.
+
+lemma get_erob : equiv [Cnt(ERO).get ~ Cnt(EROB).get :
+  ={x, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+  ==> ={res, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}].
+proof.
+proc; inline ERO.get EROB.get.
+seq 3 3 : (={x0, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}); 1: by auto.
+if => //.
+if => //.
+- by wp; rnd; auto => /> &2 *; apply abinv_setQ2.
+- wp; rnd; rnd; auto => /> &2 *; apply abinv_setQ1 => //; smt(supp_dexcepted).
+by auto.
+qed.
+
+lemma cpl_genJ m1 ab1 yg1 yv xm xg zg gi jg sk1 sk2 vk1 hon cor i :
+  cpl m1 ab1 yg1 yv xm xg zg gi jg jg sk1 sk2 vk1 hon cor => ! (i \in hon) => ! (i \in cor) =>
+  cpl m1 ab1 yg1 yv xm xg zg gi.[jg <- i] jg (jg + 1) sk1.[i <- oget xm.[tt]] sk2.[i <- zero]
+      vk1.[i <- g ^ oget xm.[tt]] (hon `|` fset1 i) cor.
+proof.
+rewrite /cpl => -[#] hy hx hxg hzg hab hsk hskJ hnone hin h0 hi hc.
+do 5! (split; 1: done).
+split.
+- move=> i'; rewrite !get_setE /= => hne.
+  have hii : i' <> i by apply/negP => h; apply hne; rewrite h.
+  by rewrite hii /=; apply hsk; rewrite hnone.
+split.
+- by move=> i'; rewrite !get_setE /= => <-; rewrite hxg.
+split; 1: smt().
+split; 2: done.
+by move=> i'; rewrite get_setE /= => <-; rewrite !in_fsetU in_fset1.
+qed.
+
+lemma cpl_gen m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor i x :
+  cpl m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor => ng <> jg => 0 <= ng =>
+  ! (i \in hon) => ! (i \in cor) =>
+  cpl m1 ab1 yg1 yv xm xg zg gi.[ng <- i] jg (ng + 1) sk1.[i <- x] sk2.[i <- x]
+      vk1.[i <- g ^ x] (hon `|` fset1 i) cor.
+proof.
+rewrite /cpl => -[#] hy hx hxg hzg hab hsk hskJ hnone hin h0 hne hng hi hc.
+have egi : gi.[ng <- i].[jg] = gi.[jg] by rewrite get_setE (eq_sym jg) hne.
+do 5! (split; 1: done).
+split.
+- move=> i'; rewrite egi !get_setE => h.
+  by case: (i' = i) => // _; apply hsk.
+split.
+- move=> i'; rewrite egi !get_setE => h.
+  have hii : i' <> i by apply/negP => e; move: (hin i' h); rewrite e in_fsetU; smt().
+  by rewrite hii /=; apply hskJ.
+split; 1: by rewrite egi; smt().
+split; 2: done.
+by move=> i'; rewrite egi => /hin; rewrite !in_fsetU in_fset1 => -[|] ->.
+qed.
+
+lemma cpl_cor m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor i :
+  cpl m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor =>
+  cpl m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 (hon `\` fset1 i) (cor `|` fset1 i).
+proof.
+rewrite /cpl => -[#] hy hx hxg hzg hab hsk hskJ hnone hin h0.
+do 8! (split; 1: done).
+split; 2: done.
+move=> i' /hin; rewrite !in_fsetU in_fsetD in_fset1; smt().
+qed.
+
+lemma lost_of_cpl m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor i :
+  cpl m1 ab1 yg1 yv xm xg zg gi jg ng sk1 sk2 vk1 hon cor => gi.[jg] = Some i =>
+  lost gi jg ng (hon `\` fset1 i) (cor `|` fset1 i).
+proof.
+rewrite /cpl /lost => -[#] _ _ _ _ _ _ _ hnone _ _ hg; split; 1: smt().
+by exists i; rewrite hg /= in_fsetD in_fsetU !in_fset1.
+qed.
+
+lemma lost_gen gi jg ng hon cor i :
+  lost gi jg ng hon cor => ! (i \in hon) => ! (i \in cor) =>
+  lost gi.[ng <- i] jg (ng + 1) (hon `|` fset1 i) cor.
+proof.
+rewrite /lost => -[hj [i' [hg [hh hc]]]] hi hci; split; 1: smt().
+exists i'; rewrite get_setE (_ : (jg = ng) = false) 1:/# /= hg /= hc /= in_fsetU in_fset1 hh /=.
+by apply/negP => e; move: hc; rewrite e hci.
+qed.
+
+lemma lost_cor gi jg ng hon cor i :
+  lost gi jg ng hon cor => lost gi jg ng (hon `\` fset1 i) (cor `|` fset1 i).
+proof.
+rewrite /lost => -[hj [i' [hg [hh hc]]]]; split; 1: done.
+by exists i'; rewrite hg /= in_fsetD in_fsetU hh hc.
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
@@ -1308,5 +1588,78 @@ have -> : Pr[UF3(A).main() @ &m : res] = Pr[XRO.MainD(D3, XRO.RO).distinguish() 
 - by byequiv uf3_lazy.
 have hll : forall (x : unit), is_lossless dZqs by move=> _; exact dZqs_ll.
 exact (XFE.pr_RO_FinRO_D hll D3 &m tt (fun b => b)).
+qed.
+local lemma uf3_B : equiv [XRO.MainD(D3, XFE.FinRO).distinguish ~ DDH1(B(A)).main : ={glob A} ==> ={res}].
+proof.
+proc; inline{1} D3(XFE.FinRO).distinguish XFE.FinRO.init; inline{2} B(A).guess.
+unroll{1} 3; rcondt{1} 3; 1: by move=> &m; inline XRO.RO.init; auto.
+rcondf{1} 5; 1: by move=> &m; inline *; auto.
+inline{1} XRO.RO.sample XRO.RO.get XRO.RO.init.
+swap{2} 6 -4.
+seq 26 26 : (={glob A, SRO.m, glob MS.MSO, Cnt.c, RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado,
+               RS.ns, glob CntG, RS.badc, RS.yg} /\ b{1} = b0{2}
+             /\ RS.yg{1} = g ^ RS.yv{1} /\ XRO.RO.m{1} = empty.[tt <- r0{1}]
+             /\ RS.xg{2} = g ^ r0{1} /\ RS.zg{2} = g ^ (r0{1} * RS.yv{1})
+             /\ SRO.m{1} = empty /\ RS.gi{1} = empty /\ RS.ng{1} = 0 /\ 0 <= RS.jg{1}
+             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0).
+- inline *; auto => />.
+  move=> r0 _; split => [_ j hj *| h]; [smt(DInterval.supp_dinter) | smt(mem_empty)].
+seq 1 1 : (if RS.badc{2}
+           then RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1}
+           else ={SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+                  RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg,
+                  UF2.fi, UF2.fm, UF2.fs} /\ b{1} = b0{2}
+                /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+                       MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+- call (_ : RS.badc,
+    ={SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
+      RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg}
+    /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
+           MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1},
+    RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+  + by move=> O RO hg hc hs hr; apply (A_ll O RO).
+  + proc; inline CntG(KO3(XFE.FinRO)).gen CntG(KOB).gen KO3(XFE.FinRO).gen KOB.gen.
+    seq 1 1 : (#pre); 1: by auto.
+    sp; if => //; 2: by auto => />.
+    if => //.
+    * inline XFE.FinRO.get; auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0 hi hc.
+      split.
+      - move=> i1; rewrite !get_setE /= => hne.
+        have hii : i1 <> i{2} by apply/negP => e; apply hne; rewrite e.
+        by rewrite hii /=; apply hsk; rewrite hnone.
+      split; 1: by move=> i1; rewrite !get_setE /= => <-.
+      split; 1: smt().
+      by move=> i1; rewrite get_setE /= => <-; rewrite !in_fsetU in_fset1.
+    auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0 hi hc hne x _.
+    have egi : RS.gi{2}.[RS.ng{2} <- i{2}].[RS.jg{2}] = RS.gi{2}.[RS.jg{2}] by rewrite get_setE; smt().
+    rewrite !egi; split.
+    * by move=> i1 h; rewrite !get_setE; case: (i1 = i{2}) => // _; apply hsk.
+    split.
+    * move=> i1 h; have hii : i1 <> i{2}.
+      - by apply/negP => e; have := hin i1 h; rewrite e in_fsetU; smt().
+      by rewrite !get_setE hii /=; apply hskJ.
+    split; 1: smt().
+    by move=> i1 /hin; rewrite !in_fsetU in_fset1; smt().
+  + move=> &2 _; proc; inline *; sp; if.
+    * by wp; if; auto => />; smt(lost_gen dZqs_ll).
+    by auto => /> /#.
+  + move=> &1; proc; inline *; sp; if; 2: by auto => /> /#.
+    by wp; if; auto => />; smt(dZqs_ll).
+  + proc; inline *; auto => /> &1 &2 hb hx hab hsk hskJ hnone hin h0; split.
+    * move=> hg; split; 1: smt().
+      by exists i{2}; rewrite hg /= in_fsetD in_fsetU !in_fset1.
+    move=> hg; split; 1: by apply hsk.
+    by move=> i1 /hin; rewrite !in_fsetU in_fsetD in_fset1; smt().
+  + move=> &2 _; proc; inline *; auto => /> &1 _ _ i1 hg hh hc.
+    by exists i1; rewrite hg /= in_fsetD in_fsetU hh hc.
+  + by move=> &1; proc; inline *; auto.
+  + admit.
+  + admit.
+  + admit.
+  + admit.
+  + admit.
+  + admit.
+  + admit.
+admit.
 qed.
 end section IndvUnforgeability.
