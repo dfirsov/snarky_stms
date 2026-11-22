@@ -1346,6 +1346,124 @@ if.
 wp; rnd; rnd; auto; move=> &hr hpre a ha b _; apply binv_setQ1; smt(supp_dexcepted).
 qed.
 
+lemma binv_gen m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp i x :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp =>
+  ! (i \in hon) => ! (i \in cor) => ng <> jg =>
+  binv m ab yg xg zg pg badf sgnd (hon `|` fset1 i) cor gi.[ng <- i] jg (ng + 1)
+       sk.[i <- x] vk.[i <- g ^ x] pp.
+proof.
+rewrite /binv /kinv /sinv => -[#] hab hpg hbad hk1 hk2 hk3 hk4 hk5 hs hi hc hne.
+have hvi : vk.[i] = None.
+- case _ : (vk.[i]) => // v hv; have := hk4 i; rewrite hv /= in_fsetU; smt().
+have egi : gi.[ng <- i].[jg] = gi.[jg] by rewrite get_setE; smt().
+split; 1: done.
+split.
+- move=> k t i' hp; have [#] h1 h2 h3 h4 h5 h6 := hpg k t i' hp.
+  have hii : i' <> i by apply/negP => e; have := hs t.`1 i' h2; rewrite e hvi.
+  by rewrite egi !get_setE hii /=; do ! split => //.
+split; 1: done.
+split; 2: by move=> mm i' /hs; rewrite get_setE; case: (i' = i).
+split.
+- move=> i'; rewrite egi !get_setE; case: (i' = i) => [-> _ _ /= | hii /= hv hg]; 2: by apply hk1.
+  done.
+split.
+- move=> i'; rewrite egi => hg; rewrite get_setE.
+  have hii : i' <> i by apply/negP => e; have := hk2 i' hg; rewrite e hvi.
+  by rewrite hii /=; apply hk2.
+split; 1: by rewrite egi; smt().
+split.
+- by move=> i'; rewrite get_setE; case: (i' = i) => [-> | hii /= /hk4]; smt(in_fsetU in_fset1).
+by move=> i'; rewrite in_fsetU in_fset1 get_setE => -[/hk5 h | ->] //=; case: (i' = i).
+qed.
+
+lemma binv_genJ m ab yg xg zg pg badf sgnd hon cor gi jg sk vk pp i :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg jg sk vk pp =>
+  ! (i \in hon) => ! (i \in cor) =>
+  binv m ab yg xg zg pg badf sgnd (hon `|` fset1 i) cor gi.[jg <- i] jg (jg + 1)
+       sk.[i <- zero] vk.[i <- xg] pp.
+proof.
+rewrite /binv /kinv /sinv => -[#] hab hpg hbad hk1 hk2 hk3 hk4 hk5 hs hi hc.
+have hvi : vk.[i] = None.
+- case _ : (vk.[i]) => // v hv; have := hk4 i; rewrite hv /= in_fsetU; smt().
+have hgN : gi.[jg] = None by apply hk3.
+split; 1: done.
+split.
+- move=> k t i' hp; have [#] h1 h2 h3 h4 h5 h6 := hpg k t i' hp.
+  have hii : i' <> i by apply/negP => e; have := hs t.`1 i' h2; rewrite e hvi.
+  move: h6; rewrite hgN /= => h6.
+  have hne : i <> i' by rewrite eq_sym.
+  by rewrite !get_setE hii hne /=; do ! split => //.
+split; 1: done.
+split; 2: by move=> mm i' /hs; rewrite get_setE; case: (i' = i).
+split.
+- move=> i'; rewrite !get_setE /=; case: (i' = i) => [-> // | hii /= hv _].
+  by apply hk1 => //; rewrite hgN.
+split; 1: by move=> i'; rewrite !get_setE /= => <-.
+split; 1: smt().
+split.
+- by move=> i'; rewrite get_setE; case: (i' = i) => [-> | hii /= /hk4]; smt(in_fsetU in_fset1).
+by move=> i'; rewrite in_fsetU in_fset1 get_setE => -[/hk5 h | ->] //=; case: (i' = i).
+qed.
+
+lemma binv_cor m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp i :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp =>
+  binv m ab yg xg zg pg badf sgnd (hon `\` fset1 i) (cor `|` fset1 i) gi jg ng sk vk pp.
+proof.
+rewrite /binv /kinv => -[#] hab hpg hbad hk1 hk2 hk3 hk4 hk5 hs.
+do 3! (split; 1: done).
+split; 2: done.
+do 3! (split; 1: done).
+split; 1: by move=> i' /hk4; rewrite !in_fsetU in_fsetD in_fset1; smt().
+by move=> i'; rewrite in_fsetD => -[/hk5].
+qed.
+
+lemma binv_rec m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp i mm :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp => i \in hon =>
+  binv m ab yg xg zg pg badf sgnd.[mm <- odflt fset0 sgnd.[mm] `|` fset1 i] hon cor gi jg ng sk vk pp.
+proof.
+rewrite /binv /kinv /sinv => -[#] hab hpg hbad hk1 hk2 hk3 hk4 hk5 hs hi.
+have hso : forall mm' i', i' \in MS.signed_on sgnd mm' =>
+             i' \in MS.signed_on sgnd.[mm <- odflt fset0 sgnd.[mm] `|` fset1 i] mm'.
+- move=> mm' i'; rewrite /MS.signed_on get_setE; case: (mm' = mm) => // -> h.
+  smt(in_fsetU).
+split; 1: done.
+split.
+- move=> k t i' hp; have [#] h1 h2 h3 h4 h5 h6 := hpg k t i' hp.
+  by do ! split => //; apply hso.
+split; 1: done.
+split; 1: done.
+move=> mm' i' h; case: (i' = i) => [-> | hne2]; 1: by apply hk5.
+apply (hs mm' i'); move: h; rewrite /MS.signed_on get_setE.
+case: (mm' = mm) => [-> /= | //]; smt(in_fsetU in_fset1).
+qed.
+
+lemma binv_prog m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp i mm k (t : trans) c :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp => i \in hon =>
+  Q2 k t \notin m => t.`1 = mm => t.`4 = oget vk.[i] =>
+  Q1 pp.`1 mm \in m => t.`3 = ofR1 (oget m.[Q1 pp.`1 mm]) =>
+  t.`5 = (if gi.[jg] = Some i
+          then zg ^ (oget ab.[Q1 pp.`1 mm]).`1 * xg ^ (oget ab.[Q1 pp.`1 mm]).`2
+          else t.`3 ^ oget sk.[i]) =>
+  binv m.[Q2 k t <- R2 c] ab yg xg zg pg.[Q2 k t <- i] badf
+       sgnd.[mm <- odflt fset0 sgnd.[mm] `|` fset1 i] hon cor gi jg ng sk vk pp.
+proof.
+move=> hb hi hx h1 h4 hq h3 h5.
+have hb' := binv_rec _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ mm hb hi.
+move: hb'; rewrite /binv => -[#] hab hpg hbad hk hs.
+have hne : Q1 pp.`1 mm <> Q2 k t by done.
+split; 1: by apply abinv_setQ2.
+split.
+- move=> k' t' i'; rewrite get_setE; case: (Q2 k' t' = Q2 k t) => [[-> ->] /= <- | hne' /= hp].
+  + rewrite mem_set /= h1 /MS.signed_on get_setE /= in_fsetU in_fset1 /= h4 /=.
+    by rewrite mem_set hq /= get_setE hne /= -h3 h5.
+  have [#] g1 g2 g3 g4 g5 g6 := hpg k' t' i' hp.
+  have hne2 : Q1 pp.`1 t'.`1 <> Q2 k t by done.
+  by rewrite !mem_set g1 g4 /= get_setE hne2 /=; do ! split => //.
+split; 2: by split.
+move=> k' t'; rewrite mem_set get_setE mem_set; case: (Q2 k' t' = Q2 k t) => // hne' /= hm hp.
+by apply (hbad k' t').
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
