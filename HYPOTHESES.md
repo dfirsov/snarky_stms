@@ -694,6 +694,27 @@ projection `enc(H_1(m)^sk)`, is `schnorr_sig_proj`. The group is fixed
 rather than drawn by `GrpGen`. `proof/Consistency.ec` instantiates the
 theory axioms with the additive group Z_2.
 
+## [thm:schnorr-ms-security] (vi): projection uniqueness (`schnorr_proj_unique`, `proof/SchnorrROM.eca`)
+
+```
+Pr[ProjUnique(Schnorr, SRO, A)]  <=  (Q_chal + 2) / q
+```
+
+The random oracle is `SRO`, lazily sampled: an H_1 entry `<hk_1, m>` is
+uniform on G \ {1}, an H_2 entry `<hk_2, T>` uniform on Z_q ("Model H_1
+and H_2 as independent random oracles"). The proof follows the paper: an
+H_2 entry of a false Chaum–Pedersen statement (`u != h^(log vk)`) has at
+most one accepting challenge (`cp_unique`); signing creates only entries
+of true statements (`sig_inv`); two accepted signatures with different
+projections need an accepting entry of a false statement; a union bound
+over the H_2 queries of the adversary and of the two final verifications
+(`fel`).
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `ge0_qchal` | `0 <= Q_chal` | |
+| `A_qchal` | A makes at most `Q_chal` queries to H_2, against any oracle and game oracles | the bound Q_chal of the theorem ("adversarial H_2 queries", including those of public algorithms, which A runs through its oracle). Signing entries are not counted, as in the paper |
+
 ## Modelling conventions
 
 - **Failed oracle checks continue the run.** In the paper, a failed check

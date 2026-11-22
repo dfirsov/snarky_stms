@@ -1,0 +1,349 @@
+(* ==================================================================== *)
+(* [thm:schnorr-ms-security]: the computational parts, with H_1 and     *)
+(* H_2 independent random oracles into G \ {1} and Z_q.                 *)
+(*                                                                      *)
+(* The component oracle is the lazily sampled random oracle SRO with    *)
+(* answer distribution dout: an H_1 entry <hk_1, m> is uniform on       *)
+(* G \ {1}, an H_2 entry <hk_2, T> uniform on Z_q.                      *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap Distr Dexcepted FelTactic.
+require import StdOrder StdBigop.
+import RealOrder Bigreal.
+require SchnorrMS.
+
+clone include SchnorrMS.
+import G GP FD GP.ZModE.
+
+(* -------------------------------------------------------------------- *)
+(* The random oracle                                                    *)
+(* -------------------------------------------------------------------- *)
+
+(* Uniform on G \ {1}.                                                  *)
+op dG1 : group distr = dmap dZqs (fun z => g ^ z).
+
+op dout (x : in_t) : out_t distr =
+  with x = Q1 _ _ => dmap dG1 R1
+  with x = Q2 _ _ => dmap dt R2.
+
+module SRO : MS.Oracle_i = {
+  var m : (in_t, out_t) fmap
+
+  proc init() : unit = {
+    m <- empty;
+  }
+
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    if (x \notin m) {
+      r <$ dout x;
+      m.[x] <- r;
+    }
+    return oget m.[x];
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Counting the H_2 queries ("adversarial H_2 queries", counted in the  *)
+(* complete game, including the calls of public algorithms).            *)
+(* -------------------------------------------------------------------- *)
+op isQ2 (x : in_t) : bool =
+  with x = Q1 _ _ => false
+  with x = Q2 _ _ => true.
+
+module Cnt (O : MS.Oracle) : MS.Oracle = {
+  var c : int
+
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    if (isQ2 x) {
+      c <- c + 1;
+    }
+    r <@ O.get(x);
+    return r;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Chaum-Pedersen statements ([app:schnorr-ms-proofs], part (vi)).      *)
+(* A transcript T = (m, g', h, vk, u, R_1, R_2) with g' = g states that  *)
+(* vk = g^x and u = h^x for one x; it is false when u <> h^(log vk).    *)
+(* A challenge c is accepting when some response s solves both          *)
+(* verification equations.                                              *)
+(* -------------------------------------------------------------------- *)
+op cpfalse (T : trans) : bool = T.`2 = g /\ T.`5 <> T.`3 ^ GP.loge T.`4.
+
+op cpacc (T : trans) (c : exp) : bool =
+  exists (s : exp), T.`6 = T.`3 ^ s * inv (T.`5 ^ c) /\ T.`7 = g ^ s * inv (T.`4 ^ c).
+
+(* A false statement admits at most one accepting challenge.            *)
+lemma cp_unique T c c' : cpfalse T => cpacc T c => cpacc T c' => c = c'.
+proof.
+case: T => m g' h vk u r1 r2 /=; rewrite /cpfalse /cpacc /= => -[_ hf] [s [e1 e2]] [s' [e1' e2']].
+move: e1'; rewrite e1 log_bij !logDr !logrV !logrzM => e1'.
+move: e2'; rewrite e2 log_bij !logDr !logrV !logrzM logg1 => e2'.
+apply: contraR hf => hc; rewrite log_bij logrzM.
+have hd : c - c' <> zero by rewrite ZModpRing.subr_eq0.
+have es : s = s' * one - c' * loge vk + c * loge vk by rewrite -e2'; ring.
+have : (c - c') * (loge u - loge vk * loge h) = zero.
+- have -> : (c - c') * (loge u - loge vk * loge h)
+            = (s' * loge h - c' * loge u) - (s * loge h - c * loge u)
+              + (s - (s' * one - c' * loge vk + c * loge vk)) * loge h by ring.
+  by rewrite -e1' -es; ring.
+rewrite ZModpField.mulf_eq0 hd /= ZModpRing.subr_eq0 => ->.
+by rewrite ZModpRing.mulrC.
+qed.
+
+lemma mu_cpacc T : cpfalse T => mu dt (cpacc T) <= 1%r / order%r.
+proof.
+move=> hf; case: (exists c0, cpacc T c0) => [[c0 hc0] | hn].
+- rewrite -(dt1E c0); apply mu_sub => c hc /=; exact: (cp_unique T c c0).
+by rewrite (mu_eq _ _ pred0) 1:/# mu0; smt(gt0_order).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The bad event of a fresh H_2 entry: a false statement whose answer   *)
+(* is an accepting challenge.                                           *)
+(* -------------------------------------------------------------------- *)
+op badq (x : in_t) (y : out_t) : bool =
+  with x = Q1 _ _ => false
+  with x = Q2 _ t => cpfalse t /\ cpacc t (ofR2 y).
+
+module BadRO : MS.Oracle = {
+  var bad : bool
+
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    if (x \notin SRO.m) {
+      r <$ dout x;
+      SRO.m.[x] <- r;
+      bad <- bad \/ badq x r;
+    }
+    return oget SRO.m.[x];
+  }
+}.
+
+lemma badq_pr x : mu (dout x) (badq x) <= 1%r / order%r.
+proof.
+case: x => [k m | k t] /=.
+- by rewrite (mu_eq _ _ pred0) // mu0; smt(gt0_order).
+rewrite dmapE /(\o) /=; case: (cpfalse t) => hf /=.
+- exact: mu_cpacc.
+by rewrite (mu_eq _ _ pred0) // mu0; smt(gt0_order).
+qed.
+
+lemma badq_Q1 x y : ! isQ2 x => ! badq x y.
+proof. by case: x. qed.
+
+(* Every H_2 entry of a false statement with an accepting answer was    *)
+(* created by a bad-checked query.                                      *)
+op inv_bad (m : (in_t, out_t) fmap) (bad : bool) =
+  forall k t, Q2 k t \in m => cpfalse t => cpacc t (ofR2 (oget m.[Q2 k t])) => bad.
+
+(* The transcript that verification of s on (vk, m) hashes, for        *)
+(* h = H_1(m).                                                          *)
+op verT (h vk : group) (m : msg) (s : sig) : trans =
+  (m, g, h, vk, s.`1, h ^ s.`3 * inv (s.`1 ^ s.`2), g ^ s.`3 * inv (vk ^ s.`2)).
+
+lemma verT_acc h vk m (s : sig) : cpacc (verT h vk m s) s.`2.
+proof. by exists s.`3. qed.
+
+(* The number of adversarial H_2 queries.                               *)
+op qchal : int.
+
+(* ==================================================================== *)
+(* [thm:schnorr-ms-security] (vi): projection uniqueness.               *)
+(* ==================================================================== *)
+section ProjUniqueness.
+
+declare module A <: MS.Adv_ProjUnique {-SRO, -BadRO, -Cnt, -MS.MSO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+(* A makes at most Q_chal queries to H_2.                               *)
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+(* G_1: the adversary and the final verifications query H through the   *)
+(* bad-checking, counting oracle; signing queries the oracle directly.  *)
+local module G1 = {
+  proc main() : bool = {
+    var vk, m, s0, s1, b0, b1, b;
+
+    b <- false;
+    SRO.init();
+    BadRO.bad <- false;
+    Cnt.c <- 0;
+    MS.MSO(Schnorr, SRO).init();
+    (vk, m, s0, s1) <@ A(Cnt(BadRO), MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    if (msp_dom m) {
+      b0 <@ Schnorr(Cnt(BadRO)).ver(MS.MSO.pp, vk, m, s0);
+      b1 <@ Schnorr(Cnt(BadRO)).ver(MS.MSO.pp, vk, m, s1);
+      b  <- b0 /\ b1 /\ Some (enc s0.`1) <> Some (enc s1.`1);
+    }
+    return b;
+  }
+}.
+
+local lemma get_eq : equiv [SRO.get ~ Cnt(BadRO).get : ={x, SRO.m} ==> ={res, SRO.m}].
+proof.
+proc; inline BadRO.get; seq 0 1 : (={x, SRO.m}); 1: by auto.
+by sp; if => //; auto.
+qed.
+
+local lemma ver_eq : equiv [Schnorr(SRO).ver ~ Schnorr(Cnt(BadRO)).ver : ={arg, SRO.m} ==> ={res, SRO.m}].
+proof.
+proc; sp; if => //.
+inline Schnorr(SRO).h1 Schnorr(SRO).h2 Schnorr(Cnt(BadRO)).h1 Schnorr(Cnt(BadRO)).h2.
+by wp; call get_eq; wp; call get_eq; auto.
+qed.
+
+local lemma pu_g1 : equiv [MS.ProjUnique(Schnorr, SRO, A).main ~ G1.main : ={glob A} ==> ={res}].
+proof.
+proc.
+seq 3 5 : (={glob A, b, SRO.m, glob MS.MSO}).
+- by inline *; auto.
+seq 1 1 : (={b, SRO.m, glob MS.MSO, vk, m, s0, s1}).
+- call (_ : ={SRO.m, glob MS.MSO}); 1..3: by sim.
+  + by conseq get_eq.
+  by auto.
+if => //; wp; call ver_eq; call ver_eq; auto.
+qed.
+
+(* Signing keeps the invariant: its H_2 entry is a true statement.      *)
+local lemma sig_inv :
+  hoare [Schnorr(SRO).sig : inv_bad SRO.m BadRO.bad ==> inv_bad SRO.m BadRO.bad].
+proof.
+proc; inline *.
+seq 4 : (inv_bad SRO.m BadRO.bad).
+- sp; if; auto => /> &hr hi _ r0 _ k t; rewrite mem_set get_setE /= => hm; exact: hi.
+sp; seq 1 : (inv_bad SRO.m BadRO.bad /\ vk = g ^ sk /\ u = h ^ sk); 1: by auto.
+sp; if; auto => /> &hr hi _ r10 _ k t; rewrite mem_set get_setE.
+case: (Q2 k t = Q2 pp{hr}.`2 (m{hr}, g, h{hr}, g ^ sk{hr}, h{hr} ^ sk{hr}, h{hr} ^ r{hr}, g ^ r{hr})) => [[_ ->] /= | hne /=].
+- by rewrite /cpfalse /= loggK.
+by move=> hk; apply: hi.
+qed.
+local lemma get_inv x0 mm bb :
+  hoare [Cnt(BadRO).get : x = x0 /\ inv_bad SRO.m BadRO.bad /\ SRO.m = mm /\ BadRO.bad = bb
+         ==> inv_bad SRO.m BadRO.bad /\ x0 \in SRO.m /\ res = oget SRO.m.[x0]
+             /\ (forall y, y \in mm => SRO.m.[y] = mm.[y]) /\ (bb => BadRO.bad)].
+proof.
+proc; inline BadRO.get.
+seq 1 : (x = x0 /\ inv_bad SRO.m BadRO.bad /\ SRO.m = mm /\ BadRO.bad = bb); 1: by auto.
+sp; if; last by auto => />; smt().
+auto => /> hi hx r _; split; 2: smt(mem_set get_setE).
+move=> k t; rewrite mem_set get_setE.
+case: (Q2 k t = x0) => [<- _ /= hf ha | hne /= hk hf ha].
+- by right; rewrite /badq.
+by left; apply (hi k t).
+qed.
+
+local lemma ver_bad pp0 vk0 m0 s0 mm bb :
+  hoare [Schnorr(Cnt(BadRO)).ver : arg = (pp0, vk0, m0, s0) /\ inv_bad SRO.m BadRO.bad
+         /\ SRO.m = mm /\ BadRO.bad = bb
+         ==> inv_bad SRO.m BadRO.bad /\ (forall y, y \in mm => SRO.m.[y] = mm.[y]) /\ (bb => BadRO.bad)
+             /\ (res => Q1 pp0.`1 m0 \in SRO.m
+                       /\ (cpfalse (verT (ofR1 (oget SRO.m.[Q1 pp0.`1 m0])) vk0 m0 s0) => BadRO.bad))].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline Schnorr(Cnt(BadRO)).h1 Schnorr(Cnt(BadRO)).h2.
+sp.
+seq 2 : (inv_bad SRO.m BadRO.bad /\ Q1 pp0.`1 m0 \in SRO.m /\ h = ofR1 (oget SRO.m.[Q1 pp0.`1 m0])
+         /\ (forall y, y \in mm => SRO.m.[y] = mm.[y]) /\ (bb => BadRO.bad)
+         /\ pp = pp0 /\ vk = vk0 /\ m = m0 /\ s = s0).
+- wp; ecall (get_inv (Q1 pp0.`1 m0) mm bb); auto => />; smt().
+sp; wp; ecall (get_inv (Q2 k0 tr) SRO.m BadRO.bad); auto => /> &hr hi hq1 hm hbb b2 m2 hi2 hq2 hmono hb2.
+split; 1: smt().
+split; 1: smt().
+move=> hc; split; 1: smt().
+have e1 : m2.[Q1 pp0.`1 m0] = SRO.m{hr}.[Q1 pp0.`1 m0] by apply hmono.
+rewrite e1 => hg hf.
+apply (hi2 pp0.`2 (verT (ofR1 (oget SRO.m{hr}.[Q1 pp0.`1 m0])) vk0 m0 s0)).
+- exact hq2.
+- by rewrite /cpfalse hg.
+by rewrite -hc; apply verT_acc.
+qed.
+local lemma ver_cnt cc :
+  hoare [Schnorr(Cnt(BadRO)).ver : Cnt.c = cc ==> Cnt.c <= cc + 1].
+proof.
+proc; inline *; sp; if; 2: by auto => /> /#.
+rcondf 4; 1: by auto.
+seq 6 : (Cnt.c = cc); 1: by sp; if; auto.
+sp.
+by wp; if; auto => />; smt().
+qed.
+
+local lemma g1_bad : hoare [G1.main : true ==> res => BadRO.bad].
+proof.
+proc.
+seq 5 : (inv_bad SRO.m BadRO.bad /\ ! b).
+- by inline *; auto => />; smt(mem_empty).
+seq 1 : (inv_bad SRO.m BadRO.bad /\ ! b).
+- call (_ : inv_bad SRO.m BadRO.bad).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; sp; if; [wp; call sig_inv; auto | auto].
+  + by exlim x, SRO.m, BadRO.bad => x0 m0 b0; conseq (get_inv x0 m0 b0).
+  by auto.
+if; last by auto.
+exlim SRO.m, BadRO.bad => mm1 bb1.
+seq 1 : (inv_bad SRO.m BadRO.bad /\ (bb1 => BadRO.bad)
+         /\ (b0 => Q1 MS.MSO.pp.`1 m \in SRO.m
+                 /\ (cpfalse (verT (ofR1 (oget SRO.m.[Q1 MS.MSO.pp.`1 m])) vk m s0) => BadRO.bad))).
+- by ecall (ver_bad MS.MSO.pp vk m s0 mm1 bb1); auto => />.
+exlim SRO.m, BadRO.bad => mm2 bb2.
+wp; ecall (ver_bad MS.MSO.pp vk m s1 mm2 bb2); auto => /> &hr hi hbb1 hv0 m3 bad3 hi3 hm3 hbb3 hv1 hb0 hb1 hne.
+move=> he.
+have [hq0 hf0] := hv0 hb1.
+have [hq1 hf1] := hb0 hne.
+have e : hi3.[Q1 MS.MSO.pp{hr}.`1 m{hr}] = mm2.[Q1 MS.MSO.pp{hr}.`1 m{hr}] by apply hbb3.
+move: hf1; rewrite e => hf1.
+have hu : s0{hr}.`1 <> s1{hr}.`1 by apply/negP => h; apply he; rewrite h.
+case: (s0{hr}.`1 = ofR1 (oget mm2.[Q1 MS.MSO.pp{hr}.`1 m{hr}]) ^ loge vk{hr}) => h0.
+- by apply hf1; rewrite /cpfalse /verT /= -h0 eq_sym.
+by apply hv1; apply hf0; rewrite /cpfalse /verT /= h0.
+qed.
+
+local lemma g1_cnt : hoare [G1.main : true ==> Cnt.c <= qchal + 2].
+proof.
+proc.
+seq 5 : (Cnt.c = 0); 1: by inline *; auto.
+seq 1 : (Cnt.c <= qchal); 1: by call (A_qchal BadRO (MS.MSO(Schnorr, SRO))).
+if; last by auto => />; smt(ge0_qchal).
+seq 1 : (Cnt.c <= qchal + 1).
+- by exlim Cnt.c => c1; call (ver_cnt c1); auto => /> /#.
+by wp; exlim Cnt.c => c2; call (ver_cnt c2); auto => /> /#.
+qed.
+local lemma g1_fel &m :
+  Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c <= qchal + 2] <= (qchal + 2)%r * (1%r / order%r).
+proof.
+fel 5 Cnt.c (fun _ => 1%r / order%r) (qchal + 2) BadRO.bad [Cnt(BadRO).get : (isQ2 x)] => //.
+- rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qchal).
+- by inline *; auto.
+- proc; inline BadRO.get; rcondt 1; 1: by auto.
+  sp; if; last by hoare; auto => />; smt(gt0_order).
+  wp; rnd (badq x0); auto => /> &hr *; have := badq_pr x{hr}; smt().
+- by move=> c; proc; inline *; rcondt 1; [auto | sp; if; auto => /> /#].
+move=> b c; proc; inline *; rcondf 1; 1: by auto.
+by sp; if; auto => />; smt(badq_Q1).
+qed.
+
+local lemma g1_post : hoare [G1.main : true ==> (res => BadRO.bad) /\ Cnt.c <= qchal + 2].
+proof. by conseq g1_bad g1_cnt. qed.
+
+(* [thm:schnorr-ms-security] (vi).                                      *)
+lemma schnorr_proj_unique &m :
+  Pr[MS.ProjUnique(Schnorr, SRO, A).main() @ &m : res] <= (qchal + 2)%r / order%r.
+proof.
+have -> : Pr[MS.ProjUnique(Schnorr, SRO, A).main() @ &m : res] = Pr[G1.main() @ &m : res].
+- by byequiv pu_g1.
+have h : Pr[G1.main() @ &m : res] <= Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c <= qchal + 2].
+- byequiv (_ : ={glob A} ==> ={res, BadRO.bad, Cnt.c} /\ (res{1} => BadRO.bad{1}) /\ Cnt.c{1} <= qchal + 2) => //; 2: smt().
+  conseq (_ : ={glob A} ==> ={res, BadRO.bad, Cnt.c}) g1_post _ => //.
+  by proc; sim.
+apply (ler_trans _ _ _ h); apply (ler_trans _ _ _ (g1_fel &m)).
+by rewrite RField.mul1r.
+qed.
+end section ProjUniqueness.
