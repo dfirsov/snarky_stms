@@ -3,10 +3,11 @@
 (*                                                                      *)
 (* A global axiom is assumed by every theorem of the development, so    *)
 (* contradictory global axioms would make all of them vacuous.  This    *)
-(* file clones the top theory LotteryRO, which includes all the others, *)
-(* with concrete parameters and proves every global axiom of the        *)
-(* development (see HYPOTHESES.md, "Global axioms") for them.  Hence    *)
-(* the axioms have a model.                                             *)
+(* file clones LotteryBounds, the top theory of the STMS chain, which  *)
+(* includes all the other STMS theories, and the separate theory        *)
+(* SchnorrMS, with concrete parameters, and proves every global axiom   *)
+(* of the development (see HYPOTHESES.md, "Global axioms") for them.    *)
+(* Hence the axioms have a model.                                       *)
 (*                                                                      *)
 (* EasyCrypt does not report the axioms that a clone leaves unproved,   *)
 (* so the list below was compiled by hand: the axioms and [lossless]    *)
@@ -21,7 +22,8 @@
 (* not test the Chernoff bound itself.                                  *)
 (* ==================================================================== *)
 require import AllCore List Distr.
-require LotteryRO.
+require LotteryBounds SchnorrMS.
+require (*--*) Group.
 
 (* MS messages: tagged topics and tagged full messages.                 *)
 type tmsg = [
@@ -38,7 +40,7 @@ op lex (e1 e2 : senc) =
   \/ e1.`1 = e2.`1 /\ (e1.`2 < e2.`2
   \/ e1.`2 = e2.`2 /\ e1.`4 <= e2.`4).
 
-clone LotteryRO as Model with
+clone LotteryBounds as Model with
   type ms_pp   <- int,
   type vk      <- unit,
   type ms_msg  <- tmsg,
@@ -113,3 +115,44 @@ realize HinFin.enum_spec by case.
 (* The premise t/n < phi(beta) - Nmax/M fails: 1 < 1/2 is false.        *)
 realize coverage_tail.
 proof. by move=> ws ww _ _; rewrite /bminus /=; smt(). qed.
+
+(* -------------------------------------------------------------------- *)
+(* SchnorrMS ([sec:schnorr-ms]): a separate theory, with its own global  *)
+(* axioms.  Model: the additive group Z_2 (prime order 2), generator 1;  *)
+(* projections are group elements and enc is the identity.             *)
+(* -------------------------------------------------------------------- *)
+clone Group.ZModPCyclic as Z2 with
+  op order <- 2
+proof ge2_order by done.
+
+clone SchnorrMS as SModel with
+  type G.group  <- Z2.zmod,
+  op   G.elems  <- map Z2.ZModRing.inzmod (range 0 2),
+  op   G.e      <- Z2.ZModC.e,
+  op   G.( * )  <- Z2.ZModC.( * ),
+  op   G.inv    <- Z2.ZModC.inv,
+  op   G.g      <- Z2.ZModC.g,
+  type msg      <- unit,
+  type hk       <- unit,
+  type sproj    <- Z2.zmod,
+  op   msp_dom  <- (fun _ => true),
+  op   dhk      <- dunit tt,
+  op   enc      <- (fun (x : Z2.zmod) => x),
+  op   dh       <- dunit witness
+proof *.
+
+realize G.elems_spec    by apply Z2.ZModC.elems_spec.
+realize G.mulcC         by apply Z2.ZModC.mulcC.
+realize G.mul1c         by apply Z2.ZModC.mul1c.
+realize G.mulcA         by apply Z2.ZModC.mulcA.
+realize G.mulVc         by apply Z2.ZModC.mulVc.
+realize G.monogenous    by apply Z2.ZModC.monogenous.
+realize prime_order.
+proof.
+have -> : SModel.G.order = 2.
++ by rewrite /SModel.G.order size_map size_range.
+by apply IntDiv.prime2.
+qed.
+realize dhk_ll by apply dunit_ll.
+realize enc_inj by done.
+realize dh_ll by apply dunit_ll.

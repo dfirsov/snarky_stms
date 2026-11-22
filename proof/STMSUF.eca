@@ -2548,7 +2548,7 @@ qed.
 
 (* -------------------------------------------------------------------- *)
 (* [thm:stms-modular-security] (iii).                                   *)
-lemma stms_uf &m :
+lemma stms_modular_security_iii &m :
   VC.perfectly_correct =>
   Pr[STMS.UF(STMSc(MSc, H, P), FO, A).main() @ &m : res]
   <=   Pr[PS.Extract(RS(MSc, H), P, X, FO, BPS(MSc, H, P, A)).main() @ &m : res]

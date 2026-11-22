@@ -1,0 +1,379 @@
+(* ==================================================================== *)
+(* [sec:schnorr-ms]: the compact Schnorr-style multisignature           *)
+(* Schnorr[GrpGen, enc, Hash_1, Hash_2], and the perfect parts of       *)
+(* [thm:schnorr-ms-security]: (i) individual correctness, (ii)          *)
+(* aggregate correctness, (viii) batch-verification soundness.          *)
+(*                                                                      *)
+(* The group family is fixed: a cyclic group G of prime order q with    *)
+(* generator g (EasyCrypt's CyclicGroup); exponents are Z_q.  The two   *)
+(* hashing schemes are keyed random oracles, Hash_i.Eval(hk_i, x) =     *)
+(* H_i(<hk_i, x>), on one component oracle with domain separation       *)
+(* ([sec:random-oracle-model]): H_1 into G \ {1}, H_2 into Z_q.         *)
+(* ==================================================================== *)
+require import AllCore List FSet FMap Distr Dexcepted.
+require (*--*) Group MultiSig.
+
+(* -------------------------------------------------------------------- *)
+(* The group                                                            *)
+(* -------------------------------------------------------------------- *)
+clone Group.CyclicGroup as G.
+axiom prime_order : IntDiv.prime G.order.
+
+clone G.PowZMod as GP with
+  lemma prime_order <- prime_order.
+
+clone GP.FDistr as FD.
+
+import G GP FD GP.ZModE.
+
+(* -------------------------------------------------------------------- *)
+(* Messages, hash keys, projections                                     *)
+(* -------------------------------------------------------------------- *)
+type msg.                       (* the message domain D_M of MS        *)
+op   msp_dom : msg -> bool.     (* membership in D_M                   *)
+
+type hk.                        (* keys of Hash_1 and Hash_2           *)
+op   [lossless] dhk : hk distr. (* Hash_i.Gen                          *)
+
+(* The projection encoding enc of [sec:eval-realizations]: injective.   *)
+type sproj.
+op   enc : group -> sproj.
+axiom enc_inj : injective enc.
+
+(* -------------------------------------------------------------------- *)
+(* The component oracle                                                 *)
+(* -------------------------------------------------------------------- *)
+
+(* The canonical transcript hashed by H_2: (m, g, h, vk, u, R_1, R_2).  *)
+type trans = msg * group * group * group * group * group * group.
+
+type in_t = [
+  | Q1 of hk & msg              (* <hk_1, m> for H_1                   *)
+  | Q2 of hk & trans            (* <hk_2, T> for H_2                   *)
+].
+
+type out_t = [
+  | R1 of group
+  | R2 of exp
+].
+
+op ofR1 (y : out_t) : group =
+  with y = R1 x => x
+  with y = R2 _ => witness.
+
+op ofR2 (y : out_t) : exp =
+  with y = R1 _ => witness
+  with y = R2 c => c.
+
+(* Signatures (u, c, s) in G x Z_q^2; the parameters are the hash keys  *)
+(* (the group is fixed by the family).                                  *)
+type sig = group * exp * exp.
+type pp  = hk * hk.
+
+clone MultiSig as MS with
+  type pp    <- pp,
+  type sk    <- exp,
+  type pk    <- group,
+  type msg   <- msg,
+  type sig   <- sig,
+  type apk   <- group list,
+  type asig  <- sig list,
+  type proj  <- sproj,
+  type in_t  <- in_t,
+  type out_t <- out_t,
+  op   msp   <- fun (_ : pp) m => msp_dom m,
+  op   proj  <- fun (_ : pp) (s : sig) => Some (enc s.`1).
+
+(* -------------------------------------------------------------------- *)
+(* The scheme                                                           *)
+(* -------------------------------------------------------------------- *)
+
+(* Z_q^*: uniform nonzero exponents.                                    *)
+op dZqs : exp distr = dt \ (pred1 zero).
+
+module Schnorr (RO : MS.Oracle) = {
+  proc h1(k : hk, m : msg) : group = {
+    var y;
+
+    y <@ RO.get(Q1 k m);
+    return ofR1 y;
+  }
+
+  proc h2(k : hk, tr : trans) : exp = {
+    var y;
+
+    y <@ RO.get(Q2 k tr);
+    return ofR2 y;
+  }
+
+  proc setup() : pp = {
+    var k1, k2;
+
+    k1 <$ dhk;
+    k2 <$ dhk;
+    return (k1, k2);
+  }
+
+  proc gen(pp : pp) : exp * group = {
+    var x;
+
+    x <$ dZqs;
+    return (x, g ^ x);
+  }
+
+  proc check(pp : pp, vk : group) : bool = {
+    return vk <> e;
+  }
+
+  proc sig(pp : pp, sk : exp, m : msg) : sig = {
+    var h, vk, u, r, c;
+
+    h  <@ h1(pp.`1, m);
+    vk <- g ^ sk;
+    u  <- h ^ sk;
+    r  <$ dt;
+    c  <@ h2(pp.`2, (m, g, h, vk, u, h ^ r, g ^ r));
+    return (u, c, r + c * sk);
+  }
+
+  proc ver(pp : pp, vk : group, m : msg, s : sig) : bool = {
+    var h, c, b;
+
+    b <- false;
+    if (vk <> e) {
+      h <@ h1(pp.`1, m);
+      c <@ h2(pp.`2, (m, g, h, vk, s.`1, h ^ s.`3 * inv (s.`1 ^ s.`2),
+                                         g ^ s.`3 * inv (vk ^ s.`2)));
+      b <- s.`2 = c;
+    }
+    return b;
+  }
+
+  proc akey(pp : pp, vks : group list) : group list option = {
+    return if 1 <= size vks /\ all (fun vk => vk <> e) vks then Some vks else None;
+  }
+
+  proc asig(pp : pp, l : (group * sig) list) : sig list option = {
+    return if 1 <= size l /\ all (fun (p : group * sig) => p.`1 <> e) l
+           then Some (map snd l) else None;
+  }
+
+  proc aver(pp : pp, avk : group list, m : msg, t : sig list) : bool = {
+    var b, bi, i;
+
+    b <- false;
+    if (size avk = size t /\ 1 <= size avk) {
+      b <- true;
+      i <- 0;
+      while (i < size avk) {
+        bi <@ ver(pp, nth witness avk i, m, nth witness t i);
+        b  <- b /\ bi;
+        i  <- i + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* The component oracle as a fixed function drawn once.  The perfect   *)
+(* parts hold for every function; the random-oracle distribution (H_1  *)
+(* uniform on G \ {1}, H_2 uniform on Z_q) matters only for the        *)
+(* computational parts.                                                 *)
+(* -------------------------------------------------------------------- *)
+op [lossless] dh : (in_t -> out_t) distr.
+
+module FOS : MS.Oracle_i = {
+  var h : in_t -> out_t
+
+  proc init() : unit = {
+    h <$ dh;
+  }
+
+  proc get(x : in_t) : out_t = {
+    return h x;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Algebra                                                              *)
+(* -------------------------------------------------------------------- *)
+
+(* The verifier reconstructs the commitment: x^s (x^sk)^(-c) = x^r.     *)
+lemma cp_eq (x : group) (r c sk : exp) :
+  x ^ (r + c * sk) * inv ((x ^ sk) ^ c) = x ^ r.
+proof. by rewrite expD -expM ZModE.ZModpRing.mulrC -mulcA mulcV mulc1. qed.
+
+lemma vk_ne (sk : exp) : sk <> zero => g ^ sk <> e.
+proof. by move=> hs; rewrite -(exp0 g) -pow_bij. qed.
+
+lemma dZqs_ne (x : exp) : x \in dZqs => x <> zero.
+proof. by rewrite supp_dexcepted. qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (i): perfect individual correctness.       *)
+(* -------------------------------------------------------------------- *)
+op keys_ok (hon : int fset) (sk : (int, exp) fmap) (vk : (int, group) fmap) =
+  forall j, j \in hon => vk.[j] = Some (g ^ oget sk.[j]) /\ oget sk.[j] <> zero.
+
+(* Verification on a fixed oracle, as a function.                       *)
+op [opaque] verf (h : in_t -> out_t) (pp : pp) (vk : group) (m : msg) (s : sig) : bool =
+  vk <> e /\
+  s.`2 = ofR2 (h (Q2 pp.`2 (m, g, ofR1 (h (Q1 pp.`1 m)), vk, s.`1,
+                            ofR1 (h (Q1 pp.`1 m)) ^ s.`3 * inv (s.`1 ^ s.`2),
+                            g ^ s.`3 * inv (vk ^ s.`2)))).
+
+(* All pairs of a list verify.                                          *)
+op [opaque] allver (h : in_t -> out_t) (pp : pp) (m : msg) (l : (group * sig) list) : bool =
+  forall j, 0 <= j < size l => verf h pp (nth witness l j).`1 m (nth witness l j).`2.
+
+lemma allver_ne h pp m l : allver h pp m l => all (fun (p : group * sig) => p.`1 <> e) l.
+proof.
+rewrite /allver => ha; apply/(all_nthP _ _ witness) => j hj.
+by have := ha j hj; rewrite /verf.
+qed.
+
+lemma ver_spec pp0 vk0 m0 s0 :
+  hoare [Schnorr(FOS).ver : arg = (pp0, vk0, m0, s0) ==> res = verf FOS.h pp0 vk0 m0 s0].
+proof. by proc; inline *; auto => />; rewrite /verf => /#. qed.
+
+(* List verification ([sec:ms-component]) checks every pair.            *)
+lemma listver_spec ppx mx lx :
+  hoare [MS.ListVer(Schnorr, FOS).run : arg = (ppx, mx, lx)
+         ==> res = (lx <> [] /\ allver FOS.h ppx mx lx)].
+proof.
+proc; inline Schnorr(FOS).akey Schnorr(FOS).asig; sp.
+if; last first.
+- auto => /> &hr; rewrite size_map all_map /preim /= => hc.
+  case: (lx = []) => //= hl.
+  have : ! allver FOS.h{hr} ppx mx lx.
+  + apply/negP => /allver_ne ha; apply: hc; rewrite ha /=; smt(size_eq0 size_ge0).
+  smt().
+inline Schnorr(FOS).aver; sp.
+rcondt 1; 1: by auto => /> &hr; smt(size_map size_eq0 size_ge0).
+wp; while (avk0 = unzip1 lx /\ t = unzip2 lx /\ pp2 = ppx /\ m0 = mx /\ lx <> []
+           /\ 0 <= i <= size lx
+           /\ (b0 <=> forall j, 0 <= j < i => verf FOS.h ppx (nth witness lx j).`1 mx (nth witness lx j).`2)).
+- wp; ecall (ver_spec pp2 (nth witness avk0 i) m0 (nth witness t i)).
+  auto => /> &hr h1 h2 h3 h4; rewrite size_map in h4.
+  rewrite (nth_map witness) 1:/# (nth_map witness) 1:/#.
+  split; 1: smt().
+  rewrite /=; split.
+  + move=> hall hv j hj0 hj1; case: (j = i{hr}) => [-> // | hne]; apply hall; smt().
+  move=> hall; split; [move=> j *; apply hall; smt() | apply hall; smt()].
+auto => /> &hr h1 h2.
+have [hs ha] : 1 <= size lx /\ all (fun (p : group * sig) => p.`1 <> e) lx by smt().
+have hl : lx <> [] by smt(size_eq0).
+rewrite /allver hl /= size_map all_map /preim /= hs ha /=.
+split; 1: smt(size_ge0).
+move=> i0; rewrite size_map => hi0 hi1 hi2; have -> // : i0 = size lx by smt().
+qed.
+
+lemma nth_zipw (s : group list) (t : sig list) i :
+  size s = size t => 0 <= i < size s => nth witness (zip s t) i = (nth witness s i, nth witness t i).
+proof.
+move=> hs hi; rewrite nth_zip_cond size_zip hs /= (_ : i < size t) 1:/# /=.
+by rewrite (nth_change_dfl witness) 1:/# (nth_change_dfl witness (witness<:group * sig>).`2) 1:/#.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (i), projection half: every honest         *)
+(* signature has the projection enc(H_1(m)^sk), for every oracle        *)
+(* function; Sig terminates and leaves the oracle unchanged.  The MS    *)
+(* clone defines Proj(pp, s) as Some (enc s.`1).                        *)
+(* -------------------------------------------------------------------- *)
+lemma schnorr_sig_proj pp0 sk0 m0 h0 :
+  phoare [Schnorr(FOS).sig : arg = (pp0, sk0, m0) /\ FOS.h = h0
+          ==> Some (enc res.`1) = Some (enc (ofR1 (h0 (Q1 pp0.`1 m0)) ^ sk0))
+              /\ FOS.h = h0] = 1%r.
+proof. by proc; inline *; auto => />; apply FD.dt_ll. qed.
+
+section Correctness.
+
+declare module A <: MS.Adv_HM {-FOS, -MS.MSO}.
+declare module B <: MS.Adv_Batch {-FOS, -MS.MSO}.
+declare module C <: MS.Adv_AggCorr {-FOS, -MS.MSO}.
+
+lemma schnorr_sig_corr &m : Pr[MS.SigCorr(Schnorr, FOS, A).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b /\ keys_ok MS.MSO.hon MS.MSO.sk MS.MSO.vk).
+- call (_ : keys_ok MS.MSO.hon MS.MSO.sk MS.MSO.vk).
+  + proc; if => //; inline *; auto => /> &hr hk _ _ x /dZqs_ne hx j.
+    by rewrite !get_setE in_fsetU in_fset1; case: (j = i{hr}) => [-> | hj /= /hk].
+  + by proc; auto => /> &hr hk j; rewrite in_fsetD in_fset1 => -[/hk].
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto => /> *; smt(in_fset0).
+if; 2: by auto.
+inline *; auto => /> &hr _ hk hi _ r _.
+have [-> hs] := hk _ hi.
+by rewrite /= vk_ne //= !cp_eq.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (viii): perfect batch-verification         *)
+(* soundness: list verification checks every pair.                      *)
+(* -------------------------------------------------------------------- *)
+lemma schnorr_batch &m : Pr[MS.Batch(Schnorr, FOS, B).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; 2: by auto.
+wp; ecall (listver_spec MS.MSO.pp m l).
+while (0 <= i <= size l /\ (bad <=> exists j, 0 <= j < i /\
+         ! verf FOS.h MS.MSO.pp (nth witness l j).`1 m (nth witness l j).`2)).
+- wp; ecall (ver_spec MS.MSO.pp (nth witness l i).`1 m (nth witness l i).`2).
+  auto => /> &hr h0 _ hi; split; 1: smt().
+  split => [[[j [hj hv]] | hv] | j hj0 hj1 hv].
+  + by exists j; smt().
+  + by exists i{hr}; smt().
+  by case: (j = i{hr}) => [->> | hne]; [right | left; exists j]; smt().
+auto => /> &hr *; split; 1: smt(size_ge0).
+move=> i0 h1 h2 h3; apply/negP => -[ha [j [hj hv]]]; move: ha; rewrite /allver => ha.
+by apply hv; apply ha; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (ii): perfect aggregate correctness.       *)
+(* -------------------------------------------------------------------- *)
+lemma schnorr_agg_corr &m : Pr[MS.AggCorr(Schnorr, FOS, C).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; 2: by auto.
+seq 3 : (size ss = size vks /\ 1 <= size vks /\
+         (ok <=> forall j, 0 <= j < size vks =>
+                   verf FOS.h MS.MSO.pp (nth witness vks j) m (nth witness ss j))).
+- while (size ss = size vks /\ 1 <= size vks /\ 0 <= i <= size vks /\
+         (ok <=> forall j, 0 <= j < i =>
+                   verf FOS.h MS.MSO.pp (nth witness vks j) m (nth witness ss j))).
+  + wp; ecall (ver_spec MS.MSO.pp (nth witness vks i) m (nth witness ss i)).
+    auto => /> &hr h0 h1 h2 _ hi; split; 1: smt().
+    split.
+    * move=> hall hv j hj0 hj1; case: (j = i{hr}) => [-> // | hne]; apply hall; smt().
+    by move=> hall; split; [move=> j *; apply hall; smt() | apply hall; smt()].
+  auto => /> &hr *; split; 1: smt().
+  move=> i0 h1 h2 h3; have -> : i0 = size vks{hr} by smt().
+  by split => hall j *; apply hall.
+sp; if; 2: by auto.
+wp; ecall (listver_spec MS.MSO.pp m (zip vks ss)).
+auto => /> &hr h0 h1 hall.
+have hz : zip vks{hr} ss{hr} <> [] by smt(size_zip size_eq0).
+rewrite hz /allver /= => j hj; rewrite size_zip in hj.
+by rewrite nth_zipw 1,2:/# /=; apply hall; smt().
+qed.
+
+end section Correctness.

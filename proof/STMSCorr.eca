@@ -4292,7 +4292,7 @@ qed.
 (* PS completeness: [eq:stms-modular-aggregate-correctness] plus a      *)
 (* VC-correctness and a PS-completeness term, for any Q_open >= 1.  The *)
 (* paper now assumes both perfect ([sec:component-correctness]);       *)
-(* stms_aggcorr_perfect below is                                        *)
+(* stms_modular_security_ii below is                                    *)
 (* [eq:stms-modular-aggregate-correctness] as stated.                   *)
 lemma stms_aggcorr &m (qopen : int) :
   1 <= qopen =>
@@ -4344,7 +4344,7 @@ qed.
 (* PS terms of stms_aggcorr vanish.  Perfect completeness is pointwise: *)
 (* every admissible pair chosen by any adversary that does not touch    *)
 (* the prover or the oracle is proved and accepted.                     *)
-lemma stms_aggcorr_perfect &m :
+lemma stms_modular_security_ii &m :
   VC.perfectly_correct =>
   (forall (B <: PS.Adv_Complete {-P, -FO}),
      hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]) =>

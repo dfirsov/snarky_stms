@@ -150,7 +150,8 @@ declare module H   <: LH.Scheme {-RO, -MSc}.
 declare module P   <: PS.PS {-RO, -MSc, -H}.
 declare module A   <: STMS.Adv_AvkCR {-RO, -MSc, -H, -P}.
 
-lemma avk_cr &m :
+(* [thm:stms-modular-security] (iv).                                    *)
+lemma stms_modular_security_iv &m :
   phi_exp => wmax%r <= f * (1%r - f) * M%r =>
   VC.perfectly_correct =>
   Pr[STMS.AvkCR(STMSc(MSc, H, P), RO, A).main() @ &m : res]
@@ -203,7 +204,8 @@ declare axiom msetup_ll  : islossless MSc(RO).setup.
 declare axiom hgen_ll    : islossless H(RO).gen.
 declare axiom psetup_ll  : islossless P(RS(MSc, H, RO), RO).setup.
 
-lemma com_binding &m :
+(* [lem:akey-commitment], from AVK-CR.                                  *)
+lemma akey_commitment &m :
   Pr[ComBinding(B).main() @ &m : res]
   <= Pr[STMS.AvkCR(STMSc(MSc, H, P), RO, BCom(B)).main() @ &m : res].
 proof.
@@ -220,22 +222,24 @@ qed.
 
 (* With [thm:stms-modular-security] (iv): binding from VC position      *)
 (* binding.                                                             *)
-lemma com_binding_vc &m :
+(* [lem:akey-commitment], from VC position binding.                     *)
+lemma akey_commitment_vc &m :
   phi_exp => wmax%r <= f * (1%r - f) * M%r =>
   VC.perfectly_correct =>
   Pr[ComBinding(B).main() @ &m : res]
   <= Pr[VC.Binding(BBind(MSc, H, P, RO, BCom(B))).main() @ &m : res].
 proof.
 move=> hphi hwm hpc.
-have h1 := com_binding &m.
-have h2 := avk_cr RO MSc H P (BCom(B)) &m hphi hwm hpc.
+have h1 := akey_commitment &m.
+have h2 := stms_modular_security_iv RO MSc H P (BCom(B)) &m hphi hwm hpc.
 smt().
 qed.
 end section ComBinding.
 
 (* ==================================================================== *)
 (* [thm:stms-modular-security] (i): aggregate-key correctness from VC   *)
-(* correctness; zero under perfect VC correctness (avk_corr_perfect),   *)
+(* correctness; zero under perfect VC correctness                       *)
+(* (stms_modular_security_i),                                           *)
 (* [eq:stms-avk-corr-vc].                                               *)
 (* ==================================================================== *)
 
@@ -354,7 +358,7 @@ qed.
 (* [thm:stms-modular-security] (i) as stated, [eq:stms-avk-corr-vc]:    *)
 (* under the standing perfect VC correctness of                         *)
 (* [sec:component-correctness], the advantage is zero.                  *)
-lemma avk_corr_perfect &m :
+lemma stms_modular_security_i &m :
   VC.perfectly_correct =>
   Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, A).main() @ &m : res] = 0%r.
 proof.

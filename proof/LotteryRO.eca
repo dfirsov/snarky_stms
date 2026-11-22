@@ -1438,7 +1438,8 @@ apply (RealSeries.summable_le_pos _ (mu1 D)); 1: by apply summable_mu1.
 by move=> o /=; rewrite /d; smt(mu_bounded ge0_mu1).
 qed.
 
-lemma fixing &m :
+(* [lem:fixing-from-binding]                                            *)
+lemma fixing_from_binding &m :
   0 <= qdec =>
   exists (e : fenv -> fpre -> fopen option),
     Pr[Fix(AL, B).main(e) @ &m : res]

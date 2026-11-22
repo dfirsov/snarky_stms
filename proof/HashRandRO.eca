@@ -8,7 +8,8 @@
 (* lottery encoding enc_lot and topic-signature projections), when the  *)
 (* lottery hash is Hash.Eval(hk, z) = H(<hk, z>) for a random oracle H. *)
 (* The adversary may run the public MS and Hash algorithms (RandExtA,   *)
-(* lemma B1).  At the end, part (ii) composed with it: the term Q_gen   *)
+(* lemma ro_hash_unpredictable_outputs).  At the end, part (ii)         *)
+(* composed with it: the term Q_gen                                     *)
 (* Q_lot Adv^PROJ-PRED of [sec:stms-lottery-lemmas] (lemmas             *)
 (* stms_aggcorr_ro and stms_aggcorr_ro_perfect).                        *)
 (*                                                                      *)
@@ -2091,7 +2092,8 @@ if{2}; 2: by auto => /> /#.
 by wp; call{2} msig_ll; auto => /> /#.
 qed.
 
-lemma B1 &m :
+(* [thm:ro-hash-unpredictable-outputs]                                  *)
+lemma ro_hash_unpredictable_outputs &m :
   `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
   <= qlot%r * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
 proof.
@@ -2523,7 +2525,7 @@ have h1 := stms_aggcorr MSc H P A ver_det akey_det asig_det aver_det eval_det ge
              msetup_ok dgen_valid kp_pp dgen_ll sig_ok enc_ok agg_ok msig_ll prove_ll
              verify_ll hgen_ll msetup_ll psetup_ll A_setw_ll A_find_ll A_qgen
              &m qopen hq hf hphi hb.
-have h2 := B1 MSc H (Brand2(P, A)) hpar_hq dec_enc eval_ro hgen_noH setup_noH gen_noH
+have h2 := ro_hash_unpredictable_outputs MSc H (Brand2(P, A)) hpar_hq dec_enc eval_ro hgen_noH setup_noH gen_noH
              sig_noH check_noH ver_noH akey_noH asig_noH aver_noH msetup_ok mgen_ok
              sig_proj enc_pub msig_ll msetup_ll mgen_ll hgen_ll mcheck_ll mver_ll makey_ll
              masig_ll maver_ll Brand2_ll ge0_qlot Brand_qlot &m.

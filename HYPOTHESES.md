@@ -2,14 +2,21 @@
 
 This file lists every hypothesis (EasyCrypt `declare axiom` inside a
 section, which becomes a premise of the generalized theorem, or a global
-`axiom`) of the formalization of [thm:stms-modular-security], [thm:ro-hash-unpredictable-outputs], [lem:akey-commitment] and [lem:fixing-from-binding], with the place in
-the paper it comes from and the reason the proof needs it. The global
+`axiom`) of the formalization of [thm:stms-modular-security],
+[thm:ro-hash-unpredictable-outputs], [lem:akey-commitment],
+[lem:fixing-from-binding], [eq:public-cumulative-lottery],
+[thm:lottery-ro-fixing] and [thm:lottery-ro-bounds], with the place in
+the paper it comes from and the reason the proof needs it. Theorems are
+named after their labels (`stms_modular_security_i` to `_iv`,
+`ro_hash_unpredictable_outputs`, `akey_commitment`,
+`fixing_from_binding`, `public_cumulative_lottery`,
+`lottery_ro_fixing`, `lottery_ro_bounds`). The global
 axioms have a model (see "Global axioms").
 
 Paper references are LaTeX labels of the paper source (the Overleaf
 project cloned at `papers/overleaf`), written `[label]`. The model
-follows Overleaf commit 92c15a7; "Notes on the paper" lists the later
-changes that it does not yet follow.
+follows Overleaf commit e6d7938; "Notes on the paper" lists the
+remaining differences.
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` ([sec:basic-conventions], [sec:random-oracle-model]).
@@ -17,15 +24,23 @@ drawn once from an arbitrary distribution `dh` ([sec:basic-conventions], [sec:ra
 ## Global axioms
 
 Global axioms are assumed by every theorem, so the file
-`proof/Consistency.ec` checks that they have a model. It clones the top
-theory `LotteryRO`, which includes all the others, with concrete
-parameters, and proves every axiom below for them. The model is
-degenerate (`n = t = Nmax = 1`, `M = 2`, `phi` the identity) and shows
-consistency only. In particular, the premise `t/n < phi(beta) - Nmax/M`
-of `coverage_tail` fails in it, so it does not test the Chernoff bound.
-EasyCrypt does not report the axioms that a clone leaves unproved, so the
-list was compiled by hand from `proof/*` and from the library theories
-they clone (only `FinType` contributes one).
+`proof/Consistency.ec` checks that they have a model. It clones
+`LotteryBounds`, the top theory of the STMS chain (it includes all the
+other STMS theories), with concrete parameters, and proves every axiom
+below for them. It also clones `SchnorrMS`, a separate theory, over the
+cyclic group Z_2 (see the Schnorr section). The STMS model is degenerate
+(`n = t = Nmax = 1`, `M = 2`, `phi` the identity, a VC that never
+commits) and shows consistency only. In particular, the premise
+`t/n < phi(beta) - Nmax/M` of `coverage_tail` fails in it, so it does not
+test the Chernoff bound (the bound itself was checked by hand, see
+"Coverage tail"). EasyCrypt does not report the axioms that a clone
+leaves unproved (deleting a `realize` line still compiles), so the list
+was compiled by hand from `proof/*` and from the library theories they
+clone (only `FinType` contributes one).
+
+The section hypotheses (`declare axiom`) are premises of the theorems,
+not global axioms, and `Consistency.ec` does not show them jointly
+satisfiable; the degenerate VC, for example, is not perfectly correct.
 
 ### Constraints on the parameters
 
@@ -69,10 +84,10 @@ losslessness `dh_ll`, an axiom of `STMSUF`, is proved there.
 | `ver_det`, `akey_det`, `asig_det`, `aver_det` | `MSc(FO).ver/akey/asig/aver` terminate, return `ver_f/akey_f/asig_f/aver_f FO.h ...`, and leave `glob MSc` unchanged | the paper's "deterministic for fixed parameters and oracle" ([sec:ms-component]); lets finalizers and reductions recompute verification and aggregation as operators |
 | `eval_det` | `H(FO).eval` terminates and returns `eval_f FO.h k x`, `glob H` unchanged | Hash.Eval is deterministic ([sec:hashing-schemes]) |
 
-## Part (iv): aggregate-key collision resistance (`avk_cr`, `proof/STMSAvk.eca`)
+## Part (iv): aggregate-key collision resistance (`stms_modular_security_iv`, `proof/STMSAvk.eca`)
 
 ```
-Pr[AvkCR(A)] <= Pr[VC-Binding(B_bind(A))]                        (avk_cr)
+Pr[AvkCR(A)] <= Pr[VC-Binding(B_bind(A))]                        (stms_modular_security_iv)
 ```
 
 This is [eq:stms-avk-cr-binding]. The registry commits to the keys and
@@ -92,7 +107,7 @@ The last two give [lem:threshold-injective] (`threshold_injective`,
 `ln(1-f) <= -f` and `1 + x <= exp x`, as in the paper. Hence equal
 registries under equal totals have equal stakes (`registry_inj`).
 
-## Part (iii): aggregate-signature unforgeability (`stms_uf`, `proof/STMSUF.eca`)
+## Part (iii): aggregate-signature unforgeability (`stms_modular_security_iii`, `proof/STMSUF.eca`)
 
 The reductions `BBatch`, `BMS` and `Blot` (and their helpers `SigF`,
 `FwdO`, `SigU`, `FwdU`) send every oracle query to their oracle
@@ -107,18 +122,18 @@ as the VC games have none.
 | `setup_plus_sim` | the augmented PS setup outputs the honest PS parameters with the same component state | [def:ps-knowledge-soundness] (simulation of setup by the extractor's setup). The extractor `X` cannot access `glob P` (module restriction), so the hypothesis also makes `P.setup` leave `glob P` unchanged: the PS keeps no state between its algorithms. This is the paper's syntax, in which PS.Setup outputs `pp` and Prove and Verify receive it as input ([sec:proof-system-syntax]) |
 | `setup_tr`, `gen_tr`, `msig_tr`, `hgen_tr` | `MSc.setup/gen/sig` and `H.gen` on the traced oracle leave the PS trace unchanged | domain separation of H_PS ([sec:random-oracle-model]): the MS/AGG-UF/BATCH/UnGrind challengers run these algorithms untraced, while the analysis game runs them traced |
 | `extract_ll`, `verify_ll` | the extractor and the PS verifier terminate | PPT |
-| `VC.perfectly_correct` | premise of `stms_uf` | a standing assumption of [thm:stms-modular-security]: perfect VC correctness ([sec:component-correctness]; [def:vc-correctness]) |
+| `VC.perfectly_correct` | premise of `stms_modular_security_iii` | a standing assumption of [thm:stms-modular-security]: perfect VC correctness ([sec:component-correctness]; [def:vc-correctness]) |
 
 Global axioms used: `VC.verify_pos` (Verify rejects positions outside
 `[1..Nmax]`, [app:primitive-details] (VC)), `VC.commit_size`, the encoding axioms of the
 construction (`enc_top_inj`, `enc_full_inj`, `enc_top_full`,
 `enc_lot_idx`, `enc_lot_inj`, `app_msp_ms`).
 
-## Part (i): aggregate-key correctness (`avk_corr`, `avk_corr_perfect`, `proof/STMSAvk.eca`)
+## Part (i): aggregate-key correctness (`avk_corr`, `stms_modular_security_i`, `proof/STMSAvk.eca`)
 
 ```
 Pr[AvkCorr(A)] <= Pr[VC-Corr(B_VCkey(A))]                        (avk_corr)
-Pr[AvkCorr(A)]  = 0          if VC.perfectly_correct             (avk_corr_perfect)
+Pr[AvkCorr(A)]  = 0          if VC.perfectly_correct             (stms_modular_security_i)
 ```
 
 The second line is [eq:stms-avk-corr-vc] of [thm:stms-modular-security](i). The paper assumes
@@ -128,18 +143,18 @@ length in `[1..Nmax]`, Commit succeeds and every position opens and
 verifies. It makes the VC correctness advantage zero for every adversary
 (`VC.corr_perfect`). No other hypotheses.
 
-## Part (ii): aggregate-signature correctness (`stms_aggcorr`, `stms_aggcorr_perfect`, `proof/STMSCorr.eca`)
+## Part (ii): aggregate-signature correctness (`stms_aggcorr`, `stms_modular_security_ii`, `proof/STMSCorr.eca`)
 
 ```
 Pr[AggCorr(A)]  <=  Pr[AVK-CR(B_avk)]
                   + Q_gen * (2 Pr[RandExt(B_rand)] - 1)
-                  + exp(-eta n)                                  (stms_aggcorr_perfect)
+                  + exp(-eta n)                                  (stms_modular_security_ii)
 ```
 
 This is [eq:stms-modular-aggregate-correctness] of [thm:stms-modular-security](ii). It follows from `stms_aggcorr`,
 which holds without perfect VC correctness and PS completeness and has
 two more terms, `Q_open Pr[VC-Corr(B_VCcorr)] + Pr[PS-Complete(B_PS)]`
-(the bound of the earlier paper version). `stms_aggcorr_perfect` has
+(the bound of the earlier paper version). `stms_modular_security_ii` has
 two more premises than `stms_aggcorr` (see "Premises of
 `stms_aggcorr`" below):
 
@@ -279,7 +294,7 @@ hash-randomness game RandExt(B_rand) to terminate.
 | Hypothesis | Statement | Why |
 |---|---|---|
 | `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand cannot answer the corruption of the reserved key (it does not know the key), so the coupling of B_rand with the hybrids is up to that event, which in pRHL requires termination of the remaining execution; also needed for termination of RandExt(B_rand) |
-| `A_qgen` | in the find stage, A makes at most `qgen` GEN queries that run key generation, against any oracle | the bound Q_gen of [eq:stms-modular-aggregate-correctness], which counts only GEN queries that run KGen ([thm:stms-modular-security]). The counter `CntO` counts GEN(i) when `1 <= i <= N` and i was not queried before to GEN or CORRUPT; starting from an empty registry, these are exactly the GEN queries on which the game runs KGen. The counter keeps its own record of the queried positions, so the hypothesis is a property of A's query pattern and does not depend on the oracle's state. The proof shows that the number of generations in the hybrids is at most this count |
+| `A_qgen` | in the find stage, A makes at most `qgen` counted GEN queries, against any oracle and for any value of the counter's bound `CntO.nn` | the bound Q_gen of [eq:stms-modular-aggregate-correctness], which counts only GEN queries that run KGen ([thm:stms-modular-security]). The counter `CntO` counts GEN(i) when `1 <= i <= CntO.nn` and i was not queried before to GEN or CORRUPT. The precondition leaves `CntO.nn` free, so the hypothesis must hold for every registry size, including indices above the real N (where the game's GEN fails), and against every oracle, including ones that never fail. This is stronger than the paper's count, but only mildly: a paper adversary with budget Q_gen can be wrapped so that it stops after Q_gen fresh GEN(i) with `1 <= i <= |w|` (it knows `|w|` from its own SetW output); the wrapper behaves identically in the real game and satisfies `A_qgen`. The counter keeps its own record of the queried positions, so the hypothesis is a property of A's query pattern. The proof shows that the number of generations in the hybrids is at most this count |
 
 ### Coverage tail (global axiom `coverage_tail`)
 
@@ -317,7 +332,7 @@ paper version had a factor Q_open (guessing the failing attempt), needed
 only for randomized openings; the bound with any `Q_open >= 1` follows.
 The current paper drops the term, since VC correctness is perfect.
 
-## [thm:ro-hash-unpredictable-outputs]: hash randomness in the random-oracle model (`B1`, `proof/HashRandRO.eca`)
+## [thm:ro-hash-unpredictable-outputs]: hash randomness in the random-oracle model (`ro_hash_unpredictable_outputs`, `proof/HashRandRO.eca`)
 
 ```
 |2 Pr[RandExtA(MSc, H, FO, A)] - 1|  <=  Q_lot * Pr[PROJ-PRED(MSc, FO, BA(MSc, H, A))]
@@ -326,6 +341,18 @@ The current paper drops the term, since VC correctness is perfect.
 The left-hand side is the advantage of [def:hash-projection-extraction], for the
 RandExt game of the construction (lottery encoding `enc_lot`, topic
 projections, full-signature reveals).
+
+**Specialization.** The paper states the theorem for any projected MS,
+hash domain, finite range R and encoding `enc(vk, m, j, pi)` that may
+depend on vk and need only be injective across indices for fixed
+`(vk, m, pi)`. The formal theorem is the instance the paper uses
+([sec:stms-lottery-lemmas]): the construction's `enc_lot`, which ignores
+vk and is injective jointly (`enc_lot_inj`), and R = `[0, M)`. The proof
+uses injectivity only across indices for a fixed message and projection
+(`HashRandRO.eca`, the single use of `enc_lot_inj`), so generalizing the
+encoding would not change it, but the clone parameters would have to.
+The encodability hypothesis is generalized instead (`enc_pub`, see
+below).
 
 `RandExtA` is RandExt in which the adversary also receives the public
 algorithms as oracles: `MA` (the eight procedures of MS) and `HA`
@@ -368,7 +395,7 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
 | `HinFin` (clone of `FinType`) | the domain `hin` of H is finite | H is evaluated on bounded-length strings. The proof replaces the eager H (part of the fixed function `FO.h`) by a lazily sampled one with `PROM.FinEager`, which needs a finite domain |
 | `dh` (definition, lemma `dh_split`) | `dh = dmap (dH * dO) combine`: the H part is uniform on `[0, M)` at every point (`dH`, the uniform function distribution), independent of the Omega part, which is drawn from an arbitrary lossless `dO` | "Fix a random oracle H with range R and a family Omega of public auxiliary random oracles sampled independently of H" |
 
-### Section hypotheses (premises of `B1`)
+### Section hypotheses (premises of `ro_hash_unpredictable_outputs`)
 
 | Hypothesis | Statement | Paper |
 |---|---|---|
@@ -424,13 +451,13 @@ Pr[AggCorr]  <=  Adv^AVK-CR
 
 This is [eq:stms-modular-aggregate-correctness] of [thm:stms-modular-security](ii) with the hash-randomness term
 bounded by [thm:ro-hash-unpredictable-outputs], as in [sec:stms-lottery-lemmas]. It has the two perfect-correctness
-premises of `stms_aggcorr_perfect`. `stms_aggcorr_ro` is the same without
+premises of `stms_modular_security_ii`. `stms_aggcorr_ro` is the same without
 them, with the terms `Q_open Adv^VC-Corr + Adv^PS-Complete` added.
 
 `Brand2(P, A)` is B_rand of part (ii) with MS and Hash taken from the
 algorithm oracles `MA`, `HA` (the forwarding functors `MSF`, `HF`), so it
 does not use the modules `MSc` and `H`. B_rand itself does, which
-EasyCrypt's module restrictions do not allow for an adversary of `B1`
+EasyCrypt's module restrictions do not allow for an adversary of `ro_hash_unpredictable_outputs`
 with the same `MSc` and `H`. In `RandExtA` the oracles are the scheme, so
 `RandExt(B_rand)` and `RandExtA(Brand2)` have the same success
 probability (`RandExt_Brand2`).
@@ -449,11 +476,11 @@ changes:
 Both `eval_det` (part (ii)) and `eval_ro` ([thm:ro-hash-unpredictable-outputs]) are premises. They are
 consistent exactly when `eval_f h k x = hval h (hq k x)`.
 
-## [lem:akey-commitment]: the aggregate key as a commitment (`com_binding`, `proof/STMSAvk.eca`)
+## [lem:akey-commitment]: the aggregate key as a commitment (`akey_commitment`, `proof/STMSAvk.eca`)
 
 ```
-Pr[ComBinding(B)] <= Pr[AVK-CR(STMS, B')]                (com_binding)
-Pr[ComBinding(B)] <= Pr[VC-Binding(B_bind(B'))]           (com_binding_vc, with [thm:stms-modular-security](iv))
+Pr[ComBinding(B)] <= Pr[AVK-CR(STMS, B')]                (akey_commitment)
+Pr[ComBinding(B)] <= Pr[VC-Binding(B_bind(B'))]           (akey_commitment_vc, with [thm:stms-modular-security](iv))
 ```
 
 `ComBinding` is [def:com-binding] for `Com(ppVC, VK, w) = STMS.AKey(VK, w)`
@@ -464,13 +491,23 @@ the STMS parameters and submits `AKey(VK, w)` of B's first opening.
 |---|---|---|
 | `ro_init_ll`, `msetup_ll`, `hgen_ll`, `psetup_ll` | the rest of STMS.Setup terminates | "the setup convention of [sec:preliminaries-overview] ensures that the other setup calls succeed" |
 
-`com_binding_vc` also needs the premises of `avk_cr` ([thm:stms-modular-security](iv)): VC perfect correctness, `phi_exp` and `W_max <= f(1-f)M`.
+`akey_commitment_vc` also needs the premises of `stms_modular_security_iv` ([thm:stms-modular-security](iv)): VC perfect correctness, `phi_exp` and `W_max <= f(1-f)M`.
 
-## [lem:fixing-from-binding]: fixing from binding (`fixing`, `proof/LotteryRO.eca`)
+## [lem:fixing-from-binding]: fixing from binding (`fixing_from_binding`, `proof/LotteryRO.eca`)
 
 ```
 exists E,  Pr[Fix(B).main(E)]  <=  sqrt (Q_dec * Pr[ComBinding(C(B))])
 ```
+
+**Specialization (also for [thm:lottery-ro-fixing] and
+[thm:lottery-ro-bounds]).** The paper's lottery `(Hash, Com, MS)` takes any
+deterministic commitment Com. The formal lemma and theorems fix
+`Com = STMS.AKey` over the abstract VC (`akey` in `ComBinding`, in the win
+check of Fix, and in the contexts of UnGrind), with `Com.Setup = VC.Setup`;
+this is the instance part (iii) of [thm:stms-modular-security] uses, the
+only use in the paper. The proofs never unfold `akey`: they use only that
+it is a deterministic operator that queries no oracle. A generic Com
+would need its own types in the clone chain, which is why it is not done.
 
 ### Game Fix ([def:com-fixing])
 
@@ -501,11 +538,18 @@ Differences from the paper's definition:
   not see later lottery answers, which come from `SAMPLE` after the
   declaration.
 - **Stoppable form.** In EasyCrypt, "every adversary" is every module of
-  the interface. Composing with [thm:lottery-ro-fixing] will require the UnGrind
-  adversary to be stoppable and rewindable in the same way, because B_fix
+  the interface. The composition with [thm:lottery-ro-fixing] takes the UnGrind
+  adversary stoppable and rewindable in the same way, because B_fix
   declares at a lottery query inside A's run and the replay resumes there.
+- **B_fix samples H itself.** The paper's B_fix answers each distinct
+  lottery query with `SAMPLE(M)`. The formal B_fix (`LotteryBounds.eca`,
+  `HL`) samples the answers internally, lazily, one per distinct query,
+  and issues `SAMPLE(1)` ticks. Its saved state therefore holds only past
+  lottery answers, so the selector E learns nothing about later ones; the
+  term `Adv^Fix(B_fix, E)` of `lottery_ro_fixing` is for this B_fix, and
+  E sees at least the information of the paper's E.
 
-### Hypotheses (premises of `fixing`)
+### Hypotheses (premises of `fixing_from_binding`)
 
 | Hypothesis | Statement | Why |
 |---|---|---|
@@ -525,6 +569,170 @@ with the reflection lemma of the rewinding library. For each saved state,
 with E the most likely valid opening, `b^2 <= d`
 (`b2_le_d`, `proof/FixMath.ec`). Then Jensen (`E_sq_le`) and
 Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
+
+## [eq:public-cumulative-lottery]: the counting bound (`public_cumulative_lottery`, `proof/LotteryCount.ec`)
+
+```
+Pr[Count(A) : LotWin] <= Q · Pr[Bin(n, zeta) >= t]
+```
+
+Game `Count` is the counting experiment of the paper: the adversary
+queries a lazily sampled oracle on cells `(x, j, z)` with values in
+`[0, M)`, at most `Q` distinct cells, and fixes a cap map for a context
+with its first query there. It wins on its output context x when the
+product of `1 - p_{x,z}` over the queried rows is at least `1 - zeta` and at
+least t indices have a queried cell below its cap. The proof follows the
+paper's finite induction: rows are sampled whole at their first query,
+and the paper's potential is a supermartingale (expectation Hoare logic),
+by the binomial thinning identity.
+
+The theory parameters `n`, `t`, `M` carry the axioms `1 <= n`,
+`1 <= t <= n` and `1 <= M` (a model: the instance in
+`proof/LotteryBounds.eca`, `LC`, discharges them from the STMS
+parameters).
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `ge0_Q` | `0 <= Q` | |
+| `zb_bnd` | `0 <= zeta < 1` | the binomial tail with success probability zeta; in [thm:lottery-ro-fixing], zeta = phi(alpha) with `alpha < 1` |
+| the oracle bound | `CO.h` answers 0 and samples nothing once `Q` distinct cells are queried | the budget `Q` of the paper, enforced by the game |
+
+## [thm:lottery-ro-fixing] and [thm:lottery-ro-bounds]: lottery grinding in the random-oracle model (`lottery_ro_fixing`, `lottery_ro_bounds`, `proof/LotteryBounds.eca`)
+
+Both theorems bound the paper's game `UnGrind(MSc, H, FO, Drive(MSc, As))`
+([def:lottery-notions]) with the paper's terms:
+
+- [thm:lottery-ro-fixing]: `Adv^Fix` of B_fix (for every selector E),
+  `Adv^Proj-Canon` of B_can, `N · Q_lot · Adv^Proj-Pred` of B_pp, and
+  `Q_lot · Pr[Bin(n, phi(alpha)) >= t]`.
+- [thm:lottery-ro-bounds]: the same, with the fixing term replaced by
+  `sqrt(Q_lot · Adv^BINDING)` of the binding adversary C
+  ([lem:fixing-from-binding] with `Q_dec = Q_lot`).
+
+The versions for the step-machine game, `lottery_ro_fixing_ugs` and
+`lottery_ro_bounds_ugs`, are the same bounds for `UGS`; `ungrind_ugs_pr`
+shows that the two games have the same winning probability.
+
+### The adversary
+
+- **Stoppable adversary.** As in [lem:fixing-from-binding], the adversary
+  is a stoppable machine `As` (`Adv_UGS`: `init`, `next`, `getState`,
+  `setState`): each step asks one oracle query, outputs the weight vector
+  (`USetW`) or the forgery (`UForge`). B_fix declares at a lottery query
+  inside the adversary's run, so the replay of [lem:fixing-from-binding]
+  must resume there.
+- **`Drive`** runs `As` as an adversary of Game UnGrind. In the SetW stage
+  only H answers (Gen, Corrupt and Reveal answer `None`, as the paper's
+  SetW stage has no other oracles). When `As` stops asking with a valid
+  weight vector, `Drive` returns it and takes the first step of the forge
+  stage at once; this step carries no information (`URGo`), so the
+  adversary's view is the paper's. A run that ends without a forgery
+  submits an empty key list, which the game rejects.
+- **`UGS`** is the same game as a step machine (`UCore`), with H a
+  separately sampled function `HE.f` and MS and Hash.Gen run on Omega.
+  `ungrind_ugs_pr` splits the component oracle `dh` into its H part and
+  Omega ([sec:random-oracle-model]), uses that MS and Hash.Gen do not
+  query H, and couples the two loops step by step.
+- **Adversary class.** The theorems cover the UnGrind adversaries of the
+  form `Drive(MSc, As)`, not every module of the interface `Adv_UnGrind`.
+  That every interactive algorithm can be written as a stoppable machine
+  with `getState`/`setState` is the usual meta-level argument (as for
+  [lem:fixing-from-binding]); it is not mechanized.
+- **Query budgets on the paper's game.** `ug_qlot` and `ug_nN` are stated
+  on `UnGrind(MSc, HLog(H), FO, Drive(MSc, As))`, the paper's game with two
+  ghost logs: `Drive.qs`, the H queries of the adversary, and `HLog.q`,
+  the raw lottery inputs `<hk, l>` of the finalizer's `Hash.Eval` calls
+  (`HLog` wraps the hash scheme and changes nothing else, `ungrind_hc`).
+  Their union is the paper's Q_lot count, "distinct raw lottery-hash
+  queries in the complete game (including finalization)"; MS and Hash.Gen
+  do not query H. The coupling `ungrind_ugs` proves that the table of H in
+  `UGS` holds exactly these queries and that the two games have the same
+  N, so the budgets `ugs_qlot`, `ugs_nN` the proof uses are derived.
+  Failed oracle checks do not end the formal game (see "Modelling
+  conventions"), so queries after a failed check also count; a paper
+  adversary is first wrapped to stop at the first `None`.
+
+### Hypotheses (section `Bounds`)
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| module restrictions | MSc, H and As do not share state with the games and reductions | the games and reductions keep their own variables |
+| `hpar_hq` | the outer lottery encoding `<hk, .>` is injective | "the lottery encoding is efficiently decodable"; B_fix and B_pp decode lottery inputs |
+| `eval_ro` | `Hash.Eval(hk, l) = H(<hk, l>)` | the lottery hash is the random oracle H |
+| `*_noH` | MS and Hash.Gen give the same results on component oracles with the same Omega part | "the algorithms of MS, Com and Hash.Gen do not query H" |
+| `ms_st`, `h_st` | the algorithms of MS and Hash.Gen leave their module state unchanged | stateless component oracles; the reductions run them locally |
+| `ver_det` | `MS.Ver` is the deterministic function `ver_f` | the finalizer verifies slot 1 before the declaration and the others after; also Game UnGrind and the step machine verify at different points |
+| `msetup_ok`, `mgen_ok` | honest parameters and key pairs are valid (`pp_ok`, `kp_valid`) | hop G3: an honest signature of B_pp's guessed key |
+| `sig_proj`, `projf_val` | an honest signature projects to `val` | canonical projections of MS w.r.t. `val` ([def:ms-projection-canonicity]); hop G3 |
+| `ctx_msp` | every context is in the message space | B_pp's signing query on the guessed context is well formed |
+| `msig_ll`, `msetup_ll`, `mgen_ll`, `mver_ll`, `hgen_ll` | the algorithms terminate | PPT |
+| `ge0_qlot`, `ge0_nN` | `0 <= Q_lot`, `0 <= N` | |
+| `ug_qlot`, `ug_nN` | in Game UnGrind with `Drive(MSc, As)`, the complete game makes at most `Q_lot` distinct raw lottery-hash queries (`Drive.qs ∪ HLog.q`), and SetW fixes at most `N` positions (`UGO.nn`) | the bounds `Q_lot` and `N` of the paper, stated on the paper's game with ghost logs (see "Query budgets" above) |
+| `hphi` | `phi(r) = 1 - (1 - f)^r` | the counting bound [eq:public-cumulative-lottery] |
+| `As_get` | `getState` leaves the adversary's state unchanged | B_fix saves the state at each declaration |
+| `As_rew`, `As_ll` | `As` is rewindable (`RewProp`); the loop of B_fix terminates from any memory | only for [thm:lottery-ro-bounds]: the premises `B_rew`, `B_ll` of `fixing_from_binding` for B_fix. Termination from every memory, including unreachable ones, holds for a machine with a step clock; "PPT" alone does not give it |
+
+## [thm:schnorr-ms-security] (i), (ii), (viii): the perfect parts for Schnorr (`proof/SchnorrMS.eca`)
+
+The scheme follows [sec:schnorr-ms]. Parameters are the two hash keys;
+the group family is fixed (a cyclic group of prime order with generator
+g, EasyCrypt's `CyclicGroup` and `PowZMod`), as the theorem fixes q by
+the family. `Hash_i.Eval(hk_i, x)` queries the component oracle at
+`<hk_i, x>`, with the two domains separated (`Q1`, `Q2`).
+
+| Hypothesis | Statement | Why |
+|---|---|---|
+| `prime_order` | the group order is prime | exponents form the field Z_q |
+| `enc_inj` | the projection encoding is injective | [sec:eval-realizations]; not used by the perfect parts |
+| `dhk`, `dh` lossless | Hash.Gen and the oracle distribution | |
+
+The three parts hold for every oracle function (no random-oracle
+assumption): verification recomputes the commitments of the signer
+(`cp_eq`), and list verification checks every pair (`listver_spec`).
+The projection half of part (i), that every honest signature has the
+projection `enc(H_1(m)^sk)`, is `schnorr_sig_proj`. The group is fixed
+rather than drawn by `GrpGen`. `proof/Consistency.ec` instantiates the
+theory axioms with the additive group Z_2.
+
+## Modelling conventions
+
+- **Failed oracle checks continue the run.** In the paper, a failed check
+  makes the game return 0 ([sec:basic-conventions]). In `MSO`, `STMSO` and
+  `UGO`, a failed check returns `None` and the run continues (RandExt
+  uses an absorbing flag instead, as the paper does). Every check is
+  decidable from the adversary's view. So on the left-hand side of a
+  bound the formal game is at least as easy to win (an adversary that
+  stops at the first `None` wins exactly as in the paper), and on the
+  right-hand side a reduction that makes failing queries has the same
+  advantage as one that skips them and simulates `None`. Query budgets
+  stated as properties of the adversary (`A_qgen`, `A_qlot`, `ug_qlot`)
+  count queries after a failed check too, so they are at least as strict
+  as the paper's counts.
+- **VC class.** `commit`, `vopen` and `verify` are operators that query no
+  oracle, and `aux` is deterministic. Perfect correctness quantifies over
+  every entry list (there is no entry domain 𝒴). This covers Merkle trees
+  over keyed collision-resistant hashes, the paper's realization, but not
+  a VC that queries the random oracle or has randomized `aux`.
+- **MS projection and message space.** `MS.Proj` and `MS.Msp` are
+  operators ("deterministic relative to the public parameters and
+  oracle" in the paper); this holds for Schnorr and BLS.
+- **Shared state in reductions.** Reductions run the scheme's own modules
+  (`BA`, `Brand`, `BPS`, `BAvk`, `BBatch` call `MSc(RO)`, `H(RO)` or
+  `STMSc`), so they share `glob MSc` and `glob H` with the challenger. The
+  paper's MS and Hash are tuples of algorithms, which corresponds to
+  stateless modules. The lottery theorems assume this (`ms_st`, `h_st`);
+  parts (ii), (iii) and [thm:ro-hash-unpredictable-outputs] use
+  hypotheses that fix the state only where the proofs need it (`sig_proj`,
+  `gen_dist`, the `*_det` axioms). For a stateful `MSc` the Proj-Pred and
+  RandExt terms would be success probabilities of reductions that may
+  change the challenger's state; for stateless instantiations nothing
+  changes.
+- **The end-to-end ROM bound is not one theorem.** Part (iii) bounds UF-CMA
+  by terms that include `UnGrind(MSc, H, FO, Blot(...))`, and
+  `lottery_ro_fixing`/`lottery_ro_bounds` bound `UnGrind` for adversaries
+  `Drive(MSc, As)`. `Blot` embeds A, X and P, which are not assumed
+  stoppable, so the composition of [thm:stms-modular-security](iii) with
+  [thm:lottery-ro-bounds] (the remark after (iii)) is not mechanized.
 
 ## Notes on the paper
 
@@ -547,7 +755,7 @@ Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
   - Sign and AGG-CORR: as in the paper.
   - UF-CMA finalizer: the paper's check is stronger, on the same
     execution, so its winning event is contained in the model's, and
-    `stms_uf` bounds it as well.
+    `stms_modular_security_iii` bounds it as well.
 - Game UnGrind's SetW has no capacity check `N <= Nmax`; the reduction
   B_lot of (iii) performs the STMS check before forwarding, as the paper
   says, so the proof is unaffected.
@@ -564,3 +772,23 @@ Cauchy–Schwarz (`sum_sqrt_le`) give the bound, as in the paper.
     G0 the discarded evaluation H(y_j) still fixes H at y_j. The formal
     proof makes this evaluation a `sample` of the lazy oracle, which is a
     no-op (`PROM.RO_LRO`).
+- Points found while formalizing, sent to the authors:
+  - **P1.** Part (iii) of [thm:stms-modular-security] assumes the
+    projection hypothesis of part (ii) and `phi(r) = 1 - (1-f)^r`; the
+    mechanized (iii) uses neither (its only premise is perfect VC
+    correctness). They are needed only to bound the UnGrind term with
+    [thm:lottery-ro-bounds].
+  - **P2.** [thm:ro-hash-unpredictable-outputs] assumes
+    `enc(vk, m, j, Proj(sigma)) != ⊥` for every admissible m, but the
+    construction's lottery encoding fails on everything except encoded
+    topics, and encoded full messages are admissible MS messages. The
+    formal theorem uses `enc_pub` instead: encodability coincides with a
+    public predicate `encp` of the message, and the challenge oracle
+    accepts only such messages.
+  - **P3.** The proofs use that `<x>_T` and `<m>_B` are admissible MS
+    messages, but "Encodings" does not require it; the formalization
+    assumes it as `app_msp_ms`.
+  - **P4.** The VC commits `vec(reg)` including empty positions `(⊥, θ)`,
+    while 𝒴 is only said to contain pairs of a well-typed key and a
+    threshold. Part (i) needs `(⊥, θ) ∈ 𝒴`; the formalization types
+    entries as `vk option * int`.
