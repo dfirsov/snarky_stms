@@ -1227,6 +1227,28 @@ if => //.
 by auto.
 qed.
 
+lemma ver_erob : equiv [Schnorr(Cnt(ERO)).ver ~ Schnorr(Cnt(EROB)).ver :
+  ={arg, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+  ==> ={res, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}].
+proof.
+proc; sp; if => //.
+inline Schnorr(Cnt(ERO)).h1 Schnorr(Cnt(ERO)).h2 Schnorr(Cnt(EROB)).h1 Schnorr(Cnt(EROB)).h2.
+by wp; call get_erob; wp; call get_erob; auto.
+qed.
+
+lemma ver_mem pp0 vk0 m0 s0 : hoare [Schnorr(Cnt(ERO)).ver :
+  arg = (pp0, vk0, m0, s0) ==> res => Q1 pp0.`1 m0 \in SRO.m].
+proof.
+proc; sp; if; 2: by auto.
+seq 1 : (Q1 pp0.`1 m0 \in SRO.m /\ pp = pp0 /\ m = m0).
+- inline Schnorr(Cnt(ERO)).h1; wp.
+  call (_ : x = Q1 pp0.`1 m0 ==> Q1 pp0.`1 m0 \in SRO.m); 2: by auto.
+  by proc; inline ERO.get; sp; seq 1 : (Q1 pp0.`1 m0 \in SRO.m); [if; [wp; if; auto => />; smt(mem_set) | auto => />; smt()] | auto].
+inline Schnorr(Cnt(ERO)).h2; wp.
+call (_ : Q1 pp0.`1 m0 \in SRO.m ==> Q1 pp0.`1 m0 \in SRO.m); 2: by auto.
+by proc; inline ERO.get; sp; seq 1 : (Q1 pp0.`1 m0 \in SRO.m); [if; [wp; if; auto => />; smt(mem_set) | auto => />; smt()] | auto].
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
@@ -1616,14 +1638,14 @@ seq 26 26 : (={glob A, SRO.m, glob MS.MSO, Cnt.c, RS.ab, RS.ng, RS.gi, RS.jg, RS
              /\ RS.yg{1} = g ^ RS.yv{1} /\ XRO.RO.m{1} = empty.[tt <- r0{1}]
              /\ RS.xg{2} = g ^ r0{1} /\ RS.zg{2} = g ^ (r0{1} * RS.yv{1})
              /\ SRO.m{1} = empty /\ RS.gi{1} = empty /\ RS.ng{1} = 0 /\ 0 <= RS.jg{1}
-             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0 /\ ! RS.badc{2}).
+             /\ MS.MSO.hon{1} = fset0 /\ MS.MSO.cor{1} = fset0 /\ ! RS.badc{2} /\ ! b{1}).
 - inline *; auto => />.
   move=> r0 _; split => [_ j hj *| h]; [smt(DInterval.supp_dinter) | smt(mem_empty)].
 seq 1 1 : (if RS.badc{2}
-           then RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1}
+           then RS.badc{1} /\ lost RS.gi{1} RS.jg{1} RS.ng{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ ! b{1} /\ ! b0{2}
            else ={SRO.m, MS.MSO.pp, MS.MSO.vk, MS.MSO.hon, MS.MSO.cor, MS.MSO.sgnd, MS.MSO.sigs, Cnt.c,
                   RS.ab, RS.ng, RS.gi, RS.jg, RS.cq, RS.badp, RS.bado, RS.ns, glob CntG, RS.badc, RS.yg,
-                  UF2.fi, UF2.fm, UF2.fs} /\ b{1} = b0{2}
+                  UF2.fi, UF2.fm, UF2.fs} /\ b{1} = b0{2} /\ ! b{1}
                 /\ cpl SRO.m{1} RS.ab{1} RS.yg{1} RS.yv{1} XRO.RO.m{1} RS.xg{2} RS.zg{2} RS.gi{1} RS.jg{1} RS.ng{1}
                        MS.MSO.sk{1} MS.MSO.sk{2} MS.MSO.vk{1} MS.MSO.hon{1} MS.MSO.cor{1}).
 - call (_ : RS.badc,
@@ -1716,6 +1738,29 @@ seq 1 1 : (if RS.badc{2}
   split; 1: by rewrite emptyE.
   by move=> i; rewrite emptyE.
   by move=> *; smt().
-  admit.
+  case (RS.badc{2}).
+- wp; if{1}.
+  + call{1} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll).
+    if{2}; [call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; skip => />; rewrite /lost; smt().
+  by if{2}; [call{2} (_ : true ==> true); 1: by islossless; smt(dout_ll dZqs_ll dbc_ll) | ]; skip => />; smt().
+if; 1: smt().
+- exlim MS.MSO.pp{1}, (oget MS.MSO.vk{1}.[UF2.fi{1}]), UF2.fm{1}, UF2.fs{1} => pp0 vk0 fm0 fs0.
+  wp; call (_ : ={arg, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+                /\ arg{1} = (pp0, vk0, fm0, fs0)
+                ==> ={res, SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg} /\ abinv SRO.m{1} RS.ab{1} RS.yg{1}
+                    /\ (res{1} => Q1 pp0.`1 fm0 \in SRO.m{1})).
+  + by conseq ver_erob (ver_mem pp0 vk0 fm0 fs0) _ => //.
+  auto => /> &1 &2 hpre hb hh hm hs; move: hpre; rewrite hb /= => -[#] eqm epp evk ehon ecor esgnd esigs ec eab eng egi ejg ecq ebp ebo eng2 ens2 eseen ebc eyg efi efm efs eb hcpl hnb.
+  rewrite /cpl => -[#] hy hx hxg hzg hab hsk hskJ hnone hin h0.
+  split; 1: smt().
+  move=> _ _ _ _ _ _ _ _ _ _ r ab' m' hab' hmem.
+  rewrite -egi -ejg -efm.
+  case: r hmem => //= hmem.
+  case: (RS.gi{1}.[RS.jg{1}] = Some UF2.fi{1}) => hg //=.
+  have [_ hvJ] := hskJ _ hg.
+  have [a b [eab' [_ em]]] := hab' _ hmem _; 1: done.
+  rewrite /tstmt em eab' /= hvJ /= hxg loggK hzg -efi hy.
+  by rewrite tuple_eq.
+by auto => /> /#.
 qed.
 end section IndvUnforgeability.
