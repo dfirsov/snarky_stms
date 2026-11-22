@@ -818,6 +818,20 @@ op keyinv (hon : int fset) (sk : (int, exp) fmap) (vk : (int, group) fmap) =
 (* The number of H_2 entries of a table.                                *)
 op nq2 (m : (in_t, out_t) fmap) : int = card (filter isQ2 (fdom m)).
 
+lemma nq2_set (m : (in_t, out_t) fmap) x r :
+  nq2 m.[x <- r] <= nq2 m + b2i (isQ2 x).
+proof.
+rewrite /nq2 fdom_set filterU filter1; case: (isQ2 x) => hq /=.
+- by rewrite fcardU1; smt().
+by rewrite fsetU0.
+qed.
+
+lemma nq2_setQ1 (m : (in_t, out_t) fmap) k mm r : nq2 m.[Q1 k mm <- r] <= nq2 m.
+proof. by have := nq2_set m (Q1 k mm) r. qed.
+
+lemma nq2_setQ2 (m : (in_t, out_t) fmap) k t r : nq2 m.[Q2 k t <- r] <= nq2 m + 1.
+proof. by have := nq2_set m (Q2 k t) r. qed.
+
 (* A keyless signature hits a defined H_2 input with probability at most *)
 (* (number of H_2 entries) / q: its second commitment is uniform.        *)
 lemma prog_pr (M : (in_t, out_t) fmap) k2 mm h vk u (c : exp) :
@@ -1009,5 +1023,61 @@ proc.
 seq 14 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
 seq 1 : (! RS.bado /\ RS.ns <= qsign); 1: by call a2_run; auto.
 by if; [call (_ : true) | ]; auto.
+qed.
+local lemma uf2_fel &m :
+  Pr[UF2(A).main() @ &m : RS.badp /\ RS.ns <= qsign]
+  <= qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+proof.
+fel 14 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
+  [KO2.sign : (i \in MS.MSO.hon /\ msp_dom m); ERO.get : false]
+  (nq2 SRO.m <= RS.cq + RS.ns) => //.
+- rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qsign).
+- by inline *; auto => />; rewrite /nq2 fdom0 filter0 fcards0.
+- move=> b c; proc; sp; if.
+  + by if; auto => /> *; smt(nq2_set).
+  by auto => /> /#.
+- proc; rcondt 2; 1: by auto.
+  inline Schnorr(ERO).h1 ERO.get.
+  seq 9 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
+          1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+  + swap 2 -1.
+    seq 1 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
+            1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+    * wp; rnd (fun sg => Q2 MS.MSO.pp.`2 (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg / u ^ c,
+                                           g ^ sg / oget MS.MSO.vk.[i] ^ c) \in SRO.m /\ RS.cq <= qchal).
+      auto => /> &hr hb hn h0 hq.
+      case: (RS.cq{hr} <= qchal) => hc /=.
+      - apply (ler_trans _ _ _ (prog_pr SRO.m{hr} MS.MSO.pp{hr}.`2 m{hr} h{hr} (oget MS.MSO.vk{hr}.[i{hr}]) u{hr} c{hr})).
+        rewrite RField.mul1r; apply ler_wpmul2r; 1: smt(gt0_order invr_ge0).
+        smt().
+      by rewrite (mu_eq _ _ pred0) // mu0; smt(gt0_order ge0_qchal ge0_qsign invr_ge0).
+    by hoare; auto.
+  hoare; sp; if; [wp; if; auto => /> *; smt(nq2_setQ1 nq2_setQ2) | auto => /> *; smt()].
+- move=> c; proc; rcondt 2; 1: by auto.
+  by inline *; sp; if; [wp; if; auto => /> *; smt(nq2_setQ1 nq2_setQ2) | auto => /> *; smt(nq2_setQ1 nq2_setQ2)].
+move=> b c; proc; rcondf 2; 1: by auto.
+by auto.
+qed.
+(* Hop G_1 -> G_2 ([app:schnorr-ms-proofs], (iii), G_2).                *)
+local lemma hop_prog &m :
+  Pr[UF1(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF1.fi]) UF1.fm UF1.fs]
+  <= Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs]
+     + qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+proof.
+have h1 : Pr[UF1(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF1.fi]) UF1.fm UF1.fs]
+          <= Pr[UF2(A).main() @ &m : (res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs)
+                                     \/ (RS.badp \/ RS.bado)].
+- by byequiv uf1_uf2 => // /#.
+have h2 : Pr[UF2(A).main() @ &m : (res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs)
+                                  \/ (RS.badp \/ RS.bado)]
+          <= Pr[UF2(A).main() @ &m : (res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs)
+                                     \/ (RS.badp /\ RS.ns <= qsign)].
+- byequiv (_ : ={glob A} ==> ={res, SRO.m, MS.MSO.pp, MS.MSO.vk, UF2.fi, UF2.fm, UF2.fs, RS.badp, RS.bado, RS.ns}
+               /\ ! RS.bado{1} /\ RS.ns{1} <= qsign) => //; 2: smt().
+  conseq (_ : ={glob A} ==> ={res, SRO.m, MS.MSO.pp, MS.MSO.vk, UF2.fi, UF2.fm, UF2.fs, RS.badp, RS.bado, RS.ns})
+         uf2_post _ => //.
+  by proc; sim.
+apply (ler_trans _ _ _ h1); apply (ler_trans _ _ _ h2); rewrite Pr[mu_or].
+have := uf2_fel &m; smt(ge0_mu).
 qed.
 end section IndvUnforgeability.
