@@ -485,6 +485,48 @@ module CntG (Go : MS.GOracles) : MS.GOracles = {
   }
 }.
 
+(* The oracles of an adversary as one module: the random oracle and the  *)
+(* game oracles may share state.  The signing and generation counts are  *)
+(* stated against every such bundle.                                     *)
+module type POr = {
+  proc get(x : in_t) : out_t
+  proc gen(i : int) : group
+  proc corrupt(i : int) : exp option
+  proc sign(i : int, m : msg) : sig option
+}.
+
+module ROv (P : POr) : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    r <@ P.get(x);
+    return r;
+  }
+}.
+
+module GOv (P : POr) : MS.GOracles = {
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ P.gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ P.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ P.sign(i, m);
+    return r;
+  }
+}.
+
 op qgen  : int.
 op qsign : int.
 
@@ -1609,14 +1651,14 @@ declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt})
 declare axiom ge0_qsign : 0 <= qsign.
 
 (* A makes at most Q_sign signing calls.                                *)
-declare axiom A_qsign (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
-  hoare [A(O, CntG(Go)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
 
 declare axiom ge1_qgen : 1 <= qgen.
 
 (* A makes at most Q_gen fresh original-key generations.                *)
-declare axiom A_qgen (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
-  hoare [A(O, CntG(Go)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
 
 (* PPT: A terminates when its oracles do.                               *)
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
@@ -1757,6 +1799,55 @@ proc (RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c) => //.
 by proc; inline *; sp; if; [wp; if; auto => /> /# | auto => /> /#].
 qed.
 
+(* The oracles of G_2 as one bundle.                                    *)
+local module PK : POr = {
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    r <@ Cnt(ERO).get(x);
+    return r;
+  }
+
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ KO2.gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ KO2.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ KO2.sign(i, m);
+    return r;
+  }
+}.
+
+local lemma pk_eq : equiv [A(Cnt(ERO), CntG(KO2)).run ~ A(ROv(PK), CntG(GOv(PK))).run :
+  ={arg, glob A, Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}
+  ==> ={Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}].
+proof.
+proc (={Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}) => //.
+- by proc; inline *; sim.
+- by proc; inline *; sim.
+- by proc; inline *; sim.
+by proc; inline *; sim.
+qed.
+
+local lemma A_qsign2 : hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+proof. by conseq pk_eq (A_qsign PK) => /#. qed.
+
+local lemma A_qgen2 :
+  hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+proof. by conseq pk_eq (A_qgen PK) => /#. qed.
+
 local lemma a2_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
   RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0 /\ Cnt.c = 0
   ==> RS.ns <= qsign /\ ! RS.bado].
@@ -1764,7 +1855,7 @@ proof.
 have h1 : hoare [A(Cnt(ERO), CntG(KO2)).run :
   RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0
   ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns <= qsign].
-- by conseq a2_inv (A_qsign (Cnt(ERO)) KO2).
+- by conseq a2_inv A_qsign2.
 by conseq h1 (A_qchal ERO (CntG(KO2))) => /> /#.
 qed.
 
@@ -1857,7 +1948,7 @@ local lemma a2_gen_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
   ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
   /\ CntG.ng = 0 /\ CntG.seen = fset0
   ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen].
-proof. by conseq a2_gen (A_qgen (Cnt(ERO)) KO2) => /> /#. qed.
+proof. by conseq a2_gen A_qgen2 => /> /#. qed.
 
 local lemma uf2_guess : hoare [UF2(A).main : true ==>
   res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs
@@ -2604,13 +2695,13 @@ declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt})
 
 declare axiom ge0_qsign : 0 <= qsign.
 
-declare axiom A_qsign (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
-  hoare [A(O, CntG(Go)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
 
 declare axiom ge1_qgen : 1 <= qgen.
 
-declare axiom A_qgen (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
-  hoare [A(O, CntG(Go)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
 
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
@@ -2630,3 +2721,575 @@ smt().
 qed.
 
 end section ProjUFBound.
+
+(* ==================================================================== *)
+(* [thm:schnorr-ms-security] (v): aggregate unforgeability.             *)
+(*                                                                      *)
+(* As in the paper, the selected constituent is fixed from the output   *)
+(* and the logs before terminal verification: the first honest handle  *)
+(* (in the order of elems) that never signed m and whose key is listed, *)
+(* and the first occurrence of its key in the list.  The reduction      *)
+(* C_agg forwards the queries of A, keeps the game logs, and outputs    *)
+(* the selected constituent as an Indv-UF forgery; the hops of (iii)     *)
+(* then apply to C_agg with the counts of A.  The terminal verification  *)
+(* of the constituents before the selected one only adds H_2 entries;   *)
+(* they are removed with PROM's RO_LRO (dummy samplings).               *)
+(* ==================================================================== *)
+
+(* The selection.                                                       *)
+op selp (sgnd : (msg, int fset) fmap) (vk : (int, group) fmap) (m : msg) (vks : group list) (i : int) =
+  ! (i \in MS.signed_on sgnd m) /\ vk.[i] <> None /\ oget vk.[i] \in vks.
+
+op selh (hon : int fset) (sgnd : (msg, int fset) fmap) (vk : (int, group) fmap) (m : msg) (vks : group list) =
+  head witness (filter (selp sgnd vk m vks) (elems hon)).
+
+lemma selh_spec hon sgnd vk m vks :
+  (exists i, i \in hon /\ selp sgnd vk m vks i) =>
+  selh hon sgnd vk m vks \in hon /\ selp sgnd vk m vks (selh hon sgnd vk m vks).
+proof.
+move=> [i [hi hp]]; rewrite /selh.
+have hin : i \in filter (selp sgnd vk m vks) (elems hon) by rewrite mem_filter -memE.
+have : head witness (filter (selp sgnd vk m vks) (elems hon)) \in filter (selp sgnd vk m vks) (elems hon).
+- by move: hin; case: (filter (selp sgnd vk m vks) (elems hon)).
+by rewrite mem_filter -memE => -[].
+qed.
+
+(* The guard of the Agg-UF finalizer, with the checks of AKey and AVer. *)
+op aggc (hon : int fset) (sgnd : (msg, int fset) fmap) (vk : (int, group) fmap)
+        (m : msg) (vks : group list) (t : sig list) =
+  msp_dom m /\ 1 <= size vks
+  /\ (exists i, i \in hon /\ selp sgnd vk m vks i)
+  /\ all (fun vk => vk <> e) vks /\ size vks = size t.
+
+(* C_agg: logs of the forwarded queries.                                *)
+module CAL = {
+  var hon  : int fset
+  var cor  : int fset
+  var sgnd : (msg, int fset) fmap
+  var vk   : (int, group) fmap
+}.
+
+module CAO (Go : MS.GOracles) : MS.GOracles = {
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ Go.gen(i);
+    if (! (i \in CAL.hon) /\ ! (i \in CAL.cor)) {
+      CAL.vk.[i] <- r;
+      CAL.hon    <- CAL.hon `|` fset1 i;
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ Go.corrupt(i);
+    CAL.cor <- CAL.cor `|` fset1 i;
+    CAL.hon <- CAL.hon `\` fset1 i;
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ Go.sign(i, m);
+    if (r <> None) {
+      CAL.sgnd.[m] <- odflt fset0 CAL.sgnd.[m] `|` fset1 i;
+    }
+    return r;
+  }
+}.
+
+module CA (A : MS.Adv_AggUF) (RO : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(pp : pp) : int * msg * sig = {
+    var m, vks, t, i;
+
+    CAL.hon  <- fset0;
+    CAL.cor  <- fset0;
+    CAL.sgnd <- empty;
+    CAL.vk   <- empty;
+    (m, vks, t) <@ A(RO, CAO(Go)).run(pp);
+    i <- selh CAL.hon CAL.sgnd CAL.vk m vks;
+    return (i, m, nth witness t (index (oget CAL.vk.[i]) vks));
+  }
+}.
+
+(* The component oracle as a PROM random oracle.                        *)
+clone PROM.FullRO as HRO with
+  type in_t    <- in_t,
+  type out_t   <- out_t,
+  op   dout    <- dout,
+  type d_in_t  <- unit,
+  type d_out_t <- bool.
+
+module GW (G : HRO.RO) : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    r <@ G.get(x);
+    return r;
+  }
+}.
+
+lemma get_hro : equiv [SRO.get ~ HRO.RO.get : ={x} /\ SRO.m{1} = HRO.RO.m{2} ==> ={res} /\ SRO.m{1} = HRO.RO.m{2}].
+proof.
+proc; if{1}.
+- by rcondt{2} 2; auto.
+by rcondf{2} 2; auto => />; smt(dout_ll).
+qed.
+
+lemma get_gw : equiv [SRO.get ~ GW(HRO.RO).get : ={x} /\ SRO.m{1} = HRO.RO.m{2} ==> ={res} /\ SRO.m{1} = HRO.RO.m{2}].
+proof. by proc*; inline GW(HRO.RO).get; wp; call get_hro; auto. qed.
+
+lemma sig_gw : equiv [Schnorr(SRO).sig ~ Schnorr(GW(HRO.RO)).sig :
+  ={arg} /\ SRO.m{1} = HRO.RO.m{2} ==> ={res} /\ SRO.m{1} = HRO.RO.m{2}].
+proof.
+proc; inline Schnorr(SRO).h1 Schnorr(SRO).h2 Schnorr(GW(HRO.RO)).h1 Schnorr(GW(HRO.RO)).h2.
+wp; call get_gw; wp; rnd; wp; call get_gw; auto.
+qed.
+
+lemma ver_gw : equiv [Schnorr(SRO).ver ~ Schnorr(GW(HRO.RO)).ver :
+  ={arg} /\ SRO.m{1} = HRO.RO.m{2} ==> ={res} /\ SRO.m{1} = HRO.RO.m{2}].
+proof.
+proc; sp; if => //.
+inline Schnorr(SRO).h1 Schnorr(SRO).h2 Schnorr(GW(HRO.RO)).h1 Schnorr(GW(HRO.RO)).h2.
+by wp; call get_gw; wp; call get_gw; auto.
+qed.
+
+lemma get_lro : equiv [HRO.LRO.get ~ SRO.get : ={x} /\ HRO.RO.m{1} = SRO.m{2} ==> ={res} /\ HRO.RO.m{1} = SRO.m{2}].
+proof.
+proc; if{2}.
+- by rcondt{1} 2; auto.
+by rcondf{1} 2; auto => />; smt(dout_ll).
+qed.
+
+lemma get_gwl : equiv [GW(HRO.LRO).get ~ SRO.get : ={x} /\ HRO.RO.m{1} = SRO.m{2} ==> ={res} /\ HRO.RO.m{1} = SRO.m{2}].
+proof. by proc*; inline GW(HRO.LRO).get; wp; call get_lro; auto. qed.
+
+lemma sig_gwl : equiv [Schnorr(GW(HRO.LRO)).sig ~ Schnorr(SRO).sig :
+  ={arg} /\ HRO.RO.m{1} = SRO.m{2} ==> ={res} /\ HRO.RO.m{1} = SRO.m{2}].
+proof.
+proc; inline Schnorr(SRO).h1 Schnorr(SRO).h2 Schnorr(GW(HRO.LRO)).h1 Schnorr(GW(HRO.LRO)).h2.
+wp; call get_gwl; wp; rnd; wp; call get_gwl; auto.
+qed.
+
+lemma ver_gwl : equiv [Schnorr(GW(HRO.LRO)).ver ~ Schnorr(SRO).ver :
+  ={arg} /\ HRO.RO.m{1} = SRO.m{2} ==> ={res} /\ HRO.RO.m{1} = SRO.m{2}].
+proof.
+proc; sp; if => //.
+inline Schnorr(SRO).h1 Schnorr(SRO).h2 Schnorr(GW(HRO.LRO)).h1 Schnorr(GW(HRO.LRO)).h2.
+by wp; call get_gwl; wp; call get_gwl; auto.
+qed.
+
+lemma all_ne_nth (vks : group list) k :
+  all (fun vk => vk <> e) vks => 0 <= k < size vks => nth witness vks k <> e.
+proof. by move=> h hk; move/(all_nthP _ _ witness): h => /(_ k hk). qed.
+
+(* Verification after j reads of H_1(m).                                *)
+module LR = {
+  proc run(pp : pp, vk : group, m : msg, s : sig, j : int) : bool = {
+    var k, h, b;
+
+    k <- 0;
+    while (k < j) {
+      h <@ SRO.get(Q1 pp.`1 m);
+      k <- k + 1;
+    }
+    b <@ Schnorr(SRO).ver(pp, vk, m, s);
+    return b;
+  }
+}.
+
+lemma lr_ver : equiv [LR.run ~ Schnorr(SRO).ver :
+  ={pp, vk, m, s, SRO.m} /\ vk{1} <> e ==> ={res, SRO.m}].
+proof.
+proc; case: (0 < j{1}).
+- unroll{1} 2; rcondt{1} 2; 1: by auto.
+  inline{1} Schnorr(SRO).ver; rcondt{2} 2; 1: by auto.
+  inline{2} Schnorr(SRO).h1.
+  seq 2 4 : (={pp, vk, m, s, SRO.m} /\ vk{1} <> e /\ ! b{2} /\ k{1} = 0
+             /\ Q1 pp{1}.`1 m{1} \in SRO.m{1} /\ y{2} = oget SRO.m{2}.[Q1 pp{2}.`1 m{2}]).
+  + exlim pp{1}, m{1} => pa ma.
+    wp; call (_ : ={x, SRO.m} /\ x{1} = Q1 pa.`1 ma ==> ={res, SRO.m}
+                  /\ Q1 pa.`1 ma \in SRO.m{1} /\ res{1} = oget SRO.m{1}.[Q1 pa.`1 ma]).
+    * by proc; if => //; auto => />; smt(mem_set).
+    by auto => />.
+  seq 2 0 : (={pp, vk, m, s, SRO.m} /\ vk{1} <> e /\ ! b{2}
+             /\ Q1 pp{1}.`1 m{1} \in SRO.m{1} /\ y{2} = oget SRO.m{2}.[Q1 pp{2}.`1 m{2}]).
+  + while{1} (={pp, vk, m, s, SRO.m} /\ vk{1} <> e /\ ! b{2}
+              /\ Q1 pp{1}.`1 m{1} \in SRO.m{1} /\ y{2} = oget SRO.m{2}.[Q1 pp{2}.`1 m{2}]) (j{1} - k{1}).
+    * by move=> &2 z; inline *; sp; rcondf 1; auto => /> /#.
+    by auto => /> /#.
+  sp; rcondt{1} 1; 1: by auto.
+  inline{1} Schnorr(SRO).h1 SRO.get; sp; rcondf{1} 1; 1: by auto.
+  wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+  by auto.
+rcondf{1} 2; 1: by auto.
+inline{1} Schnorr(SRO).ver; sp; if => //; 2: by auto.
+wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+by auto.
+qed.
+
+section AggUnforgeability.
+
+declare module A <: MS.Adv_AggUF {-SRO, -MS.MSO, -CAL, -HRO.RO, -HRO.FRO}.
+
+(* G_1: terminal verification stops at the selected constituent.       *)
+local module G1 = {
+  proc main() : bool = {
+    var m, vks, t, i, j, k, bk, b;
+
+    b <- false;
+    SRO.init();
+    MS.MSO(Schnorr, SRO).init();
+    (m, vks, t) <@ A(SRO, MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    if (aggc MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks t) {
+      i <- selh MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks;
+      j <- index (oget MS.MSO.vk.[i]) vks;
+      k <- 0;
+      while (k < j) {
+        bk <@ Schnorr(SRO).ver(MS.MSO.pp, nth witness vks k, m, nth witness t k);
+        k <- k + 1;
+      }
+      b <@ Schnorr(SRO).ver(MS.MSO.pp, nth witness vks j, m, nth witness t j);
+    }
+    return b;
+  }
+}.
+
+(* G_1 as a PROM distinguisher; the verifications before the selected  *)
+(* constituent become H_1 reads and H_2 samplings.                      *)
+local module D1 (G : HRO.RO) = {
+  proc distinguish(u : unit) : bool = {
+    var m, vks, t, i, j, k, h, b;
+
+    b <- false;
+    MS.MSO(Schnorr, GW(G)).init();
+    (m, vks, t) <@ A(GW(G), MS.MSO(Schnorr, GW(G))).run(MS.MSO.pp);
+    if (aggc MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks t) {
+      i <- selh MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks;
+      j <- index (oget MS.MSO.vk.[i]) vks;
+      k <- 0;
+      while (k < j) {
+        h <@ G.get(Q1 MS.MSO.pp.`1 m);
+        G.sample(Q2 MS.MSO.pp.`2 (verT (ofR1 h) (nth witness vks k) m (nth witness t k)));
+        k <- k + 1;
+      }
+      b <@ Schnorr(GW(G)).ver(MS.MSO.pp, nth witness vks j, m, nth witness t j);
+    }
+    return b;
+  }
+}.
+
+(* D_1 with the samplings removed, on SRO.                              *)
+local module D2 = {
+  proc main() : bool = {
+    var m, vks, t, i, j, b;
+
+    b <- false;
+    SRO.init();
+    MS.MSO(Schnorr, SRO).init();
+    (m, vks, t) <@ A(SRO, MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    if (aggc MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks t) {
+      i <- selh MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks;
+      j <- index (oget MS.MSO.vk.[i]) vks;
+      b <@ LR.run(MS.MSO.pp, nth witness vks j, m, nth witness t j, j);
+    }
+    return b;
+  }
+}.
+
+local lemma agg_g1 &m :
+  Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res] <= Pr[G1.main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> res{1} => res{2}) => //.
+proc.
+seq 3 3 : (={glob A, SRO.m, glob MS.MSO, b} /\ ! b{1}); 1: by inline *; auto.
+seq 1 1 : (={SRO.m, glob MS.MSO, b, m, vks, t} /\ ! b{1}).
+- by call (_ : ={SRO.m, glob MS.MSO}); 1..4: sim.
+case (aggc MS.MSO.hon{1} MS.MSO.sgnd{1} MS.MSO.vk{1} m{1} vks{1} t{1}).
+- rcondt{1} 1; 1: by move=> &m0; skip; rewrite /aggc /selp => />; smt().
+  rcondt{2} 1; 1: by auto.
+  inline{1} Schnorr(SRO).akey; sp; rcondt{1} 1; 1: by move=> &m0; skip; rewrite /aggc => />; smt().
+  inline{1} Schnorr(SRO).aver; sp; rcondt{1} 1; 1: by move=> &m0; skip; rewrite /aggc => />; smt().
+  splitwhile{1} 3 : (i < index (oget MS.MSO.vk.[selh MS.MSO.hon MS.MSO.sgnd MS.MSO.vk m vks]) vks).
+  seq 3 1 : (={SRO.m, glob MS.MSO} /\ pp0{1} = MS.MSO.pp{1} /\ avk0{1} = vks{2} /\ m0{1} = m{2}
+             /\ t0{1} = t{2} /\ i{1} = j{2} /\ j{2} < size vks{2}
+             /\ j{2} = index (oget MS.MSO.vk{2}.[selh MS.MSO.hon{2} MS.MSO.sgnd{2} MS.MSO.vk{2} m{2} vks{2}]) vks{2}
+             /\ ={m, vks, t}).
+  + while (={SRO.m, glob MS.MSO} /\ pp0{1} = MS.MSO.pp{1} /\ avk0{1} = vks{2} /\ m0{1} = m{2}
+           /\ t0{1} = t{2} /\ i{1} = k{2} /\ k{2} <= j{2} /\ j{2} < size vks{2}
+           /\ j{2} = index (oget MS.MSO.vk{2}.[selh MS.MSO.hon{2} MS.MSO.sgnd{2} MS.MSO.vk{2} m{2} vks{2}]) vks{2}
+           /\ ={m, vks, t}).
+    * wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+      by auto => /> /#.
+    auto => /> &1 _ _ _ i0 hi0 hs0 hv0 hin0 _ _.
+    have hex : exists i, i \in MS.MSO.hon{1} /\ selp MS.MSO.sgnd{1} MS.MSO.vk{1} m{1} vks{1} i.
+    * by exists i0.
+    have [_ [_ [_ hin]]] := selh_spec _ _ _ _ _ hex.
+    have := index_mem (oget MS.MSO.vk{1}.[selh MS.MSO.hon{1} MS.MSO.sgnd{1} MS.MSO.vk{1} m{1} vks{1}]) vks{1}.
+    rewrite hin => hlt; smt(index_ge0).
+  unroll{1} 1; rcondt{1} 1; 1: by auto.
+  seq 3 1 : (b0{1} => b{2}).
+  + wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+    by auto => /> /#.
+  wp; while{1} (b0{1} => b{2}) (size avk0{1} - i{1}).
+  + by move=> &2 z; wp; call ver_ll; auto => /> /#.
+  by auto => /> /#.
+rcondf{2} 1; 1: by auto.
+if{1}; 2: by auto.
+inline{1} Schnorr(SRO).akey; sp; if{1}; 2: by auto.
+inline{1} Schnorr(SRO).aver; sp; rcondf{1} 1; 2: by auto.
+by move=> &m0; skip; rewrite /aggc /selp => />; smt().
+qed.
+
+local lemma g1_d1 : equiv [G1.main ~ HRO.MainD(D1, HRO.RO).distinguish : ={glob A} ==> ={res}].
+proof.
+proc; inline{2} D1(HRO.RO).distinguish.
+seq 3 4 : (={glob A, glob MS.MSO, b} /\ SRO.m{1} = HRO.RO.m{2}).
+- by inline *; auto.
+seq 1 1 : (={glob MS.MSO, b, m, vks, t} /\ SRO.m{1} = HRO.RO.m{2}).
+- call (_ : ={glob MS.MSO} /\ SRO.m{1} = HRO.RO.m{2}).
+  + by sim.
+  + by sim.
+  + by proc; sp; if => //; wp; call sig_gw; auto.
+  + by conseq get_gw.
+  by auto.
+if => //.
+wp; call ver_gw.
+while (={glob MS.MSO, m, vks, t, k, j} /\ SRO.m{1} = HRO.RO.m{2}
+       /\ all (fun vk => vk <> e) vks{1} /\ 0 <= k{1} /\ j{1} < size vks{1}).
+- inline{1} Schnorr(SRO).ver; rcondt{1} 6; 1: by auto => />; smt(all_ne_nth).
+  inline{1} Schnorr(SRO).h1 Schnorr(SRO).h2; inline{2} HRO.RO.sample.
+  wp; call get_hro; wp; call get_hro; auto => /> /#.
+auto => /> &2 _ _ i0 hi0 h1 h2 h3 _ _.
+have hex : exists i, i \in MS.MSO.hon{2} /\ selp MS.MSO.sgnd{2} MS.MSO.vk{2} m{2} vks{2} i.
+- by exists i0.
+have [_ [_ [_ hin]]] := selh_spec _ _ _ _ _ hex.
+- by rewrite index_mem.
+by auto.
+qed.
+
+local lemma d1_lro : equiv [HRO.MainD(D1, HRO.RO).distinguish ~ HRO.MainD(D1, HRO.LRO).distinguish :
+  ={glob A, glob MS.MSO, arg} ==> ={res}].
+proof.
+by conseq (HRO.FullEager.RO_LRO D1 dout_ll).
+qed.
+
+local lemma lro_d2 : equiv [HRO.MainD(D1, HRO.LRO).distinguish ~ D2.main : ={glob A} ==> ={res}].
+proof.
+proc; inline{1} D1(HRO.LRO).distinguish.
+seq 4 3 : (={glob A, glob MS.MSO, b} /\ HRO.RO.m{1} = SRO.m{2}).
+- by inline *; auto.
+seq 1 1 : (={glob MS.MSO, b, m, vks, t} /\ HRO.RO.m{1} = SRO.m{2}).
+- call (_ : ={glob MS.MSO} /\ HRO.RO.m{1} = SRO.m{2}).
+  + by sim.
+  + by sim.
+  + by proc; sp; if => //; wp; call sig_gwl; auto.
+  + by conseq get_gwl.
+  by auto.
+if => //.
+inline{2} LR.run.
+wp; call ver_gwl.
+while (={glob MS.MSO, k} /\ m{1} = m0{2} /\ j{1} = j0{2} /\ pp{2} = MS.MSO.pp{1}
+       /\ vk{2} = nth witness vks{1} j{1} /\ s{2} = nth witness t{1} j{1}
+       /\ HRO.RO.m{1} = SRO.m{2}).
+- by inline{1} HRO.LRO.sample; wp; call get_lro; auto.
+- by auto.
+by auto.
+qed.
+
+local lemma d2_ind &m :
+  Pr[D2.main() @ &m : res] <= Pr[MS.IndvUF(Schnorr, SRO, CA(A)).main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> res{1} => res{2}) => //.
+proc; inline{2} CA(A, SRO, MS.MSO(Schnorr, SRO)).run.
+seq 3 8 : (={glob A, SRO.m, glob MS.MSO} /\ ! b{1} /\ pp{2} = MS.MSO.pp{2}
+           /\ CAL.hon{2} = MS.MSO.hon{2} /\ CAL.cor{2} = MS.MSO.cor{2}
+           /\ CAL.sgnd{2} = MS.MSO.sgnd{2} /\ CAL.vk{2} = MS.MSO.vk{2}).
+- by inline *; auto.
+seq 1 1 : (={SRO.m, glob MS.MSO} /\ ! b{1} /\ m{1} = m0{2} /\ ={vks, t}
+           /\ CAL.hon{2} = MS.MSO.hon{2} /\ CAL.cor{2} = MS.MSO.cor{2}
+           /\ CAL.sgnd{2} = MS.MSO.sgnd{2} /\ CAL.vk{2} = MS.MSO.vk{2}).
+- call (_ : ={SRO.m, glob MS.MSO}
+            /\ CAL.hon{2} = MS.MSO.hon{2} /\ CAL.cor{2} = MS.MSO.cor{2}
+            /\ CAL.sgnd{2} = MS.MSO.sgnd{2} /\ CAL.vk{2} = MS.MSO.vk{2}).
+  + proc; inline{2} MS.MSO(Schnorr, SRO).gen; sp; if => //.
+    * by inline *; auto => />; smt(get_set_sameE).
+    by auto => />.
+  + by proc; inline *; auto.
+  + proc; inline{2} MS.MSO(Schnorr, SRO).sign; sp; if => //.
+    * wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+      by auto.
+    by auto.
+  + by proc; if => //; auto.
+  by auto.
+sp; if{1}.
+- rcondt{2} 1.
+  + move=> &m0; auto => /> _ _ _ i1 hi1 hs1 hv1 hin1 _ _.
+    have hex : exists i, i \in MS.MSO.hon{m0} /\ selp MS.MSO.sgnd{m0} MS.MSO.vk{m0} m{m0} vks{m0} i.
+    * by exists i1.
+    by have [hi [hs _]] := selh_spec _ _ _ _ _ hex.
+  wp; call lr_ver.
+  auto => /> &1 &2 _ _ _ i1 hi1 hs1 hv1 hin1 hall _.
+  have hex : exists i, i \in MS.MSO.hon{2} /\ selp MS.MSO.sgnd{2} MS.MSO.vk{2} m0{2} vks{2} i.
+  * by exists i1.
+  have [_ [_ [_ hin]]] := selh_spec _ _ _ _ _ hex.
+  rewrite nth_index //=.
+  by have := all_ne_nth _ (index (oget MS.MSO.vk{2}.[selh MS.MSO.hon{2} MS.MSO.sgnd{2} MS.MSO.vk{2} m0{2} vks{2}]) vks{2}) hall;
+     rewrite nth_index // index_ge0 index_mem hin.
+by if{2}; [call{2} ver_ll; auto | auto].
+qed.
+
+lemma schnorr_agg_uf_red &m :
+  Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res]
+  <= Pr[MS.IndvUF(Schnorr, SRO, CA(A)).main() @ &m : res].
+proof.
+have h1 := agg_g1 &m.
+have e2 : Pr[G1.main() @ &m : res] = Pr[HRO.MainD(D1, HRO.RO).distinguish() @ &m : res].
+- by byequiv g1_d1.
+have e3 : Pr[HRO.MainD(D1, HRO.RO).distinguish() @ &m : res]
+          = Pr[HRO.MainD(D1, HRO.LRO).distinguish() @ &m : res].
+- by byequiv d1_lro.
+have e4 : Pr[HRO.MainD(D1, HRO.LRO).distinguish() @ &m : res] = Pr[D2.main() @ &m : res].
+- by byequiv lro_d2.
+have h5 := d2_ind &m.
+smt().
+qed.
+
+end section AggUnforgeability.
+
+(* C_agg preserves the counts of A: its logging layer commutes with the *)
+(* counting layer.  PC(P) is the bundle that A sees inside C_agg.        *)
+module PC (P : POr) : POr = {
+  proc get(x : in_t) : out_t = {
+    var r;
+
+    r <@ P.get(x);
+    return r;
+  }
+
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ CAO(GOv(P)).gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ CAO(GOv(P)).corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ CAO(GOv(P)).sign(i, m);
+    return r;
+  }
+}.
+
+lemma cao_cntg (A <: MS.Adv_AggUF {-CAL, -CntG}) (P <: POr {-A, -CAL, -CntG}) :
+  equiv [A(ROv(P), CAO(CntG(GOv(P)))).run ~ A(ROv(PC(P)), CntG(GOv(PC(P)))).run :
+         ={arg, glob A, glob P, glob CAL, glob CntG} ==> ={glob CntG}].
+proof.
+proc (={glob P, glob CAL, glob CntG}) => //.
+- proc; inline *.
+  seq 2 2 : (={glob P, glob CAL, glob CntG, i} /\ i0{1} = i{1} /\ i0{2} = i{2}); 1: by auto.
+  by wp; call (_ : true); auto.
+- by proc; inline *; wp; call (_ : true); auto.
+- by proc; inline *; wp; call (_ : true); auto => /> /#.
+by proc; inline *; wp; call (_ : true); auto.
+qed.
+
+lemma ca_qsign (A <: MS.Adv_AggUF {-CAL, -CntG}) :
+  (forall (P <: POr {-A, -CntG}),
+     hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign]) =>
+  forall (P <: POr {-A, -CntG, -CAL}),
+    hoare [CA(A, ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+proof.
+move=> hA P; proc.
+wp; call (_ : CntG.ns = 0 ==> CntG.ns <= qsign).
+- by conseq (cao_cntg A P) (hA (PC(P))) => /#.
+by auto.
+qed.
+
+lemma ca_qgen (A <: MS.Adv_AggUF {-CAL, -CntG}) :
+  (forall (P <: POr {-A, -CntG}),
+     hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen]) =>
+  forall (P <: POr {-A, -CntG, -CAL}),
+    hoare [CA(A, ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+proof.
+move=> hA P; proc.
+wp; call (_ : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen).
+- by conseq (cao_cntg A P) (hA (PC(P))) => /#.
+by auto.
+qed.
+
+lemma ca_qchal (A <: MS.Adv_AggUF {-Cnt, -CAL}) :
+  (forall (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}),
+     hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal]) =>
+  forall (O <: MS.Oracle {-A, -Cnt, -CAL}) (Go <: MS.GOracles {-A, -Cnt, -CAL}),
+    hoare [CA(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+proof.
+move=> hA O Go; proc.
+by wp; call (hA O (CAO(Go))); auto.
+qed.
+
+lemma ca_ll (A <: MS.Adv_AggUF {-CAL}) :
+  (forall (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}),
+     islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+     islossless A(O, Go).run) =>
+  forall (O <: MS.Oracle {-A, -CAL}) (Go <: MS.GOracles {-A, -CAL}),
+    islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+    islossless CA(A, O, Go).run.
+proof.
+move=> hA O Go hg hge hc hs; proc.
+wp; call (hA O (CAO(Go)) hg _ _ _).
+- by proc; wp; call hge; auto.
+- by proc; wp; call hc; auto.
+- by proc; wp; call hs; auto.
+by auto.
+qed.
+
+(* (v) with the bound of (iii) for C_agg, which has the counts of A.      *)
+section AggUFBound.
+
+declare module A <: MS.Adv_AggUF {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO, -CAL, -HRO.RO, -HRO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
+
+lemma schnorr_agg_uf &m :
+  Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(CA(A))).main() @ &m : res] - Pr[DDH0(B(CA(A))).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+have h0 := schnorr_agg_uf_red A &m.
+have h1 := schnorr_indv_uf (CA(A)) ge0_qchal (ca_qchal A A_qchal) ge0_qsign (ca_qsign A A_qsign)
+             ge1_qgen (ca_qgen A A_qgen) (ca_ll A A_ll) &m.
+smt().
+qed.
+
+end section AggUFBound.

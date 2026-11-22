@@ -744,13 +744,21 @@ false statement with an accepting answer (`badf`, at most
 | Hypothesis | Statement | Why |
 |---|---|---|
 | `ge0_qchal`, `A_qchal` | as in (vi) | the bound Q_chal |
-| `ge0_qsign`, `A_qsign` | A makes at most `Q_sign` signing calls, against any oracles | the bound Q_sign |
-| `ge1_qgen`, `A_qgen` | A makes at most `Q_gen` fresh original-key generations (`CntG.ng`, counted once per handle) | the bound Q_gen |
+| `ge0_qsign`, `A_qsign` | A makes at most `Q_sign` signing calls, against any oracle bundle `P` (`POr`: random oracle and game oracles in one module, which may share state) | the bound Q_sign |
+| `ge1_qgen`, `A_qgen` | A makes at most `Q_gen` fresh original-key generations (`CntG.ng`, counted once per handle), against any oracle bundle `P` | the bound Q_gen |
 | `A_ll` | A terminates when its oracles do | PPT; needed by the up-to-bad steps |
 
 The adversary may not read the game's own state (the restriction on
 `A`). The ghost counter `RS.cq` duplicates `Cnt.c` because `A_qchal`
 forbids game oracles from reading `Cnt.c`.
+
+`A_qsign` and `A_qgen` quantify over one bundle `P` rather than over a
+separate random oracle `O` and game oracles `Go`. The two forms say the
+same thing, since any pair (O, Go) can be bundled. EasyCrypt cannot
+relate two runs of A that make the same calls to aliased abstract
+modules O and Go. With one module it can: (v) moves the counter past
+the logging layer of its reduction (`cao_cntg`), and (iii) moves its
+own oracles into a bundle (`pk_eq`).
 
 ## [thm:schnorr-ms-security] (iv): projection unforgeability (`schnorr_proj_uf_red`, `schnorr_proj_uf`, `proof/SchnorrROM.eca`)
 
@@ -791,6 +799,38 @@ Pr[ProjUF(Schnorr, SRO, A)]
 The hypotheses are those of (iii). The reduction `schnorr_proj_uf_red`
 needs none of them, only that A does not read the game state or the log
 `CUL` of C_uniq.
+
+## [thm:schnorr-ms-security] (v): aggregate unforgeability (`schnorr_agg_uf_red`, `schnorr_agg_uf`, `proof/SchnorrROM.eca`)
+
+```
+Pr[AggUF(Schnorr, SRO, A)]  <=  Pr[IndvUF(Schnorr, SRO, CA(A))]
+                            <=  (Q_chal + 1 + Q_sign (Q_chal + Q_sign)) / q
+                                + Q_gen ( |Pr[DDH1(B(CA(A)))] - Pr[DDH0(B(CA(A)))]| + (Q_chal + 2) / q )
+```
+
+This is the bound of [app:schnorr-ms-proofs] (v).
+- **Selection, as in the paper.** The constituent is fixed from the
+  output and the logs before terminal verification. It is the first
+  honest handle (in the order of `elems`) that never signed m and whose
+  key is listed (`selh`), at the first occurrence of its key.
+- **C_agg (`CA(A)`) is a reduction to Indv-UF.** It forwards the queries
+  of A, keeps the game logs, and outputs the selected constituent. The
+  paper instead repeats the hops of (iii) on the Agg-UF game. Both routes
+  give the same bound, because C_agg makes the queries of A and no
+  others (`ca_qchal`, `ca_qsign`, `ca_qgen`, `ca_ll`).
+- **The reduction `schnorr_agg_uf_red`:**
+
+| Step | EasyCrypt |
+|---|---|
+| Aggregate verification accepts only if every constituent verifies; stop at the selected one | `agg_g1` |
+| The game as a PROM distinguisher; the earlier constituents become H_1 reads and H_2 samplings | `g1_d1` |
+| Remove the samplings (PROM `RO_LRO`) | `d1_lro` |
+| Back to the lazy oracle `SRO`; H_1(m) read before verification | `lro_d2` |
+| H_1 reads do not change verification (`lr_ver`); coupling with Indv-UF of C_agg | `d2_ind` |
+
+The paper's "no list-length factor" corresponds to `RO_LRO`. The terminal
+H_2 entries of the other constituents are dummy samplings and do not
+enter the count. The hypotheses are those of (iii).
 
 ## Modelling conventions
 
