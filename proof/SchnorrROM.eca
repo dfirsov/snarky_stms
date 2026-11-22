@@ -2263,3 +2263,370 @@ smt().
 qed.
 
 end section IndvUnforgeability.
+
+(* ==================================================================== *)
+(* [thm:schnorr-ms-security] (iv): projection unforgeability, through   *)
+(* the case split of [lem:ms-projection-security] (i).                  *)
+(*                                                                      *)
+(* C_ind is A itself: Indv-UF and Proj-UF have the same adversary class *)
+(* and oracles.  C_uniq forwards the queries of A to the oracles of the *)
+(* Proj-Unique game and logs the answers (the keys returned by Gen and  *)
+(* the signatures returned by Sign).  The paper's C_uniq simulates the  *)
+(* oracles with local keys; forwarding gives the same view, and keeps   *)
+(* the signing H_2 queries out of the count of C_uniq, which is then    *)
+(* the count Q_chal of A, as the paper requires for part (vi).          *)
+(* ==================================================================== *)
+module CUL = {
+  var vk   : (int, group) fmap
+  var sigs : (int * msg, sig list) fmap
+}.
+
+module CUO (Go : MS.GOracles) : MS.GOracles = {
+  proc gen(i : int) : group = {
+    var r;
+
+    r <@ Go.gen(i);
+    CUL.vk.[i] <- r;
+    return r;
+  }
+
+  proc corrupt(i : int) : exp option = {
+    var r;
+
+    r <@ Go.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ Go.sign(i, m);
+    if (r <> None) {
+      CUL.sigs.[(i, m)] <- odflt [] CUL.sigs.[(i, m)] ++ [oget r];
+    }
+    return r;
+  }
+}.
+
+(* C_uniq outputs the key of i, the first logged signature on (i, m),   *)
+(* and the forgery.                                                     *)
+module CU (A : MS.Adv_HMS) (RO : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(pp : pp) : group * msg * sig * sig = {
+    var i, m, s;
+
+    CUL.vk   <- empty;
+    CUL.sigs <- empty;
+    (i, m, s) <@ A(RO, CUO(Go)).run(pp);
+    return (oget CUL.vk.[i], m, head witness (odflt [] CUL.sigs.[(i, m)]), s);
+  }
+}.
+
+(* s verifies under vk on m, and both oracle entries that verification  *)
+(* reads are already in the table.                                      *)
+op sver (mm : (in_t, out_t) fmap) (pp : pp) (vk : group) (m : msg) (s : sig) =
+  vk <> e /\ Q1 pp.`1 m \in mm
+  /\ Q2 pp.`2 (verT (ofR1 (oget mm.[Q1 pp.`1 m])) vk m s) \in mm
+  /\ s.`2 = ofR2 (oget mm.[Q2 pp.`2 (verT (ofR1 (oget mm.[Q1 pp.`1 m])) vk m s)]).
+
+lemma sver_set mm pp vk m s x r :
+  sver mm pp vk m s => x \notin mm => sver mm.[x <- r] pp vk m s.
+proof. by rewrite /sver !mem_set !get_setE => /> *; smt(). qed.
+
+lemma sig_sver pa sa ma mm :
+  hoare [Schnorr(SRO).sig : arg = (pa, sa, ma) /\ sa <> zero /\ SRO.m = mm
+         ==> sver SRO.m pa (g ^ sa) ma res /\ (forall y, y \in mm => SRO.m.[y] = mm.[y])].
+proof.
+proc; inline *.
+seq 4 : (pp = pa /\ sk = sa /\ m = ma /\ sa <> zero /\ x = Q1 pa.`1 ma /\ x \in SRO.m
+         /\ (forall y, y \in mm => SRO.m.[y] = mm.[y])).
+- sp; if; auto => />; smt(mem_set get_setE).
+seq 5 : (pp = pa /\ sk = sa /\ m = ma /\ sa <> zero /\ Q1 pa.`1 ma \in SRO.m
+         /\ h = ofR1 (oget SRO.m.[Q1 pa.`1 ma]) /\ vk = g ^ sa /\ u = h ^ sa
+         /\ (forall y, y \in mm => SRO.m.[y] = mm.[y])).
+- by auto.
+have ht : forall (h : group) r c, verT h (g ^ sa) ma (h ^ sa, c, r + c * sa)
+                                  = (ma, g, h, g ^ sa, h ^ sa, h ^ r, g ^ r).
+- by move=> h r c; rewrite /verT /= !cp_eq.
+sp; if.
+- auto => /> &hr hq hm hmono hx r1 _.
+  rewrite /sver !get_setE /= ht /= vk_ne //= !mem_set hm /=.
+  move=> y1 hy1; rewrite get_setE; smt().
+auto => /> &hr hq hm hmono hx; rewrite /sver ht /= vk_ne //= hm /= hx.
+qed.
+
+lemma ver_sver pa va ma sa mm :
+  phoare [Schnorr(SRO).ver : arg = (pa, va, ma, sa) /\ SRO.m = mm /\ sver mm pa va ma sa
+          ==> res /\ SRO.m = mm] = 1%r.
+proof.
+proc; inline *; sp.
+rcondt 1; 1: by auto => /> /#.
+rcondf 4; 1: by auto => /> /#.
+rcondf 9; 1: by auto => /> &hr; rewrite /sver /verT /= => /#.
+by auto => /> &hr; rewrite /sver /verT /= => /#.
+qed.
+
+lemma ver_ll : islossless Schnorr(SRO).ver.
+proof.
+proc; inline *; sp; if; 2: by auto.
+seq 4 : true => //; 1: by sp; if; auto => />; smt(dout_ll).
+by sp; if; auto => />; smt(dout_ll).
+qed.
+
+lemma sver_mono mm mm' pp vk m s :
+  sver mm pp vk m s => (forall y, y \in mm => mm'.[y] = mm.[y]) => sver mm' pp vk m s.
+proof. rewrite /sver => /> *; smt(domE). qed.
+
+lemma sig_eqv pa sa ma mm :
+  equiv [Schnorr(SRO).sig ~ Schnorr(SRO).sig :
+         ={arg, SRO.m} /\ arg{1} = (pa, sa, ma) /\ sa <> zero /\ SRO.m{1} = mm
+         ==> ={res, SRO.m} /\ sver SRO.m{1} pa (g ^ sa) ma res{1}
+             /\ (forall y, y \in mm => SRO.m{1}.[y] = mm.[y])].
+proof.
+conseq (_ : ={arg, SRO.m} ==> ={res, SRO.m}) (sig_sver pa sa ma mm) => //.
+by sim.
+qed.
+
+(* The invariant of the Proj-UF game used by C_uniq: logged signatures  *)
+(* belong to generated handles, a handle that signed m has a logged     *)
+(* signature on m, and every logged signature of an honest handle       *)
+(* verifies without new oracle entries.                                 *)
+op uinv (mm : (in_t, out_t) fmap) (pp : pp) (hon cor : int fset) (vk : (int, group) fmap)
+        (sgnd : (msg, int fset) fmap) (sigs : (int * msg, sig list) fmap) =
+     (forall i m, (i, m) \in sigs => i \in hon \/ i \in cor)
+  /\ (forall i m, i \in MS.signed_on sgnd m => odflt [] sigs.[(i, m)] <> [])
+  /\ (forall i m s, i \in hon => s \in odflt [] sigs.[(i, m)] => sver mm pp (oget vk.[i]) m s).
+
+lemma uinv_set mm pp hon cor vk sgnd sigs x r :
+  uinv mm pp hon cor vk sgnd sigs => x \notin mm => uinv mm.[x <- r] pp hon cor vk sgnd sigs.
+proof. by rewrite /uinv => /> h1 h2 h3 hx i m s hi hs; apply sver_set => //; apply h3. qed.
+
+lemma uinv_gen mm pp hon cor vk sgnd sigs i k :
+  uinv mm pp hon cor vk sgnd sigs => ! (i \in hon) => ! (i \in cor) =>
+  uinv mm pp (hon `|` fset1 i) cor vk.[i <- k] sgnd sigs.
+proof.
+rewrite /uinv => /> h1 h2 h3 hh hc; split; 1: smt(in_fsetU).
+move=> j m s; rewrite in_fsetU in_fset1 get_setE.
+case: (j = i) => [-> /= | hj /= hjh]; 2: by apply h3.
+have : (i, m) \notin sigs by smt().
+by rewrite domE /= => ->.
+qed.
+
+lemma uinv_cor mm pp hon cor vk sgnd sigs i :
+  uinv mm pp hon cor vk sgnd sigs => uinv mm pp (hon `\` fset1 i) (cor `|` fset1 i) vk sgnd sigs.
+proof. rewrite /uinv => /> h1 h2 h3; smt(in_fsetU in_fsetD in_fset1). qed.
+
+lemma uinv_sign mm mm' pp hon cor vk sgnd sigs i m s :
+  uinv mm pp hon cor vk sgnd sigs => i \in hon =>
+  (forall y, y \in mm => mm'.[y] = mm.[y]) => sver mm' pp (oget vk.[i]) m s =>
+  uinv mm' pp hon cor vk sgnd.[m <- odflt fset0 sgnd.[m] `|` fset1 i]
+       sigs.[(i, m) <- odflt [] sigs.[(i, m)] ++ [s]].
+proof.
+rewrite /uinv /MS.signed_on => -[h1 [h2 h3]] hi hm hs; split; 1: smt(mem_set).
+split.
+- move=> j m'; rewrite !get_setE; case: (m' = m) => [-> /= | hm' /=].
+  + rewrite in_fsetU in_fset1; case: (j = i) => [-> /= | hj /=]; 1: smt(cats1 size_rcons size_eq0).
+    by move=> hj'; have := h2 j m hj'; smt().
+  by move=> hj; have := h2 j m' hj; smt().
+move=> j m' s' hj; rewrite get_setE.
+case: ((j, m') = (i, m)) => [[-> ->] /= | hne /=].
+- rewrite mem_cat /= => -[hs' | -> //]; apply (sver_mono mm) => //; exact (h3 i m s' hi hs').
+by move=> hs'; apply (sver_mono mm) => //; exact (h3 j m' s' hj hs').
+qed.
+
+section ProjUnforgeability.
+
+declare module A <: MS.Adv_HMS {-SRO, -MS.MSO, -CUL}.
+
+(* Proj-UF with the output of A kept in globals.                        *)
+local module PF = {
+  var i : int
+  var m : msg
+
+  proc main() : bool = {
+    var s, sf, b;
+
+    b <- false;
+    SRO.init();
+    MS.MSO(Schnorr, SRO).init();
+    (i, m, s) <@ A(SRO, MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    sf <- Some (enc s.`1);
+    if (i \in MS.MSO.hon /\ msp_dom m /\
+        all (fun (s' : sig) => Some (enc s'.`1) <> sf) (odflt [] MS.MSO.sigs.[(i, m)])) {
+      b <@ Schnorr(SRO).ver(MS.MSO.pp, oget MS.MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+
+local lemma puf_pf : equiv [MS.ProjUF(Schnorr, SRO, A).main ~ PF.main : ={glob A} ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={b, s, SRO.m, glob MS.MSO} /\ i{1} = PF.i{2} /\ m{1} = PF.m{2}).
+- call (_ : ={SRO.m, glob MS.MSO}); 1..4: by sim.
+  by inline *; auto.
+sp; if => //; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+by auto.
+qed.
+
+local lemma pf_ind &m :
+  Pr[PF.main() @ &m : res /\ ! (PF.i \in MS.signed_on MS.MSO.sgnd PF.m)]
+  <= Pr[MS.IndvUF(Schnorr, SRO, A).main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> (res{1} /\ ! (PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1})) => res{2}) => //.
+proc.
+seq 4 4 : (={b, s, SRO.m, glob MS.MSO} /\ PF.i{1} = i{2} /\ PF.m{1} = m{2} /\ ! b{1}).
+- call (_ : ={SRO.m, glob MS.MSO}); 1..4: by sim.
+  by inline *; auto.
+sp 1 0; if{1}; if{2}.
+- by call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); [sim | auto].
+- by call{1} ver_ll; auto => /> /#.
+- by call{2} ver_ll; auto.
+by auto.
+qed.
+
+local lemma pf_uniq &m :
+  Pr[PF.main() @ &m : res /\ PF.i \in MS.signed_on MS.MSO.sgnd PF.m]
+  <= Pr[MS.ProjUnique(Schnorr, SRO, CU(A)).main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> (res{1} /\ PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1}) => res{2}) => //.
+proc; inline CU(A, SRO, MS.MSO(Schnorr, SRO)).run.
+seq 3 6 : (={glob A} /\ ! b{1} /\ pp{2} = MS.MSO.pp{2} /\ ={SRO.m, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv SRO.m{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+- inline *; auto => />; rewrite /keys_ok /uinv /MS.signed_on; smt(in_fset0 mem_empty emptyE).
+seq 1 1 : (! b{1} /\ PF.i{1} = i{2} /\ PF.m{1} = m0{2} /\ ={s} /\ ={SRO.m, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv SRO.m{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+- call (_ : ={SRO.m, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv SRO.m{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+  + proc; inline *; sp; if => //.
+    * auto => /> &2 hv hk h1 h2 h3 hi hc x hx.
+      have := uinv_gen SRO.m{2} MS.MSO.pp{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                       MS.MSO.sgnd{2} MS.MSO.sigs{2} i{2} (g ^ x) _ hi hc; 1: by rewrite /uinv.
+      rewrite /uinv => /> h1' _ h3'.
+      split; 1: smt(get_setE in_fsetU in_fset1).
+      split; 2: by move=> j m s hj hs; have := h3' j m s hj hs; rewrite /sver.
+      rewrite /keys_ok => j; rewrite !get_setE in_fsetU in_fset1.
+      case: (j = i{2}) => [-> /= | hj /= hj']; 1: smt(dZqs_ne).
+      by apply hk; smt().
+    auto => /> &2 hv hk _ _ _ hic j hj; rewrite get_setE.
+    case: (j = i{2}) => [->> | hj']; 2: by apply hv.
+    by have [-> _] := hk i{2} hj.
+  + proc; inline *; auto => /> &2 hv hk h1 h2 h3.
+    have := uinv_cor SRO.m{2} MS.MSO.pp{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                     MS.MSO.sgnd{2} MS.MSO.sigs{2} i{2} _; 1: by rewrite /uinv.
+    rewrite /uinv => /> h1' h2' h3'.
+    split; 1: smt(in_fsetD).
+    split; 2: by move=> j m s hj hs; have := h3' j m s hj hs; rewrite /sver.
+    by move: hk; rewrite /keys_ok; smt(in_fsetD).
+  + proc; inline{2} MS.MSO(Schnorr, SRO).sign; sp; if => //; 2: by auto.
+    exlim MS.MSO.pp{1}, MS.MSO.sk{1}, i{1}, m{1}, SRO.m{1} => pa skm ia ma mm.
+    wp; call (sig_eqv pa (oget skm.[ia]) ma mm).
+    auto => /> &2 hv hk h1 h2 h3 hi hm.
+    have [hvk hsk] := hk ia hi.
+    split; 1: exact hsk.
+    move=> _ s mL hge hq1 hq2 hc hmono.
+    have hs : sver mL pa (g ^ oget skm.[ia]) ma s by rewrite /sver.
+    have := uinv_sign mm mL pa MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                      MS.MSO.sgnd{2} MS.MSO.sigs{2} ia ma s _ hi hmono _.
+    - by rewrite /uinv.
+    - by rewrite hvk.
+    rewrite /uinv => -[h1' [h2' h3']].
+    split; 1: exact h1'.
+    split; 1: exact h2'.
+    by move=> j m1 s1 hj hs1; have := h3' j m1 s1 hj hs1; rewrite /sver.
+  + proc; sp; if => //.
+    auto => &1 &2 [#] -> -> -> -> -> -> -> -> -> hv hk hu hx hn r hr /=.
+    split => // _; do 3! (split => //).
+    exact (uinv_set _ _ _ _ _ _ _ _ _ hx hn).
+  by auto.
+sp 1 1.
+case: (PF.i{1} \in MS.MSO.hon{1} /\ msp_dom PF.m{1}
+       /\ all (fun (s' : sig) => Some (enc s'.`1) <> sf{1}) (odflt [] MS.MSO.sigs{1}.[PF.i{1}, PF.m{1}])
+       /\ PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1}).
+- rcondt{1} 1; 1: by auto => /> /#.
+  rcondt{2} 1; 1: by auto => /> /#.
+  exlim MS.MSO.pp{2}, vk{2}, m{2}, s0{2}, SRO.m{2} => pa va ma sa mm.
+  wp; call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+  call{2} (ver_sver pa va ma sa mm).
+  auto => /> &1 &2 _ hk _ _ h3 hi hm _ hfr hsg.
+  have hne := h3 _ _ hsg.
+  have hmem : head witness (odflt [] MS.MSO.sigs{2}.[i{2}, ma])
+              \in odflt [] MS.MSO.sigs{2}.[i{2}, ma].
+  - by move: hne; case: (odflt [] MS.MSO.sigs{2}.[i{2}, ma]).
+  have hv : oget CUL.vk{2}.[i{2}] = oget MS.MSO.vk{2}.[i{2}] by rewrite hk.
+  have hs0 := hi _ _ _ hm hmem.
+  have hd := hfr; move/allP: hd => /(_ _ hmem) /= hd.
+  by rewrite hv; split; 1: by move: hs0; rewrite /sver.
+if{1}.
+- call{1} ver_ll; if{2}; [wp; call{2} ver_ll; call{2} ver_ll; auto => /> /# | auto => /> /#].
+by if{2}; [wp; call{2} ver_ll; call{2} ver_ll; auto => /> /# | auto => /> /#].
+qed.
+
+lemma schnorr_proj_uf_red &m :
+  Pr[MS.ProjUF(Schnorr, SRO, A).main() @ &m : res]
+  <= Pr[MS.IndvUF(Schnorr, SRO, A).main() @ &m : res]
+     + Pr[MS.ProjUnique(Schnorr, SRO, CU(A)).main() @ &m : res].
+proof.
+have -> : Pr[MS.ProjUF(Schnorr, SRO, A).main() @ &m : res] = Pr[PF.main() @ &m : res].
+- by byequiv puf_pf.
+rewrite Pr[mu_split (PF.i \in MS.signed_on MS.MSO.sgnd PF.m)].
+have h1 := pf_ind &m; have h2 := pf_uniq &m; smt().
+qed.
+
+end section ProjUnforgeability.
+
+(* C_uniq makes the H_2 queries of A and no others.                     *)
+lemma cu_qchal (A <: MS.Adv_HMS {-Cnt, -CUL}) :
+  (forall (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}),
+     hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal]) =>
+  forall (O <: MS.Oracle {-A, -Cnt, -CUL}) (Go <: MS.GOracles {-A, -Cnt, -CUL}),
+    hoare [CU(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+proof.
+move=> hA O Go; proc.
+by call (hA O (CUO(Go))); auto.
+qed.
+
+(* (iv) with the bounds of (iii) and (vi) substituted; C_ind = A, and   *)
+(* C_uniq has the H_2 count of A.                                       *)
+section ProjUFBound.
+
+declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO, -CUL}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
+  hoare [A(O, CntG(Go)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
+  hoare [A(O, CntG(Go)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
+
+lemma schnorr_proj_uf &m :
+  Pr[MS.ProjUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r)
+     + (qchal + 2)%r / order%r.
+proof.
+have h0 := schnorr_proj_uf_red A &m.
+have h1 := schnorr_indv_uf A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m.
+have h2 := schnorr_proj_unique (CU(A)) ge0_qchal (cu_qchal A A_qchal) &m.
+smt().
+qed.
+
+end section ProjUFBound.

@@ -752,6 +752,46 @@ The adversary may not read the game's own state (the restriction on
 `A`). The ghost counter `RS.cq` duplicates `Cnt.c` because `A_qchal`
 forbids game oracles from reading `Cnt.c`.
 
+## [thm:schnorr-ms-security] (iv): projection unforgeability (`schnorr_proj_uf_red`, `schnorr_proj_uf`, `proof/SchnorrROM.eca`)
+
+```
+Pr[ProjUF(Schnorr, SRO, A)]
+  <=  Pr[IndvUF(Schnorr, SRO, A)] + Pr[ProjUnique(Schnorr, SRO, CU(A))]
+```
+
+This is the statement of [app:schnorr-ms-proofs] (iv), via the case split
+of [lem:ms-projection-security] (i), proved for Schnorr. The case is
+whether the handle i signed m.
+- **C_ind is A itself.** Indv-UF and Proj-UF have the same adversary class
+  and oracles.
+- **C_uniq is `CU(A)`.** It forwards A's queries to the oracles of the
+  Proj-Unique game and logs the answers. It outputs the key of i, the
+  first logged signature on (i, m), and the forgery.
+- **Deviation in the form of C_uniq, not in the bound.** The paper's
+  C_uniq simulates the oracles with local keys. Forwarding gives A the
+  same view. It also keeps the signing H_2 queries out of C_uniq's count,
+  which the paper's proof of (iv) needs for (vi) to apply with A's count
+  Q_chal (`cu_qchal`).
+- **Perfect correctness.** The paper's step "every logged signature
+  verifies" (perfect correctness, through a union over signing positions)
+  is the invariant `uinv` of the Proj-UF game. Every logged signature of
+  an honest handle verifies on oracle entries that are already in the
+  table (`sver`, `sig_sver`), so the first verification of C_uniq's
+  finalizer accepts and leaves the oracle unchanged (`ver_sver`).
+
+`schnorr_proj_uf` substitutes the bounds of (iii) and (vi):
+
+```
+Pr[ProjUF(Schnorr, SRO, A)]
+  <=  (Q_chal + 1 + Q_sign (Q_chal + Q_sign)) / q
+      + Q_gen ( |Pr[DDH1(B(A))] - Pr[DDH0(B(A))]| + (Q_chal + 2) / q )
+      + (Q_chal + 2) / q
+```
+
+The hypotheses are those of (iii). The reduction `schnorr_proj_uf_red`
+needs none of them, only that A does not read the game state or the log
+`CUL` of C_uniq.
+
 ## Modelling conventions
 
 - **Failed oracle checks continue the run.** In the paper, a failed check
