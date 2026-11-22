@@ -526,6 +526,7 @@ module RS = {
   var ng   : int                      (* fresh generations              *)
   var gi   : (int, int) fmap          (* generation index -> handle     *)
   var cq   : int                      (* ghost: H_2 queries to ERO      *)
+  var jg   : int                      (* the guessed generation J        *)
 }.
 
 (* The random oracle with encoded H_1 entries h = Y^a g^b.               *)
@@ -626,6 +627,8 @@ module UF2 (A : MS.Adv_HMS) = {
     RS.gi <- empty;
     RS.cq <- 0;
     CntG.ns <- 0;
+    CntG.ng <- 0;
+    CntG.seen <- fset0;
     MS.MSO(Schnorr, ERO).init();
     (fi, fm, fs) <@ A(Cnt(ERO), CntG(KO2)).run(MS.MSO.pp);
     if (fi \in MS.MSO.hon /\ msp_dom fm /\ ! (fi \in MS.signed_on MS.MSO.sgnd fm)) {
@@ -852,6 +855,32 @@ move=> x _; case: (exists (sg0 : exp), x = Q2 k2 (mm, g, h, vk, u, h ^ sg0 * inv
 by rewrite (mu_eq _ _ pred0) 1:/# mu0; smt(gt0_order).
 qed.
 
+(* G_3: guess the target generation J, sampled after the run.          *)
+module UF3 (A : MS.Adv_HMS) = {
+  proc main() : bool = {
+    var b;
+
+    b <@ UF2(A).main();
+    RS.jg <$ [0 .. qgen - 1];
+    return b /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs
+             /\ RS.gi.[RS.jg] = Some UF2.fi;
+  }
+}.
+
+(* Every honest handle has a generation index below the counter.        *)
+op ginv (hon : int fset) (gi : (int, int) fmap) (ng : int) =
+  forall i, i \in hon => exists j, 0 <= j < ng /\ gi.[j] = Some i.
+
+lemma ginv_add hon gi ng i : ginv hon gi ng => 0 <= ng => ginv (hon `|` fset1 i) gi.[ng <- i] (ng + 1).
+proof.
+move=> h h0 i'; rewrite in_fsetU in_fset1 => -[/h [j [hj e]] | ->].
+- by exists j; rewrite get_setE; smt().
+by exists ng; rewrite get_setE; smt().
+qed.
+
+lemma ginv_sub hon gi ng i : ginv hon gi ng => ginv (hon `\` fset1 i) gi ng.
+proof. by move=> h i'; rewrite in_fsetD => -[/h [j hj] _]; exists j. qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2}.
@@ -866,6 +895,12 @@ declare axiom ge0_qsign : 0 <= qsign.
 (* A makes at most Q_sign signing calls.                                *)
 declare axiom A_qsign (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
   hoare [A(O, CntG(Go)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+(* A makes at most Q_gen fresh original-key generations.                *)
+declare axiom A_qgen (O <: MS.Oracle {-A, -CntG}) (Go <: MS.GOracles {-A, -CntG}) :
+  hoare [A(O, CntG(Go)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
 
 (* PPT: A terminates when its oracles do.                               *)
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
@@ -953,7 +988,7 @@ local lemma uf1_uf2 : equiv [UF1(A).main ~ UF2(A).main : ={glob A}
       ={res, SRO.m, MS.MSO.pp, MS.MSO.vk} /\ UF1.fi{1} = UF2.fi{2} /\ UF1.fm{1} = UF2.fm{2} /\ UF1.fs{1} = UF2.fs{2}].
 proof.
 proc.
-seq 5 14 : (={glob A, b, SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
+seq 5 16 : (={glob A, b, SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
             /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2} /\ ! RS.badp{2} /\ ! RS.bado{2}).
 - by inline *; auto => />; split; [exact dZqs_ll | move=> *; rewrite /keyinv; smt(in_fset0)].
 seq 1 1 : (! (RS.badp \/ RS.bado){2} =>
@@ -1020,7 +1055,7 @@ qed.
 local lemma uf2_post : hoare [UF2(A).main : true ==> ! RS.bado /\ RS.ns <= qsign].
 proof.
 proc.
-seq 14 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
+seq 16 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
 seq 1 : (! RS.bado /\ RS.ns <= qsign); 1: by call a2_run; auto.
 by if; [call (_ : true) | ]; auto.
 qed.
@@ -1028,7 +1063,7 @@ local lemma uf2_fel &m :
   Pr[UF2(A).main() @ &m : RS.badp /\ RS.ns <= qsign]
   <= qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
 proof.
-fel 14 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
+fel 16 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
   [KO2.sign : (i \in MS.MSO.hon /\ msp_dom m); ERO.get : false]
   (nq2 SRO.m <= RS.cq + RS.ns) => //.
 - rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qsign).
@@ -1079,5 +1114,79 @@ have h2 : Pr[UF2(A).main() @ &m : (res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.
   by proc; sim.
 apply (ler_trans _ _ _ h1); apply (ler_trans _ _ _ h2); rewrite Pr[mu_or].
 have := uf2_fel &m; smt(ge0_mu).
+qed.
+local lemma a2_gen : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
+  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng].
+proof.
+proc (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng) => //.
+- proc; inline *; sp; if; auto => /> &hr.
+  + move=> hpre hi hc x _; case: hpre => [[sn n] [#] hn hs hns hg hle hsub h0 | [#] his hg hle hsub h0].
+    * split; 1: by apply ginv_add.
+      split; 1: smt().
+      split; 2: smt().
+      by rewrite hs subsetP => y; rewrite !in_fsetU in_fset1; smt(subsetP in_fsetU).
+    have : i{hr} \in MS.MSO.hon{hr} `|` MS.MSO.cor{hr} by smt(subsetP).
+    smt(in_fsetU).
+  move=> [[sn n] [#] hn hs hns hg hle hsub h0 | [#] his hg hle hsub h0] hf; 2: done.
+  rewrite hs; do 2! (split; 1: smt()).
+  split; 2: done.
+  by rewrite subsetP => y; rewrite in_fsetU in_fset1; smt(subsetP in_fsetU).
+- proc; inline *; auto => /> &hr hg hle hsub h0; split; 1: by apply ginv_sub.
+  move=> x; rewrite !in_fsetU in_fset1 in_fsetD in_fset1; smt(subsetP in_fsetU).
+- by proc; inline CntG(KO2).sign; wp; call (_ : true); auto.
+by proc; call (_ : true); auto.
+qed.
+local lemma a2_gen_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
+  /\ CntG.ng = 0 /\ CntG.seen = fset0
+  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen].
+proof. by conseq a2_gen (A_qgen (Cnt(ERO)) KO2) => /> /#. qed.
+
+local lemma uf2_guess : hoare [UF2(A).main : true ==>
+  res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs
+  => exists j, 0 <= j < qgen /\ RS.gi.[j] = Some UF2.fi].
+proof.
+proc.
+seq 16 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor
+          /\ 0 <= RS.ng /\ CntG.ng = 0 /\ CntG.seen = fset0 /\ ! b).
+- by inline *; auto => />; smt(in_fset0 sub0set).
+seq 1 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen /\ ! b); 1: by call a2_gen_run; auto.
+if; 2: by auto.
+call (_ : true); auto => /> &hr.
+move=> hg hq _ hh *; have := hg UF2.fi{hr} hh; smt().
+qed.
+(* Hop G_2 -> G_3 ([app:schnorr-ms-proofs], (iii), G_3).                *)
+local lemma hop_guess &m :
+  Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs]
+  <= qgen%r * Pr[UF3(A).main() @ &m : res].
+proof.
+have h : Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs]
+         * (1%r / qgen%r) <= Pr[UF3(A).main() @ &m : res].
+- byphoare (_ : (glob A) = (glob A){m} ==> res) => //.
+  proc.
+  seq 1 : (b /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs
+           /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some UF2.fi)
+          (Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs])
+          (1%r / qgen%r) _ 0%r => //.
+  + call (_ : (glob A) = (glob A){m} ==> res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs
+                                        /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some UF2.fi); 2: by auto.
+    bypr => &m0 hg.
+    have <- : Pr[UF2(A).main() @ &m0 : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs]
+              = Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs].
+    * by byequiv (_ : ={glob A} ==> ={res, SRO.m, MS.MSO.pp, MS.MSO.vk, UF2.fi, UF2.fm, UF2.fs}) => //; proc; sim.
+    byequiv (_ : ={glob A} ==> ={res, SRO.m, MS.MSO.pp, MS.MSO.vk, UF2.fi, UF2.fm, UF2.fs, RS.gi}
+                 /\ (res{1} /\ tstmt SRO.m{1} MS.MSO.pp{1} (oget MS.MSO.vk{1}.[UF2.fi{1}]) UF2.fm{1} UF2.fs{1}
+                     => exists j, 0 <= j < qgen /\ RS.gi{1}.[j] = Some UF2.fi{1})) => //; 2: smt().
+    by conseq (_ : ={glob A} ==> ={res, SRO.m, MS.MSO.pp, MS.MSO.vk, UF2.fi, UF2.fm, UF2.fs, RS.gi}) uf2_guess _ => //; proc; sim.
+  + rnd (fun j => RS.gi.[j] = Some UF2.fi); skip => /> &hr hb ht j hj0 hj1 hgj.
+    apply (ler_trans (mu1 (DInterval.dinter 0 (qgen - 1)) j)).
+    * by rewrite DInterval.dinter1E; smt().
+    by apply mu_sub => x /= ->.
+have h1 : 0%r < qgen%r by smt(ge1_qgen).
+have -> : Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs]
+          = qgen%r * (Pr[UF2(A).main() @ &m : res /\ tstmt SRO.m MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs] * (1%r / qgen%r)).
+- by field; smt().
+by apply ler_wpmul2l; smt().
 qed.
 end section IndvUnforgeability.
