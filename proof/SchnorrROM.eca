@@ -665,6 +665,114 @@ by rewrite e1 expgK.
 by auto.
 qed.
 
+lemma get_ero0 : equiv [SRO.get ~ ERO.get :
+  ={x, SRO.m} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m}].
+proof.
+proc; sp; if => //.
+if{2}; 1: by wp; rnd; auto.
+wp; rnd (fun r => loge (ofR1 r) - RS.yv{2} * a{2}) (fun b => R1 (g ^ (RS.yv{2} * a{2} + b))).
+rnd{2}; auto => /> &1 &2.
+move=> hq; split; 1: exact dZqs_ll.
+move=> _ a0 ha0.
+have [k m hx] : exists k m, x{1} = Q1 k m by move: hq; case: (x{1}) => // k m _; exists k m.
+rewrite hx dbc_exc.
+have hne : forall z, z <> zero => g ^ z <> e.
+- by move=> z hz; apply/negP => h0; apply hz; rewrite pow_bij exp0.
+split; 1: by move=> bR _; rewrite loggK; ring.
+move=> _; split.
+- move=> bR; rewrite supp_dexcepted /pred1 => -[_ hb].
+  rewrite dtx1E hb /=.
+  have hz : RS.yv{1} * a0 + bR <> zero.
+  + by apply/negP => h0; apply hb; rewrite -(ZModpRing.addr_eq0) ZModpRing.addrC.
+  have := mu1_doutQ1 k m (g ^ (RS.yv{1} * a0 + bR)) (hne _ hz).
+  by rewrite /= /pred1 => ->.
+move=> _ r0L /(supp_doutQ1 k m r0L) [h [hh ->]].
+have hl : loge h <> zero by apply/negP => h0; apply hh; rewrite -(expgK h) h0 exp0.
+have e1 : RS.yv{1} * a0 + (loge h - RS.yv{1} * a0) = loge h by ring.
+split.
+- rewrite supp_dexcepted dt_fu /pred1 /=; apply/negP => h0; apply hl.
+  by rewrite -e1 h0; ring.
+move=> _; rewrite /= e1 expgK /= -expM -expD.
+by rewrite e1 expgK.
+qed.
+
+(* Honest signing with the challenge sampled before the freshness test  *)
+(* of its H_2 input.                                                     *)
+module KO1 : MS.GOracles = {
+  proc gen     = MS.MSO(Schnorr, SRO).gen
+  proc corrupt = MS.MSO(Schnorr, SRO).corrupt
+
+  proc sign(i : int, m : msg) : sig option = {
+    var h, u, sk, rr, c0, t, c, s, r;
+
+    r <- None;
+    if (i \in MS.MSO.hon /\ msp_dom m) {
+      h  <@ Schnorr(SRO).h1(MS.MSO.pp.`1, m);
+      sk <- oget MS.MSO.sk.[i];
+      u  <- h ^ sk;
+      c0 <$ dt;
+      rr <$ dt;
+      t  <- (m, g, h, g ^ sk, u, h ^ rr, g ^ rr);
+      if (Q2 MS.MSO.pp.`2 t \notin SRO.m) {
+        SRO.m.[Q2 MS.MSO.pp.`2 t] <- R2 c0;
+      }
+      c <- ofR2 (oget SRO.m.[Q2 MS.MSO.pp.`2 t]);
+      s <- (u, c, rr + c * sk);
+      MS.MSO.sgnd.[m]      <- odflt fset0 MS.MSO.sgnd.[m] `|` fset1 i;
+      MS.MSO.sigs.[(i, m)] <- odflt [] MS.MSO.sigs.[(i, m)] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+lemma sign_ko1 : equiv [MS.MSO(Schnorr, SRO).sign ~ KO1.sign :
+  ={arg, SRO.m, glob MS.MSO} ==> ={res, SRO.m, glob MS.MSO}].
+proof.
+proc; sp; if => //.
+inline Schnorr(SRO).sig Schnorr(SRO).h2 Schnorr(SRO).h1.
+seq 6 3 : (={i, m, y, SRO.m, glob MS.MSO} /\ sk{1} = oget MS.MSO.sk{1}.[i{1}] /\ pp{1} = MS.MSO.pp{1} /\ m0{1} = m{1}).
+- call (_ : ={arg, SRO.m} ==> ={res, SRO.m}); 1: by sim.
+  auto.
+inline SRO.get; swap{2} 4 2.
+seq 7 5 : (={i, m, SRO.m, glob MS.MSO, h, u, sk} /\ r0{1} = rr{2} /\ tr{1} = t{2}
+           /\ x{1} = Q2 MS.MSO.pp{2}.`2 t{2} /\ pp{1} = MS.MSO.pp{1}).
+- by wp; rnd; auto.
+if{1}.
+- rcondt{2} 2; 1: by auto.
+  wp; rnd (fun r => ofR2 r) (fun c => R2 c); auto => /> &1 &2.
+  split; 1: by move=> c _; rewrite dmap1E /(\o); apply mu_eq => c' /=; rewrite /pred1.
+  by move=> _ r1L /supp_dmap [c [_ ->]].
+rcondf{2} 2; 1: by auto.
+by wp; rnd{2}; auto => />; exact dt_ll.
+qed.
+
+lemma sign_ko2 : equiv [KO1.sign ~ KO2.sign :
+  ={arg, SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+  /\ (forall j, j \in MS.MSO.hon{2} => MS.MSO.vk{2}.[j] = Some (g ^ oget MS.MSO.sk{2}.[j]))
+  ==> ! (RS.badp \/ RS.bado){2} => ={res, SRO.m, glob MS.MSO}].
+proof.
+proc; sp; if => //.
+seq 1 1 : (={i, m, h, SRO.m, glob MS.MSO} /\ RS.yg{2} = g ^ RS.yv{2}
+           /\ (forall j, j \in MS.MSO.hon{2} => MS.MSO.vk{2}.[j] = Some (g ^ oget MS.MSO.sk{2}.[j]))
+           /\ i{2} \in MS.MSO.hon{2} /\ r{1} = None /\ r{2} = None).
+- call (_ : ={arg, SRO.m} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m}).
+  + by proc; call get_ero0; auto.
+  by auto.
+swap{2} 2 1.
+seq 5 4 : (={i, m, h, u, t, SRO.m, glob MS.MSO} /\ c0{1} = c{2} /\ sg{2} = rr{1} + c0{1} * sk{1}
+           /\ sk{1} = oget MS.MSO.sk{1}.[i{1}] /\ r{1} = None /\ r{2} = None).
+- wp; rnd (fun x => x + c0{1} * sk{1}) (fun x => x - c0{1} * sk{1}); rnd.
+  auto => /> &1 hk hi c _; split => [x _ | _]; 1: by ring.
+  move=> x _; split; 1: by ring.
+  move=> _; have -> : MS.MSO.vk{1}.[i{1}] = Some (g ^ oget MS.MSO.sk{1}.[i{1}]) by apply hk.
+  by rewrite /= !cp_eq.
+if{2}.
+- by auto => />.
+rcondt{1} 1; 1: by auto.
+by auto => /> &1 &2 _ _; rewrite get_set_sameE.
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2}.
