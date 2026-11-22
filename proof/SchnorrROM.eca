@@ -1302,10 +1302,11 @@ call (_ : ={SRO.m, Cnt.c, RS.cq, RS.ab, RS.yg}); 1: by sim.
 by auto.
 qed.
 local lemma uf3_eager &m :
-  Pr[UF3(A).main() @ &m : res] = Pr[XRO.MainD(D3, XFE.FinRO).distinguish(tt) @ &m : res].
+  Pr[UF3(A).main() @ &m : res] = Pr[XRO.MainD(D3, XFE.FinRO).distinguish() @ &m : res].
 proof.
-have -> : Pr[UF3(A).main() @ &m : res] = Pr[XRO.MainD(D3, XRO.RO).distinguish(tt) @ &m : res].
+have -> : Pr[UF3(A).main() @ &m : res] = Pr[XRO.MainD(D3, XRO.RO).distinguish() @ &m : res].
 - by byequiv uf3_lazy.
-exact (XFE.pr_RO_FinRO_D (fun _ => dZqs_ll) D3 &m tt (fun b => b)).
+have hll : forall (x : unit), is_lossless dZqs by move=> _; exact dZqs_ll.
+exact (XFE.pr_RO_FinRO_D hll D3 &m tt (fun b => b)).
 qed.
 end section IndvUnforgeability.
