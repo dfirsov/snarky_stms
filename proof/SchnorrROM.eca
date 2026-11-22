@@ -6,7 +6,7 @@
 (* answer distribution dout: an H_1 entry <hk_1, m> is uniform on       *)
 (* G \ {1}, an H_2 entry <hk_2, T> uniform on Z_q.                      *)
 (* ==================================================================== *)
-require import AllCore List FSet FMap Distr Dexcepted FelTactic.
+require import AllCore List FSet FMap Distr Dexcepted FelTactic Mu_mem.
 require import StdOrder StdBigop.
 import RealOrder Bigreal.
 require SchnorrMS.
@@ -525,6 +525,7 @@ module RS = {
   var ns   : int                      (* signing calls                  *)
   var ng   : int                      (* fresh generations              *)
   var gi   : (int, int) fmap          (* generation index -> handle     *)
+  var cq   : int                      (* ghost: H_2 queries to ERO      *)
 }.
 
 (* The random oracle with encoded H_1 entries h = Y^a g^b.               *)
@@ -532,6 +533,9 @@ module ERO : MS.Oracle = {
   proc get(x : in_t) : out_t = {
     var r, a, b;
 
+    if (isQ2 x) {
+      RS.cq <- RS.cq + 1;
+    }
     if (x \notin SRO.m) {
       if (isQ2 x) {
         r <$ dout x;
@@ -582,7 +586,7 @@ module KO2 : MS.GOracles = {
       c  <$ dt;
       t  <- (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg * inv (u ^ c), g ^ sg * inv (oget MS.MSO.vk.[i] ^ c));
       if (Q2 MS.MSO.pp.`2 t \in SRO.m) {
-        if (Cnt.c <= qchal) {
+        if (RS.cq <= qchal) {
           RS.badp <- true;
         } else {
           RS.bado <- true;
@@ -620,6 +624,7 @@ module UF2 (A : MS.Adv_HMS) = {
     RS.ns <- 0;
     RS.ng <- 0;
     RS.gi <- empty;
+    RS.cq <- 0;
     CntG.ns <- 0;
     MS.MSO(Schnorr, ERO).init();
     (fi, fm, fs) <@ A(Cnt(ERO), CntG(KO2)).run(MS.MSO.pp);
@@ -637,13 +642,15 @@ lemma get_ero : equiv [Cnt(BadRO).get ~ Cnt(ERO).get :
 proof.
 proc; inline BadRO.get ERO.get.
 seq 1 1 : (={x, SRO.m, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}); 1: by auto.
-sp; if => //.
+sp.
+conseq (_ : ={x0, SRO.m, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2} ==> _); 1: smt().
+if => //.
 if{2}; 1: by wp; rnd; auto.
 wp; rnd (fun r => loge (ofR1 r) - RS.yv{2} * a{2}) (fun b => R1 (g ^ (RS.yv{2} * a{2} + b))).
 rnd{2}; auto => /> &1 &2.
 move=> hq; split; 1: exact dZqs_ll.
 move=> _ a0 ha0.
-have [k m hx] : exists k m, x{1} = Q1 k m by move: hq; case: (x{1}) => // k m _; exists k m.
+have [k m hx] : exists k m, x0{1} = Q1 k m by move: hq; case: (x0{1}) => // k m _; exists k m.
 rewrite hx dbc_exc.
 have hne : forall z, z <> zero => g ^ z <> e.
 - by move=> z hz; apply/negP => h0; apply hz; rewrite pow_bij exp0.
@@ -669,7 +676,8 @@ qed.
 lemma get_ero0 : equiv [SRO.get ~ ERO.get :
   ={x, SRO.m} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m}].
 proof.
-proc; sp; if => //.
+proc; seq 0 1 : (#pre); 1: by auto.
+sp; if => //.
 if{2}; 1: by wp; rnd; auto.
 wp; rnd (fun r => loge (ofR1 r) - RS.yv{2} * a{2}) (fun b => R1 (g ^ (RS.yv{2} * a{2} + b))).
 rnd{2}; auto => /> &1 &2.
@@ -807,6 +815,29 @@ proof. by proc; sp; if; [if; auto => />; smt(dout_ll dZqs_ll dbc_ll) | auto]. qe
 op keyinv (hon : int fset) (sk : (int, exp) fmap) (vk : (int, group) fmap) =
   forall j, j \in hon => vk.[j] = Some (g ^ oget sk.[j]).
 
+(* The number of H_2 entries of a table.                                *)
+op nq2 (m : (in_t, out_t) fmap) : int = card (filter isQ2 (fdom m)).
+
+(* A keyless signature hits a defined H_2 input with probability at most *)
+(* (number of H_2 entries) / q: its second commitment is uniform.        *)
+lemma prog_pr (M : (in_t, out_t) fmap) k2 mm h vk u (c : exp) :
+  mu dt (fun (sg : exp) => Q2 k2 (mm, g, h, vk, u, h ^ sg * inv (u ^ c), g ^ sg * inv (vk ^ c)) \in M)
+  <= (nq2 M)%r * (1%r / order%r).
+proof.
+apply (ler_trans (mu dt (fun (sg : exp) => exists x, x \in filter isQ2 (fdom M)
+                   /\ (fun (x : in_t) (sg : exp) => x = Q2 k2 (mm, g, h, vk, u, h ^ sg * inv (u ^ c), g ^ sg * inv (vk ^ c))) x sg))).
+- by apply mu_le => sg _ /= hm; exists (Q2 k2 (mm, g, h, vk, u, h ^ sg * inv (u ^ c), g ^ sg * inv (vk ^ c))); rewrite in_filter mem_fdom.
+apply (mu_mem_le_gen (filter isQ2 (fdom M)) dt
+         (fun (x : in_t) (sg : exp) => x = Q2 k2 (mm, g, h, vk, u, h ^ sg * inv (u ^ c), g ^ sg * inv (vk ^ c)))
+         (1%r / order%r)).
+move=> x _; case: (exists (sg0 : exp), x = Q2 k2 (mm, g, h, vk, u, h ^ sg0 * inv (u ^ c), g ^ sg0 * inv (vk ^ c))) => [[sg0 ->] | hn].
+- rewrite -(dt1E sg0); apply mu_sub => sg /=.
+  move=> [e6 e7]; have e8 := congr1 (fun z => z * vk ^ c) _ _ e7.
+  move: e8; rewrite /= -!mulcA !mulVc !mulc1 => e8.
+  by move: e8; rewrite -pow_bij => ->.
+by rewrite (mu_eq _ _ pred0) 1:/# mu0; smt(gt0_order).
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2}.
@@ -908,7 +939,7 @@ local lemma uf1_uf2 : equiv [UF1(A).main ~ UF2(A).main : ={glob A}
       ={res, SRO.m, MS.MSO.pp, MS.MSO.vk} /\ UF1.fi{1} = UF2.fi{2} /\ UF1.fm{1} = UF2.fm{2} /\ UF1.fs{1} = UF2.fs{2}].
 proof.
 proc.
-seq 5 13 : (={glob A, b, SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
+seq 5 14 : (={glob A, b, SRO.m, glob MS.MSO, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}
             /\ keyinv MS.MSO.hon{2} MS.MSO.sk{2} MS.MSO.vk{2} /\ ! RS.badp{2} /\ ! RS.bado{2}).
 - by inline *; auto => />; split; [exact dZqs_ll | move=> *; rewrite /keyinv; smt(in_fset0)].
 seq 1 1 : (! (RS.badp \/ RS.bado){2} =>
@@ -929,7 +960,7 @@ seq 1 1 : (! (RS.badp \/ RS.bado){2} =>
   + by move=> &2 _; islossless; smt(dout_ll).
   + move=> _; conseq (_ : true ==> true) (_ : RS.badp \/ RS.bado ==> RS.badp \/ RS.bado) => //.
     * proc; inline *; sp; if; 2: by auto.
-      by seq 4 : (RS.badp \/ RS.bado); [sp; if; [if; auto | auto] | auto].
+      by seq 5 : (RS.badp \/ RS.bado); [sp; if; [wp; if; auto => /> /# | auto => /> /#] | auto].
     by islossless; smt(dout_ll dZqs_ll dbc_ll).
   + by proc*; call get_ero; auto.
   + by move=> &2 _; exact badro_ll.
@@ -946,5 +977,37 @@ case (RS.badp{2} \/ RS.bado{2}).
 if; 1: smt().
 - by wp; call ver_eq2; auto => /> /#.
 by auto => /> /#.
+qed.
+local lemma a2_inv : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c
+  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c].
+proof.
+proc (RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c) => //.
+- by proc; inline *; sp; if; auto => /> /#.
+- by proc; inline *; auto.
+- proc; inline CntG(KO2).sign KO2.sign; sp; if; 2: by auto => /> /#.
+  seq 5 : (RS.ns <= CntG.ns - 1 /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c).
+  + by inline *; sp; if; [wp; if; auto => /> /# | auto => /> /#].
+  by auto => /> /#.
+by proc; inline *; sp; if; [wp; if; auto => /> /# | auto => /> /#].
+qed.
+
+local lemma a2_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0 /\ Cnt.c = 0
+  ==> RS.ns <= qsign /\ ! RS.bado].
+proof.
+have h1 : hoare [A(Cnt(ERO), CntG(KO2)).run :
+  RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0
+  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns <= qsign].
+- by conseq a2_inv (A_qsign (Cnt(ERO)) KO2).
+by conseq h1 (A_qchal ERO (CntG(KO2))) => /> /#.
+qed.
+
+local lemma uf2_post : hoare [UF2(A).main : true ==> ! RS.bado /\ RS.ns <= qsign].
+proof.
+proc.
+seq 14 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
+seq 1 : (! RS.bado /\ RS.ns <= qsign); 1: by call a2_run; auto.
+by if; [call (_ : true) | ]; auto.
 qed.
 end section IndvUnforgeability.
