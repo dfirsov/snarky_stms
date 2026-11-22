@@ -350,6 +350,102 @@ by rewrite RField.mul1r.
 qed.
 end section ProjUniqueness.
 
+(* -------------------------------------------------------------------- *)
+(* Encoded H_1 answers ([app:schnorr-ms-proofs], (iii), G_2): h = Y^a g^b *)
+(* with a uniform in Z_q^* and b sampled by the correction of the paper  *)
+(* (sample b; if Y^a g^b = 1, add a uniform nonzero d), here with d      *)
+(* sampled jointly.  For Y = g^y, b is uniform on Z_q \ {-ya}.           *)
+(* -------------------------------------------------------------------- *)
+lemma gt1_order : 1 < order.
+proof. exact (IntDiv.gt1_prime _ prime_order). qed.
+
+lemma dt1 x : mu1 dt x = 1%r / order%r.
+proof. exact dt1E. qed.
+
+lemma dZqs_ll : is_lossless dZqs.
+proof. apply dexcepted_ll; [exact dt_ll | rewrite dt1E; smt(gt1_order)]. qed.
+
+lemma dZqs1E x : mu1 dZqs x = if x = zero then 0%r else 1%r / (order - 1)%r.
+proof.
+rewrite /dZqs dexcepted1E dt_ll (dt1E zero) (dt1E x) /pred1; case: (x = zero) => // _.
+have h1 : 1%r < order%r by smt(gt1_order).
+field; smt().
+qed.
+
+lemma dtx1E w v : mu1 (dt \ pred1 w) v = if v = w then 0%r else 1%r / (order - 1)%r.
+proof.
+rewrite dexcepted1E dt_ll (dt1E w) (dt1E v) /pred1; case: (v = w) => // _.
+have h1 : 1%r < order%r by smt(gt1_order).
+field; smt().
+qed.
+
+op dbc (Y : group) (a : exp) : exp distr =
+  dmap (dt `*` dZqs) (fun (bd : exp * exp) => if Y ^ a * g ^ bd.`1 = e then bd.`1 + bd.`2 else bd.`1).
+
+lemma dbc_ll Y a : is_lossless (dbc Y a).
+proof. by apply dmap_ll; apply dprod_ll; split; [exact dt_ll | exact dZqs_ll]. qed.
+
+lemma dbc_exc y a : dbc (g ^ y) a = dt \ pred1 (- (y * a)).
+proof.
+have hc : forall b, (g ^ y ^ a * g ^ b = e) <=> b = - (y * a).
+- move=> b; rewrite -expM -expD -(exp0 g) -pow_bij.
+  by rewrite ZModpRing.addrC ZModpRing.addr_eq0.
+apply eq_distr => v; rewrite dmap1E /(\o) dexcepted1E /pred1 /=.
+case: (v = - (y * a)) => hv /=.
+- rewrite (mu_eq _ _ (fun (bd : exp * exp) => (pred1 (- (y * a))) bd.`1 /\ (pred1 zero) bd.`2)).
+  + move=> [b d] /=; rewrite hc /pred1; case: (b = - (y * a)) => hb /=; 2: smt().
+    rewrite hb hv; apply/eq_iff; split => [h | ->]; 2: by rewrite ZModpRing.addr0.
+    by apply (ZModpRing.addrI (- y * a)); rewrite h ZModpRing.addr0.
+  by rewrite (dprodE (pred1 (- (y * a))) (pred1 zero)) dZqs1E.
+rewrite (mu_eq _ _ (predU (fun (bd : exp * exp) => (pred1 v) bd.`1 /\ predT bd.`2)
+                          (fun (bd : exp * exp) => (pred1 (- (y * a))) bd.`1 /\ (pred1 (v - - (y * a))) bd.`2))).
+- move=> [b d] /=; rewrite hc /predU /pred1 /predT /=; case: (b = - (y * a)) => hb /=; 2: smt().
+  rewrite hb (_ : (- y * a = v) = false) 1:/# /=; apply/eq_iff.
+  by split => h; [rewrite -h | rewrite h]; ring.
+rewrite mu_or (dprodE (pred1 v) predT) (dprodE (pred1 (- (y * a))) (pred1 (v - - (y * a)))).
+rewrite (mu_eq _ (predI _ _) pred0); 1: smt().
+rewrite mu0 dZqs1E (_ : (v - - (y * a) = zero) = false); 1: smt(ZModpRing.subr_eq0).
+have h1 := dt1E v; have h2 := dt1E (- (y * a)); move: h1 h2; rewrite /pred1 => h1 h2.
+rewrite h1 h2 dZqs_ll dt_ll /=.
+have ho : 1%r < order%r by smt(gt1_order).
+field; 1,3: smt().
+rewrite RField.expr2; have : 0%r < order%r * (order%r - 1%r) by apply mulr_gt0; smt().
+smt().
+qed.
+
+lemma supp_dG1 h : h \in dG1 <=> h <> e.
+proof.
+rewrite supp_dmap; split => [[z [hz ->]] | hh].
+- move: hz; rewrite supp_dexcepted /pred1 => -[_ hz].
+  by apply/negP => h0; apply hz; rewrite pow_bij exp0.
+exists (loge h); rewrite /= expgK /= supp_dexcepted dt_fu /pred1 /=.
+by apply/negP => h0; apply hh; rewrite -(expgK h) h0 exp0.
+qed.
+
+lemma mu1_dG1 h : h <> e => mu1 dG1 h = 1%r / (order - 1)%r.
+proof.
+move=> hh; rewrite (dmap1E_can _ _ loge).
+- by move=> h0 /=; rewrite expgK.
+- by move=> z _ /=; rewrite loggK.
+have hl : loge h <> zero by apply/negP => h0; apply hh; rewrite -(expgK h) h0 exp0.
+by rewrite dZqs1E hl.
+qed.
+
+lemma supp_doutQ1 k m r : r \in dout (Q1 k m) <=> exists h, h <> e /\ r = R1 h.
+proof. by rewrite /= supp_dmap; split => -[h [hh ->]]; exists h; smt(supp_dG1). qed.
+
+lemma mu1_doutQ1 k m h : h <> e => mu1 (dout (Q1 k m)) (R1 h) = 1%r / (order - 1)%r.
+proof.
+move=> hh; rewrite -(mu1_dG1 h hh) /= dmap1E /(\o); apply mu_eq => h' /=.
+by rewrite /pred1.
+qed.
+
+lemma dout_ll x : is_lossless (dout x).
+proof.
+case: x => [k m | k t] /=; apply dmap_ll; 2: exact dt_ll.
+by apply dmap_ll; exact dZqs_ll.
+qed.
+
 (* ==================================================================== *)
 (* [thm:schnorr-ms-security] (iii): individual unforgeability.          *)
 (* ==================================================================== *)
@@ -419,9 +515,159 @@ module UF1 (A : MS.Adv_HMS) = {
   }
 }.
 
+(* State of the games G_2 onwards and of the DDH reduction.            *)
+module RS = {
+  var yv   : exp                      (* y, with Y = g^y (games only)    *)
+  var yg   : group
+  var ab   : (in_t, exp * exp) fmap   (* exponents of the H_1 entries   *)
+  var badp : bool                     (* programming failure            *)
+  var bado : bool                     (* programming failure, over Q_chal *)
+  var ns   : int                      (* signing calls                  *)
+  var ng   : int                      (* fresh generations              *)
+  var gi   : (int, int) fmap          (* generation index -> handle     *)
+}.
+
+(* The random oracle with encoded H_1 entries h = Y^a g^b.               *)
+module ERO : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var r, a, b;
+
+    if (x \notin SRO.m) {
+      if (isQ2 x) {
+        r <$ dout x;
+      } else {
+        a <$ dZqs;
+        b <$ dbc RS.yg a;
+        r <- R1 (RS.yg ^ a * g ^ b);
+        RS.ab.[x] <- (a, b);
+      }
+      SRO.m.[x] <- r;
+    }
+    return oget SRO.m.[x];
+  }
+}.
+
+(* Keyless signing ([app:schnorr-ms-proofs], (iii), G_2): sample the     *)
+(* response and the challenge, solve for the commitments, and program   *)
+(* H_2; a defined H_2 input is a programming failure.                    *)
+module KO2 : MS.GOracles = {
+  proc gen(i : int) : group = {
+    var x;
+
+    if (! (i \in MS.MSO.hon) /\ ! (i \in MS.MSO.cor)) {
+      x <$ dZqs;
+      MS.MSO.sk.[i] <- x;
+      MS.MSO.vk.[i] <- g ^ x;
+      MS.MSO.hon    <- MS.MSO.hon `|` fset1 i;
+      RS.gi.[RS.ng] <- i;
+      RS.ng         <- RS.ng + 1;
+    }
+    return oget MS.MSO.vk.[i];
+  }
+
+  proc corrupt(i : int) : exp option = {
+    MS.MSO.cor <- MS.MSO.cor `|` fset1 i;
+    MS.MSO.hon <- MS.MSO.hon `\` fset1 i;
+    return MS.MSO.sk.[i];
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var h, u, sg, c, t, s, r;
+
+    r <- None;
+    if (i \in MS.MSO.hon /\ msp_dom m) {
+      h  <@ Schnorr(ERO).h1(MS.MSO.pp.`1, m);
+      u  <- h ^ oget MS.MSO.sk.[i];
+      sg <$ dt;
+      c  <$ dt;
+      t  <- (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg * inv (u ^ c), g ^ sg * inv (oget MS.MSO.vk.[i] ^ c));
+      if (Q2 MS.MSO.pp.`2 t \in SRO.m) {
+        if (Cnt.c <= qchal) {
+          RS.badp <- true;
+        } else {
+          RS.bado <- true;
+        }
+      } else {
+        SRO.m.[Q2 MS.MSO.pp.`2 t] <- R2 c;
+      }
+      RS.ns <- RS.ns + 1;
+      s <- (u, c, sg);
+      MS.MSO.sgnd.[m]      <- odflt fset0 MS.MSO.sgnd.[m] `|` fset1 i;
+      MS.MSO.sigs.[(i, m)] <- odflt [] MS.MSO.sigs.[(i, m)] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+(* G_2: encoded H_1 entries and keyless signing.                         *)
+module UF2 (A : MS.Adv_HMS) = {
+  var fi : int
+  var fm : msg
+  var fs : sig
+
+  proc main() : bool = {
+    var b;
+
+    b <- false;
+    SRO.init();
+    Cnt.c <- 0;
+    RS.yv <$ dZqs;
+    RS.yg <- g ^ RS.yv;
+    RS.ab <- empty;
+    RS.badp <- false;
+    RS.bado <- false;
+    RS.ns <- 0;
+    RS.ng <- 0;
+    RS.gi <- empty;
+    MS.MSO(Schnorr, ERO).init();
+    (fi, fm, fs) <@ A(Cnt(ERO), KO2).run(MS.MSO.pp);
+    if (fi \in MS.MSO.hon /\ msp_dom fm /\ ! (fi \in MS.signed_on MS.MSO.sgnd fm)) {
+      b <@ Schnorr(Cnt(ERO)).ver(MS.MSO.pp, oget MS.MSO.vk.[fi], fm, fs);
+    }
+    return b;
+  }
+}.
+
+(* One query: H_1 answers sampled uniformly on G \ {1} and encoded      *)
+(* answers have the same distribution.                                   *)
+lemma get_ero : equiv [Cnt(BadRO).get ~ Cnt(ERO).get :
+  ={x, SRO.m, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2} ==> ={res, SRO.m, Cnt.c}].
+proof.
+proc; inline BadRO.get ERO.get.
+seq 1 1 : (={x, SRO.m, Cnt.c} /\ RS.yg{2} = g ^ RS.yv{2}); 1: by auto.
+sp; if => //.
+if{2}; 1: by wp; rnd; auto.
+wp; rnd (fun r => loge (ofR1 r) - RS.yv{2} * a{2}) (fun b => R1 (g ^ (RS.yv{2} * a{2} + b))).
+rnd{2}; auto => /> &1 &2.
+move=> hq; split; 1: exact dZqs_ll.
+move=> _ a0 ha0.
+have [k m hx] : exists k m, x{1} = Q1 k m by move: hq; case: (x{1}) => // k m _; exists k m.
+rewrite hx dbc_exc.
+have hne : forall z, z <> zero => g ^ z <> e.
+- by move=> z hz; apply/negP => h0; apply hz; rewrite pow_bij exp0.
+split; 1: by move=> bR _; rewrite loggK; ring.
+move=> _; split.
+- move=> bR; rewrite supp_dexcepted /pred1 => -[_ hb].
+  rewrite dtx1E hb /=.
+  have hz : RS.yv{1} * a0 + bR <> zero.
+  + by apply/negP => h0; apply hb; rewrite -(ZModpRing.addr_eq0) ZModpRing.addrC.
+  have := mu1_doutQ1 k m (g ^ (RS.yv{1} * a0 + bR)) (hne _ hz).
+  by rewrite /= /pred1 => ->.
+move=> _ r0L /(supp_doutQ1 k m r0L) [h [hh ->]].
+have hl : loge h <> zero by apply/negP => h0; apply hh; rewrite -(expgK h) h0 exp0.
+have e1 : RS.yv{1} * a0 + (loge h - RS.yv{1} * a0) = loge h by ring.
+split.
+- rewrite supp_dexcepted dt_fu /pred1 /=; apply/negP => h0; apply hl.
+  by rewrite -e1 h0; ring.
+move=> _; rewrite /= e1 expgK /= -expM -expD.
+by rewrite e1 expgK.
+by auto.
+qed.
+
 section IndvUnforgeability.
 
-declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1}.
+declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2}.
 
 declare axiom ge0_qchal : 0 <= qchal.
 
