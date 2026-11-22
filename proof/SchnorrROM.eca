@@ -2111,4 +2111,28 @@ if; 1: smt().
   by rewrite tuple_eq.
 by auto => /> /#.
 qed.
+(* E4: a winning run of B either has Z = g^(xy) or the ghost bad flag. *)
+local lemma b_win : hoare [B(A).guess : true ==>
+  res => loge RS.zg = loge RS.xg * loge RS.yg \/ RS.badf].
+proof.
+proc.
+seq 21 : (! b /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp).
+- inline *; auto => /> &hr jg _ k1 _ k2 _.
+  rewrite /abinv /pginv /badinv /sinv /MS.signed_on.
+  by do ! split; smt(mem_empty emptyE in_fset0 in_fsetU).
+seq 1 : (! b /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp).
+- call (_ : binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp).
+  + by conseq kob_gen.
+  + by conseq kob_cor.
+  + by conseq kob_sign.
+  + by conseq erob_binv.
+  by auto.
+if; 2: by auto.
+ecall (ver_binv MS.MSO.pp (oget MS.MSO.vk.[UF2.fi]) UF2.fm UF2.fs).
+auto; move=> &hr [[_ hb] [hi [hd hns]]]; split; 1: done.
+move=> _ r ab bf m [hb2 hr] [#] hr' _ hgi hf.
+have [hq1 [hq2 hc]] := hr hr'.
+by apply (binv_final _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hb2 hns hgi hq1 hq2 hc hf).
+qed.
+
 end section IndvUnforgeability.
