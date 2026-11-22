@@ -1514,6 +1514,89 @@ rewrite /=; apply (binv_prog _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ m0{hr}) => //.
 by rewrite h5 h3.
 qed.
 
+lemma erob_x q0 mm : hoare [Cnt(EROB).get : x = q0 /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ SRO.m = mm
+  ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ q0 \in SRO.m /\ res = oget SRO.m.[q0] /\ (forall y, y \in mm => SRO.m.[y] = mm.[y])].
+proof.
+proc; inline EROB.get.
+seq 3 : (x0 = q0 /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ SRO.m = mm); 1: by auto.
+if; 2: by auto => />; smt().
+if.
+- wp; rnd; auto; move=> &hr [[[-> [hb <-]] hnm] hq] r _ /=.
+  split; 1: by apply binv_setQ2.
+  by rewrite mem_set /=; smt(get_setE).
+wp; rnd; rnd; auto; move=> &hr [[[-> [hb <-]] hnm] hq] a ha b _ /=.
+split; 1: by apply binv_setQ1 => //; smt(supp_dexcepted).
+by rewrite mem_set /=; smt(get_setE).
+qed.
+
+lemma ver_binv pp0 vk0 m0 s0 : hoare [Schnorr(Cnt(EROB)).ver : arg = (pp0, vk0, m0, s0) /\ binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp
+  ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ (res => Q1 pp0.`1 m0 \in SRO.m
+                  /\ Q2 pp0.`2 (verT (ofR1 (oget SRO.m.[Q1 pp0.`1 m0])) vk0 m0 s0) \in SRO.m
+                  /\ s0.`2 = ofR2 (oget SRO.m.[Q2 pp0.`2 (verT (ofR1 (oget SRO.m.[Q1 pp0.`1 m0])) vk0 m0 s0)]))].
+proof.
+proc; sp; if; 2: by auto => />; smt().
+inline Schnorr(Cnt(EROB)).h1 Schnorr(Cnt(EROB)).h2; sp.
+exlim SRO.m => mm1.
+seq 1 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng MS.MSO.sk MS.MSO.vk MS.MSO.pp /\ Q1 pp0.`1 m0 \in SRO.m /\ y = oget SRO.m.[Q1 pp0.`1 m0] /\ pp = pp0 /\ vk = vk0 /\ m = m0 /\ s = s0).
+- by ecall (erob_x (Q1 pp0.`1 m0) mm1); auto => /> /#.
+sp; exlim SRO.m => mm2.
+wp; ecall (erob_x (Q2 k0 tr) mm2); auto.
+move=> &hr [#] emm eh ek etr hb hq ey epp evk em es; split; 1: by rewrite emm.
+move=> _ r ab bf m1 [#] hb1 hq1 er hm1; split; 1: done.
+have e1 : m1.[Q1 pp0.`1 m0] = mm2.[Q1 pp0.`1 m0] by apply hm1; rewrite emm.
+have -> : Q2 pp0.`2 (verT (ofR1 (oget m1.[Q1 pp0.`1 m0])) vk0 m0 s0) = Q2 k0{hr} tr{hr}.
+- by rewrite ek etr eh ey e1 emm epp evk em es /verT.
+move=> hs; split; 2: by rewrite -es hs er.
+by rewrite domE e1 emm -domE.
+qed.
+
+(* Z^a X^b = (Y^a g^b)^(log X) with a <> 0 forces log Z = log X * log Y. *)
+lemma ddh_of_eq (yg xg zg : group) (a b : exp) : a <> zero =>
+  zg ^ a * xg ^ b = (yg ^ a * g ^ b) ^ loge xg => loge zg = loge xg * loge yg.
+proof.
+move=> ha; rewrite log_bij !logDr !logrzM logDr !logrzM logg1 => e.
+have : a * (loge zg - loge xg * loge yg) = zero.
+- have -> : a * (loge zg - loge xg * loge yg)
+            = (a * loge zg + b * loge xg) - loge xg * (a * loge yg + b * one) by ring.
+  by rewrite e; ring.
+by rewrite ZModpField.mulf_eq0 ha /= ZModpRing.subr_eq0.
+qed.
+
+(* A winning output of B: either Z = g^(xy) or the ghost bad flag.     *)
+lemma binv_final m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk (pp : pp) fi fm (fs : sig) :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp =>
+  ! (fi \in MS.signed_on sgnd fm) => gi.[jg] = Some fi =>
+  Q1 pp.`1 fm \in m =>
+  Q2 pp.`2 (verT (ofR1 (oget m.[Q1 pp.`1 fm])) (oget vk.[fi]) fm fs) \in m =>
+  fs.`2 = ofR2 (oget m.[Q2 pp.`2 (verT (ofR1 (oget m.[Q1 pp.`1 fm])) (oget vk.[fi]) fm fs)]) =>
+  fs.`1 = zg ^ (oget ab.[Q1 pp.`1 fm]).`1 * xg ^ (oget ab.[Q1 pp.`1 fm]).`2 =>
+  loge zg = loge xg * loge yg \/ badf.
+proof.
+rewrite /binv /kinv => -[#] hab hpg hbad hk1 hk2 hk3 hk4 hk5 hs hns hgi hq1 hq2 hc hf.
+have [a b [eab [ha em]]] := hab _ hq1 _; 1: done.
+have hvk := hk2 _ hgi.
+pose T := verT (ofR1 (oget m.[Q1 pp.`1 fm])) (oget vk.[fi]) fm fs.
+have eT3 : T.`3 = yg ^ a * g ^ b by rewrite /T /verT /= em.
+have eT4 : T.`4 = xg by rewrite /T /verT /= hvk.
+have eT5 : T.`5 = zg ^ a * xg ^ b by rewrite /T /verT /= hf eab.
+have key : T.`5 = T.`3 ^ loge T.`4 => loge zg = loge xg * loge yg.
+- by rewrite eT3 eT4 eT5; apply ddh_of_eq.
+case: (Q2 pp.`2 T \in pg) => hpin; last first.
+- case: (cpfalse T) => hcf.
+  + right; apply (hbad pp.`2 T) => //.
+    by rewrite -hc /T; apply verT_acc.
+  by left; apply key; move: hcf; rewrite /cpfalse /T /verT.
+have [i hp] : exists i, pg.[Q2 pp.`2 T] = Some i.
+- by move: hpin; rewrite domE; case: (pg.[Q2 pp.`2 T]) => // i _; exists i.
+have [#] _ hsi hti _ _ ht5 := hpg _ _ _ hp.
+have hii : i <> fi by apply/negP => ->>; move: hsi; rewrite /T /verT.
+have hgn : gi.[jg] <> Some i by rewrite hgi /= eq_sym.
+have hvi := hk1 i (hs _ _ hsi) hgn.
+move: ht5; rewrite hgn /= => ht5.
+left; apply key; rewrite ht5; congr.
+by move: hti; rewrite eT4 hvi /= => ->; rewrite loggK.
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
