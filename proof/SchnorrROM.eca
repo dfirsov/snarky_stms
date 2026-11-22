@@ -1249,6 +1249,103 @@ call (_ : Q1 pp0.`1 m0 \in SRO.m ==> Q1 pp0.`1 m0 \in SRO.m); 2: by auto.
 by proc; inline ERO.get; sp; seq 1 : (Q1 pp0.`1 m0 \in SRO.m); [if; [wp; if; auto => />; smt(mem_set) | auto => />; smt()] | auto].
 qed.
 
+(* -------------------------------------------------------------------- *)
+(* Invariants of the reduction in the random-tuple world (the final     *)
+(* game of [app:schnorr-ms-proofs], (iii)).                              *)
+(* -------------------------------------------------------------------- *)
+
+(* Programmed H_2 inputs come from keyless signing by a handle i that    *)
+(* signed the message; their u is Z^a X^b for generation J and h^sk_i   *)
+(* otherwise.                                                           *)
+op pginv (pg : (in_t, int) fmap) (m : (in_t, out_t) fmap) (ab : (in_t, exp * exp) fmap)
+         (sgnd : (msg, int fset) fmap) (vk : (int, group) fmap) (sk : (int, exp) fmap)
+         (gi : (int, int) fmap) (jg : int) (pp : pp) (xg zg : group) =
+  forall k t i, pg.[Q2 k t] = Some i =>
+    Q2 k t \in m /\ i \in MS.signed_on sgnd t.`1 /\ t.`4 = oget vk.[i]
+    /\ Q1 pp.`1 t.`1 \in m /\ t.`3 = ofR1 (oget m.[Q1 pp.`1 t.`1])
+    /\ t.`5 = (if gi.[jg] = Some i
+               then zg ^ (oget ab.[Q1 pp.`1 t.`1]).`1 * xg ^ (oget ab.[Q1 pp.`1 t.`1]).`2
+               else t.`3 ^ oget sk.[i]).
+
+(* Unprogrammed H_2 entries of false statements with an accepting answer *)
+(* were bad-checked.                                                    *)
+op badinv (m : (in_t, out_t) fmap) (pg : (in_t, int) fmap) (badf : bool) =
+  forall k t, Q2 k t \in m => Q2 k t \notin pg => cpfalse t => cpacc t (ofR2 (oget m.[Q2 k t])) => badf.
+
+(* Keys: generated keys are g^sk, except generation J whose key is X;   *)
+(* handles with a key are generated (honest or corrupted).              *)
+op kinv (hon cor : int fset) (gi : (int, int) fmap) (jg ng : int) (sk : (int, exp) fmap)
+        (vk : (int, group) fmap) (xg : group) =
+  (forall i, vk.[i] <> None => gi.[jg] <> Some i => vk.[i] = Some (g ^ oget sk.[i]))
+  /\ (forall i, gi.[jg] = Some i => vk.[i] = Some xg)
+  /\ (ng <= jg => gi.[jg] = None)
+  /\ (forall i, vk.[i] <> None => i \in hon `|` cor)
+  /\ (forall i, i \in hon => vk.[i] <> None).
+
+(* Handles that signed have a key.                                       *)
+op sinv (sgnd : (msg, int fset) fmap) (vk : (int, group) fmap) =
+  forall mm i, i \in MS.signed_on sgnd mm => vk.[i] <> None.
+
+(* The invariant of the reduction's run.                                 *)
+op binv (m : (in_t, out_t) fmap) (ab : (in_t, exp * exp) fmap) (yg xg zg : group)
+        (pg : (in_t, int) fmap) (badf : bool) (sgnd : (msg, int fset) fmap)
+        (hon cor : int fset) (gi : (int, int) fmap) (jg ng : int)
+        (sk : (int, exp) fmap) (vk : (int, group) fmap) (pp : pp) =
+  abinv m ab yg /\ pginv pg m ab sgnd vk sk gi jg pp xg zg /\ badinv m pg badf
+  /\ kinv hon cor gi jg ng sk vk xg /\ sinv sgnd vk.
+
+lemma pg_dom pg m ab sgnd vk sk gi jg (pp : pp) xg zg q :
+  pginv pg m ab sgnd vk sk gi jg pp xg zg => q \in pg => isQ2 q => q \in m.
+proof.
+move=> h; case: q => // k t; rewrite domE; case _ : (pg.[Q2 k t]) => // i hi _ _.
+by have := h k t i hi.
+qed.
+
+lemma binv_setQ2 m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp x r :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp => x \notin m => isQ2 x =>
+  binv m.[x <- r] ab yg xg zg pg (badf \/ badq x r) sgnd hon cor gi jg ng sk vk pp.
+proof.
+rewrite /binv => -[#] hab hpg hbad hk hs hx hq; split; 1: by apply abinv_setQ2.
+split.
+- move=> k t i hi; have [#] h1 h2 h3 h4 h5 h6 := hpg k t i hi.
+  have hne : Q1 pp.`1 t.`1 <> x by apply/negP => e; move: hx; rewrite -e h4.
+  by rewrite !mem_set h1 h4 /= get_setE hne /=.
+split; 2: done.
+move=> k t; rewrite mem_set get_setE; case: (Q2 k t = x) => [<- _ hp hf ha | hne /= hm hp hf ha].
+- by right; rewrite /badq /=.
+by left; apply (hbad k t).
+qed.
+
+lemma binv_setQ1 m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp x (a b : exp) :
+  binv m ab yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp => x \notin m => ! isQ2 x => a <> zero =>
+  binv m.[x <- R1 (yg ^ a * g ^ b)] ab.[x <- (a, b)] yg xg zg pg badf sgnd hon cor gi jg ng sk vk pp.
+proof.
+rewrite /binv => -[#] hab hpg hbad hk hs hx hq ha; split; 1: by apply abinv_setQ1.
+split.
+- move=> k t i hi; have [#] h1 h2 h3 h4 h5 h6 := hpg k t i hi.
+  have hne : Q1 pp.`1 t.`1 <> x by apply/negP => e; move: hx; rewrite -e h4.
+  by rewrite !mem_set h1 h4 /= !get_setE hne /=.
+split; 2: done.
+move=> k t; rewrite mem_set get_setE; case: (Q2 k t = x) => [e | hne /= hm hp hf ha'].
+- by move: hq; rewrite -e.
+by apply (hbad k t).
+qed.
+
+lemma erob_binv : hoare [Cnt(EROB).get :
+  binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng
+       MS.MSO.sk MS.MSO.vk MS.MSO.pp
+  ==> binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng
+       MS.MSO.sk MS.MSO.vk MS.MSO.pp].
+proof.
+proc; inline EROB.get.
+seq 3 : (binv SRO.m RS.ab RS.yg RS.xg RS.zg RS.pg RS.badf MS.MSO.sgnd MS.MSO.hon MS.MSO.cor RS.gi RS.jg RS.ng
+              MS.MSO.sk MS.MSO.vk MS.MSO.pp); 1: by auto.
+if; 2: by auto.
+if.
+- by wp; rnd; auto; move=> &hr hpre r _; apply binv_setQ2; smt().
+wp; rnd; rnd; auto; move=> &hr hpre a ha b _; apply binv_setQ1; smt(supp_dexcepted).
+qed.
+
 section IndvUnforgeability.
 
 declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO}.
