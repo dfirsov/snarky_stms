@@ -1,0 +1,166 @@
+(* Complete challenge-query accounting for the lottery canonicity reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSchedulerCredit.
+clone include SchnorrSTMSSchedulerCredit.
+op core_query_potential (s:T.blot_state) (ph:int) = budget_potential s +
+ (if ph=0 \/ ph=1 then 2 else if ph=2 then 1 else 0).
+op peek_query_potential (s:T.blot_state) (ph:int) = budget_potential s + (if ph=3 then 0 else 2).
+op lottery_challenge_bound = query_step_cost*(7*budget_stride+2).
+module CanonQueryCore (O:S.MS.Oracle) = CanonCore(CountedOracle(O)).
+section CanonicalQueries.
+declare module O <: S.MS.Oracle {-SchnorrCanonical,-WithLottery,-S.WithAux,-S.Cnt}.
+declare module Go <: S.MS.GOracles {-SchnorrCanonical,-WithLottery,-S.WithAux,-S.Cnt}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma canonical_scheduler_next (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).next : T.BlotScheduler.s=base /\ budget_state base /\
+ relation_size_state base /\ S.Cnt.c=c ==>
+ (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*budget_potential base
+ -(if T.run_waiting base.`mb_pc then query_step_cost else 0)) /\ T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; hoare split.
++ call (T.next_run (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+call (scheduler_next_credit O cap_nonnegative abudget_cap pbudget_cap xbudget_cap base c); auto.
+qed.
+lemma canonical_scheduler_init (c:int) :
+ hoare [QueryScheduler(O).init : S.Cnt.c<=c ==>
+ (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*(7*budget_stride)) /\
+ T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; hoare split.
++ inline QueryScheduler(O).init.
+  wp; call (_ : true ==> T.run_ready T.BlotScheduler.s res).
+  - proc*; exlim T.BlotScheduler.s => base.
+    call (T.advance_run (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+  auto.
+call (scheduler_init_credit O cap_nonnegative abudget_cap pbudget_cap xbudget_cap c); auto.
+qed.
+lemma canonical_reveal_queries (c:int) :
+ hoare [T.UOL(T.ALI(Schnorr,Hash,CountedComponent(O))).reveal : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+wp; call (core_schnorr_sig_query_count O c); auto.
+qed.
+lemma canonical_fin_queries (c:int) :
+ hoare [CanonQueryCore(O).fin : S.Cnt.c<=c ==> S.Cnt.c<=c+2*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; while (S.Cnt.c<=c+2*k /\ 0<=k<=max 0 T.t).
++ wp; sp; if; last by auto => />; smt().
+  seq 2 : (S.Cnt.c<=c+2*k+2 /\ 0<=k<T.t).
+  - sp; if; [ecall (core_schnorr_ver_query_count O (c+2*k)) | ]; auto => />; smt().
+  wp; conseq (_ : true ==> true); auto => />; smt().
+auto => />; smt().
+qed.
+lemma canonical_fq_queries (c:int) :
+ hoare [CanonQueryCore(O).fq : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; call (core_schnorr_ver_query_count O c); auto.
+qed.
+lemma canonical_complete_credit (limit:int) :
+ hoare [CanonQueryCore(O).complete : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; if.
++ exlim T.BlotScheduler.s,S.Cnt.c => base c.
+  wp; ecall (canonical_scheduler_next base S.Cnt.c); sp; match.
+  - conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [conseq (_ : true ==> true) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [conseq (_ : true ==> true) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [call (canonical_reveal_queries c) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+if; last by auto => />; rewrite /core_query_potential; smt().
+exlim S.Cnt.c => c; wp; call (canonical_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma canonical_peek_credit (limit:int) :
+ hoare [CanonQueryCore(O).peek : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; seq 1 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ (T.UCore.ph=0 => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ if; last by auto => />; smt().
+  if; last by auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+  exlim T.BlotScheduler.s,S.Cnt.c => base c.
+  wp; call (canonical_scheduler_next base c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+seq 1 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*peek_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+sp; if.
++ conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+wp; if; last by auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+seq 3 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=2 /\
+ S.Cnt.c+query_step_cost*(budget_potential T.BlotScheduler.s+1)<=limit).
++ exlim S.Cnt.c => c.
+  inline CanonQueryCore(O).decl; wp; call (canonical_fq_queries c); auto => />;
+  rewrite /peek_query_potential; smt(query_step_cost_bound).
+if; first by auto => />; rewrite /core_query_potential; smt().
+exlim S.Cnt.c => c; wp; call (canonical_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma canonical_next_credit (limit:int) :
+ hoare [CanonQueryCore(O).next : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof. proc; call (canonical_peek_credit limit); call (canonical_complete_credit limit); auto. qed.
+lemma canonical_init_credit (c:int) :
+ hoare [CanonQueryCore(O).init2 : S.Cnt.c<=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound].
+proof.
+proc; seq 17 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=0 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound).
++ wp; call (canonical_scheduler_init c).
+  seq 15 : (S.Cnt.c<=c /\ T.UCore.ph=0).
+  - wp; conseq (_ : true ==> true); auto.
+  conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /lottery_challenge_bound; smt().
+call (canonical_peek_credit (c+lottery_challenge_bound)); auto => />; smt().
+qed.
+lemma canonical_reduction_queries :
+ hoare [SchnorrCanonical(CountedOracle(O),Go).run : S.Cnt.c=0 ==> S.Cnt.c<=lottery_challenge_bound].
+proof.
+proc; wp; while (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=lottery_challenge_bound).
++ call (canonical_next_credit lottery_challenge_bound); auto.
+call (canonical_init_credit 0); auto => />; rewrite /core_query_potential;
+ smt(budget_potential_positive cap_nonnegative query_step_cost_bound query_credit_monotone).
+qed.
+lemma schnorr_canonical_challenge_count :
+ hoare [S.CanonWithAux(LiftCanonical(SchnorrCanonical),S.Cnt(O),Go).run :
+ S.Cnt.c=0 ==> S.Cnt.c<=lottery_challenge_bound].
+proof.
+proc; inline LiftCanonical(SchnorrCanonical,S.WithAux(S.Cnt(O)),Go).run.
+wp; call canonical_reduction_queries.
+inline WithLottery(S.WithAux(S.Cnt(O))).init S.WithAux(S.Cnt(O)).init; auto.
+qed.
+end section CanonicalQueries.

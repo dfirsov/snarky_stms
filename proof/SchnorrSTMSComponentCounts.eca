@@ -1,0 +1,46 @@
+(* Count premises in the exact adapters used by the Schnorr security bounds. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPredictionSigning.
+clone include SchnorrSTMSPredictionSigning.
+
+module SchnorrAggregate = T.BMS(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary).
+module SchnorrCanonical = T.BCanOracle(Schnorr,Hash,T.BlotScheduler).
+module SchnorrPrediction = T.BPPOracle(Schnorr,Hash,T.BlotScheduler).
+
+section CanonicalAdapterSize.
+declare module O <: S.MS.Oracle {-SchnorrCanonical,-WithLottery,-S.WithAux}.
+declare module Go <: S.MS.GOracles {-SchnorrCanonical,-WithLottery,-S.WithAux}.
+lemma schnorr_canonical_output_count :
+ hoare [S.CanonWithAux(LiftCanonical(SchnorrCanonical),O,Go).run : true ==>
+  size res<=max 0 T.t].
+proof.
+proc; inline LiftCanonical(SchnorrCanonical,S.WithAux(O),Go).run.
+wp; call (canonical_reduction_output_size (WithLottery(S.WithAux(O))) Go).
+inline WithLottery(S.WithAux(O)).init S.WithAux(O).init; auto.
+qed.
+end section CanonicalAdapterSize.
+
+section PredictionAdapterCounts.
+declare module P <: S.POr {-SchnorrPrediction,-WithLottery,-S.WithAux,-S.CntG}.
+lemma schnorr_prediction_key_count :
+ hoare [S.PredWithAux(LiftPrediction(SchnorrPrediction),S.ROv(P),S.CntG(S.GOv(P))).run :
+  S.CntG.ng=0 /\ S.CntG.seen=fset0 ==> S.CntG.ng<=1].
+proof.
+proc; inline LiftPrediction(SchnorrPrediction,S.WithAux(S.ROv(P)),S.CntG(S.GOv(P))).run.
+wp; call (prediction_reduction_one_key (WithLottery(S.WithAux(S.ROv(P)))) (S.GOv(P))).
+inline WithLottery(S.WithAux(S.ROv(P))).init S.WithAux(S.ROv(P)).init; auto.
+qed.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma schnorr_prediction_signing_count :
+ hoare [S.PredWithAux(LiftPrediction(SchnorrPrediction),S.ROv(P),S.CntG(S.GOv(P))).run :
+  S.CntG.ns=0 ==> S.CntG.ns<=7*budget_stride].
+proof.
+proc; inline LiftPrediction(SchnorrPrediction,S.WithAux(S.ROv(P)),S.CntG(S.GOv(P))).run.
+wp; call (prediction_reduction_signing_count (WithLottery(S.WithAux(S.ROv(P)))) (S.GOv(P))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+inline WithLottery(S.WithAux(S.ROv(P))).init S.WithAux(S.ROv(P)).init; auto.
+qed.
+end section PredictionAdapterCounts.

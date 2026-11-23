@@ -1,0 +1,360 @@
+(* Weight-selection execution through the scheduler's control step. *)
+require import AllCore List Distr.
+require STMSMachineExtractor.
+clone include STMSMachineExtractor.
+
+op weights_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_am = witness; mb_query = witness; mb_trace = [] |}.
+
+op weights_exit_frame (s : blot_state) =
+  weights_frame {| s with mb_as = witness; mb_ws = []; mb_nn = 0; mb_ww = 0 |}.
+
+module OrdinaryWeights (Sc : STMS.Scheme) (G : STMS.GOracles) = {
+  proc run(p : rpp * ps_pp) : int list = {
+    var w, ok;
+    w <@ Adversary(PS.Traced(FO), G).setw(p);
+    ok <@ STMS.STMSO(Sc, PS.Traced(FO)).setw(w);
+    return if ok then w else [];
+  }
+}.
+
+module WQuery = {
+  proc step(snap : AM.snapshot) : AM.snapshot = {
+    var a, p;
+    a <@ ASetWOracle(PS.Traced(FO)).get(AM.question snap.`2);
+    p <$ AM.step snap.`1 a;
+    return (p.`1, p.`2, snap.`3 - 1);
+  }
+}.
+
+module WTick (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc run() : unit = {
+    var out, y;
+    out <@ S.advance_step();
+    if (S.s.`mb_pc = 11) {
+      y <@ FO.get(S.s.`mb_query);
+      S.resume(URH (ofHR y));
+    }
+  }
+}.
+
+module WLoop = {
+  proc run(snap : AM.snapshot) : AM.snapshot = {
+    while (AM.asking snap.`2 /\ 0 < snap.`3) {
+      snap <@ WQuery.step(snap);
+    }
+    return snap;
+  }
+}.
+
+module WOrdinary = {
+  proc main(x : ain, budget : int) : (astate * aout) option = {
+    var p, snap;
+    p <$ AM.start x;
+    snap <@ WLoop.run((p.`1, p.`2, max 0 budget));
+    return AM.result snap.`2;
+  }
+
+}.
+
+module WPhase (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc loop() : AM.snapshot = {
+    while (AM.asking S.s.`mb_am.`2 /\ 0 < S.s.`mb_am.`3) {
+      WTick(MA).run();
+    }
+    return S.s.`mb_am;
+  }
+  proc main(x : ain, budget : int) : (astate * aout) option = {
+    var p, snap;
+    p <$ AM.start x;
+    S.s <- {| S.s with mb_am = (p.`1, p.`2, max 0 budget) |};
+    snap <@ loop();
+    return AM.result snap.`2;
+  }
+  proc setw() : int list = {
+    var x, r, out;
+    x <- ASetW (S.s.`mb_p, S.s.`mb_q);
+    r <@ main(x, abudget x);
+    out <@ S.advance_step();
+    return S.s.`mb_ws;
+  }
+}.
+
+(* Continue the snapshot initialized by the extractor setup phase. *)
+module OrdinaryWeightsContinue (Sc : STMS.Scheme) = {
+  proc run(snap : AM.snapshot) : int list = {
+    var r, w, ok;
+    snap <@ WLoop.run(snap);
+    r <- AM.result snap.`2;
+    Adversary.st <- (oget r).`1;
+    w <- [];
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights ws => { w <- ws; }
+      | AForgery _ => { }
+      end;
+    }
+    ok <@ STMS.STMSO(Sc, PS.Traced(FO)).setw(w);
+    return if ok then w else [];
+  }
+}.
+module WContinue (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc run() : int list = {
+    var snap, out;
+    snap <@ WPhase(MA).loop();
+    out <@ S.advance_step();
+    return S.s.`mb_ws;
+  }
+}.
+
+lemma weights_direct :
+  equiv [AM.Direct(ASetWOracle(PS.Traced(FO))).main ~ WOrdinary.main :
+    ={arg, FO.h, PS.Traced.tr} ==> ={res, FO.h, PS.Traced.tr}].
+proof.
+proc; inline WLoop.run; wp.
+while (={FO.h, PS.Traced.tr} /\ (s{1}, c{1}, f{1}) = snap0{2}).
++ rcondt{1} 2; first by move=> &m; call (_ : true); auto => />.
+  inline WQuery.step ASetWOracle(PS.Traced(FO)).get PS.Traced(FO).get FO.get.
+  auto => />; smt().
+auto => />.
+qed.
+
+section WeightsExecution.
+declare module MC <: MS.Scheme {-FO, -PS.Traced, -BlotScheduler}.
+
+
+lemma weights_tick (base : blot_state) (h : rin -> rout) :
+  equiv [WQuery.step ~ WTick(MC(FO)).run :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 1 /\
+    arg{1} = base.`mb_am /\
+    AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3 /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    res{1} = BlotScheduler.s{2}.`mb_am /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 1 /\
+    weights_frame BlotScheduler.s{2} = weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; inline ASetWOracle(PS.Traced(FO)).get
+             BlotScheduler(OmR(FO), MC(FO)).advance_step; sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />.
+sp; match; try by auto => />.
++ move=> x q.
+  inline PS.Traced(FO).get BlotScheduler(OmR(FO), MC(FO)).raw.
+  sp 0 2; match{2}.
+  - inline FO.get BlotScheduler(OmR(FO), MC(FO)).resume.
+    sp.
+    rcondt{2} 1; first by auto => />; smt().
+    sp.
+    rcondf{2} 1; first by auto => />; smt().
+    rcondt{2} 1; first by auto => />; smt().
+    rcondf{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).trace; auto => />; smt().
+    rcondt{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).trace; auto => />; smt().
+    inline BlotScheduler(OmR(FO), MC(FO)).trace BlotScheduler(OmR(FO), MC(FO)).astep.
+    auto => />; rewrite /weights_frame /typed_oracle /=; smt().
+  - inline OmR(FO).get FO.get BlotScheduler(OmR(FO), MC(FO)).trace.
+    sp.
+    rcondf{2} 1; first by auto => />; smt().
+    rcondt{2} 1; first by auto => />; smt().
+    rcondf{2} 2; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).astep; auto => />; smt().
+    rcondf{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).astep; auto => />; smt().
+    inline BlotScheduler(OmR(FO), MC(FO)).astep.
+    auto => />; rewrite /weights_frame /typed_oracle /=; smt().
++ move=> i0 i.
+  rcondf{2} 1; first by auto => />; smt().
+  rcondf{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).astep; auto => />; smt().
+  inline BlotScheduler(OmR(FO), MC(FO)).astep.
+  auto => />; rewrite /weights_frame /=; smt().
++ move=> i0 i.
+  rcondf{2} 1; first by auto => />; smt().
+  rcondf{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).astep; auto => />; smt().
+  inline BlotScheduler(OmR(FO), MC(FO)).astep.
+  auto => />; rewrite /weights_frame /=; smt().
++ move=> i0 m0 vks0 i m vks.
+  rcondf{2} 1; first by auto => />; smt().
+  rcondf{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MC(FO)).astep; auto => />; smt().
+  inline BlotScheduler(OmR(FO), MC(FO)).astep.
+  auto => />; rewrite /weights_frame /=; smt().
+qed.
+lemma weights_phase_loop (base : blot_state) (h : rin -> rout) :
+  equiv [WLoop.run ~ WPhase(MC(FO)).loop :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 1 /\
+    arg{1} = base.`mb_am /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_am /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    weights_frame BlotScheduler.s{2} = weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+while (snap{1} = BlotScheduler.s{2}.`mb_am /\
+  PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+  base.`mb_pc = 1 /\
+  weights_frame BlotScheduler.s{2} = weights_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ exists* BlotScheduler.s{2}; elim* => current.
+  call (weights_tick current h).
+  auto => />; smt().
+auto => />.
+qed.
+lemma weights_phase_scheduled (base : blot_state) (h : rin -> rout) :
+  equiv [WOrdinary.main ~ WPhase(MC(FO)).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    base.`mb_pc = 1 /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    weights_frame BlotScheduler.s{2} = weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+seq 1 2 : (={p, budget} /\
+  BlotScheduler.s{2} = {| base with mb_am = (p{2}.`1, p{2}.`2, max 0 budget{2}) |} /\
+  base.`mb_pc = 1 /\
+  PS.Traced.tr{1} = base.`mb_trace /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ auto => />.
+exists* BlotScheduler.s{2}; elim* => current.
+call (weights_phase_loop current h).
+auto => />; rewrite /weights_frame /=; smt().
+qed.
+
+lemma weights_phase_execution (base : blot_state) (h : rin -> rout) :
+  equiv [AM.Direct(ASetWOracle(PS.Traced(FO))).main ~ WPhase(MC(FO)).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    base.`mb_pc = 1 /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    weights_frame BlotScheduler.s{2} = weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+transitivity WOrdinary.main
+  (={arg, FO.h, PS.Traced.tr} ==> ={res, FO.h, PS.Traced.tr})
+  (={arg} /\ BlotScheduler.s{2} = base /\
+    base.`mb_pc = 1 /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    weights_frame BlotScheduler.s{2} = weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />.
++ exact weights_direct.
++ exact (weights_phase_scheduled base h).
+qed.
+declare module Sc <: STMS.Scheme.
+declare module G <: STMS.GOracles.
+
+lemma weights_phase (base : blot_state) (h : rin -> rout) :
+  equiv [OrdinaryWeights(Sc, G).run ~ WPhase(MC(FO)).setw :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 1 /\ base.`mb_ws = [] /\
+    arg{1} = (base.`mb_p, base.`mb_q) /\
+    STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+    STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    weights_exit_frame BlotScheduler.s{2} = weights_exit_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; inline Adversary(PS.Traced(FO), G).setw STMS.STMSO(Sc, PS.Traced(FO)).setw; sp.
+seq 1 1 : (r{1} = AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+  !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+  BlotScheduler.s{2}.`mb_pc = 1 /\ base.`mb_ws = [] /\
+  STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+  STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  weights_frame BlotScheduler.s{2} = weights_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h).
++ call (weights_phase_execution base h).
+  auto => />; smt().
+inline BlotScheduler(OmR(FO), MC(FO)).advance_step.
+sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />.
+sp.
+rcondt{2} 1; first by auto => />.
+sp.
+if; first by auto => />.
++ match; auto => />; rewrite /weights_exit_frame /weights_frame /wtotal /=; smt().
++ auto => />; rewrite /weights_exit_frame /weights_frame /wtotal /=; smt().
+qed.
+lemma weights_continue (base : blot_state) (h : rin -> rout) :
+  equiv [OrdinaryWeightsContinue(Sc).run ~ WContinue(MC(FO)).run :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 1 /\ base.`mb_ws = [] /\
+    arg{1} = base.`mb_am /\
+    STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+    STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    weights_exit_frame BlotScheduler.s{2} = weights_exit_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; inline STMS.STMSO(Sc, PS.Traced(FO)).setw; sp.
+seq 1 1 : (snap{1} = BlotScheduler.s{2}.`mb_am /\
+  !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\
+  BlotScheduler.s{2}.`mb_pc = 1 /\ base.`mb_ws = [] /\
+  STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+  STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  weights_frame BlotScheduler.s{2} = weights_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h).
++ call (weights_phase_loop base h).
+  auto => />; smt().
+inline BlotScheduler(OmR(FO), MC(FO)).advance_step.
+sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />.
+sp.
+rcondt{2} 1; first by auto => />.
+sp.
+if; first by auto => />.
++ match; auto => />; rewrite /weights_exit_frame /weights_frame /wtotal /=; smt().
++ auto => />; rewrite /weights_exit_frame /weights_frame /wtotal /=; smt().
+qed.
+lemma weights_yield (base : blot_state) :
+  phoare [BlotScheduler(OmR(FO), MC(FO)).advance_step :
+    BlotScheduler.s = base /\ base.`mb_pc = 2 ==>
+    BlotScheduler.s = base /\ res = Some (USetW base.`mb_ws)] = 1%r.
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+auto => />; smt().
+qed.
+end section WeightsExecution.

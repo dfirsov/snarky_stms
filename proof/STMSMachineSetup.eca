@@ -1,0 +1,217 @@
+(* Setup and weight selection share one adversary initialization. *)
+require import AllCore List FMap FSet Distr.
+require STMSMachineWeights.
+clone include STMSMachineWeights.
+
+module OrdinarySetup (Sc : STMS.Scheme) = {
+  proc run(p : rpp) : int list = {
+    var qt, snap, w;
+    (qt, snap) <@ OrdinaryXSetup.run(p);
+    GV2.q <- qt.`1;
+    GV.td <- qt.`2;
+    STMS.STMSO.pp <- (p, qt.`1);
+    w <@ OrdinaryWeightsContinue(Sc).run(snap);
+    return w;
+  }
+}.
+module SetupPhase (MA : MSAlg) = {
+  proc run() : int list = {
+    var r, w;
+    r <@ XPhase(MA).setup();
+    w <@ WContinue(MA).run();
+    return w;
+  }
+}.
+
+op setup_weights_frame (s : blot_state) =
+  weights_exit_frame {| s with mb_q = witness; mb_td = witness; mb_xm = witness |}.
+
+module PreparedSetup (Sc : STMS.Scheme) = {
+  proc setw(pms : ms_pp, pvc : vc_pp, k : hk) : int list = {
+    var w;
+    PS.Traced(FO).init();
+    GV.win <- false;
+    STMS.STMSO.ws <- [];
+    STMS.STMSO.nn <- 0;
+    STMS.STMSO.ww <- 0;
+    STMS.STMSO.sk <- empty;
+    STMS.STMSO.vk <- empty;
+    STMS.STMSO.hon <- fset0;
+    STMS.STMSO.cor <- fset0;
+    STMS.STMSO.sgnd <- empty;
+    GV.p <- (pms, k, pvc);
+    w <@ OrdinarySetup(Sc).run(GV.p);
+    return w;
+  }
+}.
+
+section SetupComposition.
+declare module MC <: MS.Scheme {-FO, -PS.Traced, -BlotScheduler,
+  -STMS.STMSO, -GV, -GV2, -Adversary}.
+declare module Sc <: STMS.Scheme.
+
+lemma setup_weights (base : blot_state) (h : rin -> rout) :
+  equiv [OrdinarySetup(Sc).run ~ SetupPhase(MC(FO)).run :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 0 /\ base.`mb_ws = [] /\
+    arg{1} = base.`mb_p /\
+    STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+    STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    GV2.q{1} = BlotScheduler.s{2}.`mb_q /\ GV.td{1} = BlotScheduler.s{2}.`mb_td /\
+    STMS.STMSO.pp{1} = (base.`mb_p, BlotScheduler.s{2}.`mb_q) /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    setup_weights_frame BlotScheduler.s{2} = setup_weights_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+seq 1 1 : ((qt{1}, snap{1}) = r{2} /\
+  r{2} = ((BlotScheduler.s{2}.`mb_q, BlotScheduler.s{2}.`mb_td), BlotScheduler.s{2}.`mb_am) /\
+  p{1} = base.`mb_p /\ base.`mb_ws = [] /\
+  STMS.STMSO.ws{1} = base.`mb_ws /\ STMS.STMSO.nn{1} = base.`mb_nn /\
+  STMS.STMSO.ww{1} = base.`mb_ww /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  BlotScheduler.s{2}.`mb_pc = 1 /\
+  setup_frame BlotScheduler.s{2} = setup_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ call (setup_phase MC base h).
+  auto => />.
+exists* BlotScheduler.s{2}; elim* => current.
+call (weights_continue MC Sc current h).
+auto => />; rewrite /setup_frame /extractor_frame /weights_exit_frame /weights_frame /setup_weights_frame /=; smt().
+qed.
+end section SetupComposition.
+
+section PreparedExecution.
+declare module MC <: MS.Scheme.
+declare module H <: LH.Scheme.
+declare module UO <: UGOracles.
+lemma prepared_setup :
+  equiv [MachineBlot(MC, H, FO, UO).setw ~ PreparedSetup(STMSc(MC,H,MachinePS)).setw :
+    ={arg, FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st} ==>
+    ={res, FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st}].
+proof.
+proc.
+inline OrdinarySetup(STMSc(MC,H,MachinePS)).run OrdinaryXSetup.run
+  OrdinaryWeightsContinue(STMSc(MC,H,MachinePS)).run
+  Adversary(PS.Traced(FO), FwdU(H,FO,UO)).setw
+  AM.Direct(ASetWOracle(PS.Traced(FO))).main WLoop.run.
+inline PS.Traced(FO).init.
+seq 19 22 : (={FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st} /\
+  (s{1}, c{1}, f{1}) = snap1{2}).
++ auto; call (_ : ={FO.h, PS.Traced.tr}); first by sim.
+  auto.
+wp; call (_ : ={glob STMS.STMSO}); first by sim.
+seq 1 1 : (={FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st} /\
+  (s{1}, c{1}, f{1}) = snap1{2}).
++ while (={FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st} /\
+    (s{1}, c{1}, f{1}) = snap1{2}).
+  - rcondt{1} 2; first by move=> &m; call (_ : true); auto => />.
+    inline WQuery.step ASetWOracle(PS.Traced(FO)).get PS.Traced(FO).get FO.get.
+    auto => />; smt().
+  auto => />.
+sp; if; first by auto => />.
++ match; auto => />; smt().
++ auto => />; smt().
+qed.
+end section PreparedExecution.
+
+module ScheduledSetup (MC : MS.Scheme) = {
+  proc setw(pms : ms_pp, pvc : vc_pp, k : hk) : int list = {
+    var w;
+    BlotScheduler.s <- blot_initial (pms, k, pvc);
+    w <@ SetupPhase(MC(FO)).run();
+    return w;
+  }
+}.
+
+section InitializedSetup.
+declare module MC <: MS.Scheme {-FO, -PS.Traced, -BlotScheduler,
+  -STMS.STMSO, -GV, -GV2, -Adversary}.
+declare module Sc <: STMS.Scheme.
+lemma initialized_setup (p : rpp) (h : rin -> rout) :
+  equiv [PreparedSetup(Sc).setw ~ ScheduledSetup(MC).setw :
+    ={arg} /\ arg{1} = (p.`1,p.`3,p.`2) /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    GV.p{1} = p /\ !GV.win{1} /\
+    GV2.q{1} = BlotScheduler.s{2}.`mb_q /\ GV.td{1} = BlotScheduler.s{2}.`mb_td /\
+    STMS.STMSO.pp{1} = (p, BlotScheduler.s{2}.`mb_q) /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    STMS.STMSO.sk{1} = empty /\
+    STMS.STMSO.vk{1} = BlotScheduler.s{2}.`mb_vk /\
+    STMS.STMSO.hon{1} = BlotScheduler.s{2}.`mb_hon /\
+    STMS.STMSO.cor{1} = BlotScheduler.s{2}.`mb_cor /\
+    STMS.STMSO.sgnd{1} = BlotScheduler.s{2}.`mb_sgnd /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    setup_weights_frame BlotScheduler.s{2} = setup_weights_frame (blot_initial p) /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; inline PS.Traced(FO).init.
+call (setup_weights MC Sc (blot_initial p) h).
+auto => />; rewrite /blot_initial /setup_weights_frame /weights_exit_frame /weights_frame /=; smt().
+qed.
+end section InitializedSetup.
+section MachineSetup.
+declare module MC <: MS.Scheme {-FO, -PS.Traced, -BlotScheduler,
+  -STMS.STMSO, -GV, -GV2, -Adversary}.
+declare module H <: LH.Scheme.
+declare module UO <: UGOracles.
+lemma machine_setup (p : rpp) (h : rin -> rout) :
+  equiv [MachineBlot(MC,H,FO,UO).setw ~ ScheduledSetup(MC).setw :
+    ={arg} /\ arg{1} = (p.`1,p.`3,p.`2) /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    GV.p{1} = p /\ !GV.win{1} /\
+    GV2.q{1} = BlotScheduler.s{2}.`mb_q /\ GV.td{1} = BlotScheduler.s{2}.`mb_td /\
+    STMS.STMSO.pp{1} = (p, BlotScheduler.s{2}.`mb_q) /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    STMS.STMSO.sk{1} = empty /\
+    STMS.STMSO.vk{1} = BlotScheduler.s{2}.`mb_vk /\
+    STMS.STMSO.hon{1} = BlotScheduler.s{2}.`mb_hon /\
+    STMS.STMSO.cor{1} = BlotScheduler.s{2}.`mb_cor /\
+    STMS.STMSO.sgnd{1} = BlotScheduler.s{2}.`mb_sgnd /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    setup_weights_frame BlotScheduler.s{2} = setup_weights_frame (blot_initial p) /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+transitivity PreparedSetup(STMSc(MC,H,MachinePS)).setw
+  (={arg, FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st} ==>
+   ={res, FO.h, PS.Traced.tr, glob GV, glob GV2, glob STMS.STMSO, Adversary.st})
+  (={arg} /\ arg{1} = (p.`1,p.`3,p.`2) /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_ws /\
+    GV.p{1} = p /\ !GV.win{1} /\
+    GV2.q{1} = BlotScheduler.s{2}.`mb_q /\ GV.td{1} = BlotScheduler.s{2}.`mb_td /\
+    STMS.STMSO.pp{1} = (p, BlotScheduler.s{2}.`mb_q) /\
+    Adversary.st{1} = BlotScheduler.s{2}.`mb_as /\
+    STMS.STMSO.ws{1} = BlotScheduler.s{2}.`mb_ws /\
+    STMS.STMSO.nn{1} = BlotScheduler.s{2}.`mb_nn /\
+    STMS.STMSO.ww{1} = BlotScheduler.s{2}.`mb_ww /\
+    STMS.STMSO.sk{1} = empty /\
+    STMS.STMSO.vk{1} = BlotScheduler.s{2}.`mb_vk /\
+    STMS.STMSO.hon{1} = BlotScheduler.s{2}.`mb_hon /\
+    STMS.STMSO.cor{1} = BlotScheduler.s{2}.`mb_cor /\
+    STMS.STMSO.sgnd{1} = BlotScheduler.s{2}.`mb_sgnd /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 2 /\
+    setup_weights_frame BlotScheduler.s{2} = setup_weights_frame (blot_initial p) /\
+    FO.h{1} = h /\ FO.h{2} = h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (prepared_setup MC H UO).
++ exact (initialized_setup MC (STMSc(MC,H,MachinePS)) p h).
+qed.
+end section MachineSetup.

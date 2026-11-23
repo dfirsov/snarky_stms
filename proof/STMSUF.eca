@@ -546,8 +546,10 @@ lemma sg_pend_top pvc ws sg ms i0 tp0 vks0 :
           i0 tp0 vks0.
 proof.
 move=> h hak i tp; rewrite /MS.signed_on get_setE.
-case: (enc_top tp = enc_top tp0) => [/enc_top_inj ->> /= | hne /=].
-- by rewrite in_fsetU in_fset1 => -[/h | ->]; [ | right].
+case: (enc_top tp = enc_top tp0) => [he | hne /=].
+- have hv : topic_valid tp0 by have := akey_topic_valid pvc vks0 ws tp0.`1 tp0.`2 hak; smt().
+  have ->> := enc_top_inj tp tp0 hv he.
+  by rewrite /= in_fsetU in_fset1 => -[/h | ->]; [ | right].
 exact: h.
 qed.
 
@@ -941,7 +943,7 @@ module Blot (MSc : MS.Scheme) (H : LH.Scheme) (P : PS.PS) (X : PS.Extractor)
         GV.zo    <@ X(PS.Traced(O)).extract(GV.td, GV2.q, (GV.a, GV.m), GV.tau, PS.Traced.tr);
       }
     }
-    return (GV.m.`1.`2, GV.vks, slots (odflt [] GV.zo));
+    return (GV.m.`1.`2, GV.vks, if GV.win then slots (odflt [] GV.zo) else []);
   }
 }.
 

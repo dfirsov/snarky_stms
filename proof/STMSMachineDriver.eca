@@ -1,0 +1,206 @@
+(* Lifting scheduler progress through the fixing-game driver. *)
+require import AllCore List Distr DInterval.
+require STMSMachineRun.
+clone include STMSMachineRun.
+
+section DriverProgress.
+declare module AL <: FAlgI {-BlotScheduler, -UCore}.
+declare module O <: FOracle {-BlotScheduler, -UCore}.
+declare module HO <: HOr {-BlotScheduler, -UCore}.
+declare module UO <: UOr {-BlotScheduler, -UCore.ph, -UCore.st}.
+
+lemma core_fin_frame (base : blot_state) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).fin :
+    BlotScheduler.s = base ==> BlotScheduler.s = base].
+proof. by proc*; call (_ : true); auto. qed.
+
+lemma core_hv_frame (base : blot_state) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).hv :
+    BlotScheduler.s = base ==> BlotScheduler.s = base].
+proof. by proc*; call (_ : true); auto. qed.
+
+lemma core_complete_active (base : blot_state) (p : int) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).complete :
+    BlotScheduler.s = base /\ UCore.ph = p /\ (p = 0 \/ p = 1) ==>
+    UCore.ph = p /\ run_ready BlotScheduler.s UCore.st /\
+    run_le base BlotScheduler.s /\
+    (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)].
+proof.
+proc; rcondt 1; first by auto => />; smt().
+wp; call (next_run AL O base).
+sp; match.
+- wp; call (core_hv_frame base); auto.
+- wp; sp; if; [call (_ : true) | ]; auto.
+- wp; sp; if; [call (_ : true) | ]; auto.
+- wp; sp; if; [call (_ : true) | ]; auto.
+qed.
+lemma core_peek_run (base : blot_state) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).peek :
+    BlotScheduler.s = base /\ run_ready base UCore.st /\ 0 <= UCore.ph <= 3 ==>
+    run_le base BlotScheduler.s /\ 0 <= UCore.ph <= 3 /\
+    (is_ask res =>
+      ((UCore.ph = 0 \/ UCore.ph = 1) /\ run_waiting BlotScheduler.s.`mb_pc) \/
+      UCore.ph = 2)].
+proof.
+proc.
+seq 1 : (run_le base BlotScheduler.s /\ run_ready BlotScheduler.s UCore.st /\
+         0 <= UCore.ph <= 3 /\ (UCore.ph = 0 => is_uask UCore.st)).
+- if; last by auto => />; smt(run_le_refl).
+  if; last by auto => />; smt(run_le_refl).
+  wp; call (next_run AL O base); auto => />; smt().
+seq 1 : (run_le base BlotScheduler.s /\ run_ready BlotScheduler.s UCore.st /\
+         0 <= UCore.ph <= 3 /\ ((UCore.ph = 0 \/ UCore.ph = 1) => is_uask UCore.st)).
+- by auto => />; smt().
+sp; if.
+- inline UCore(BlotScheduler, O, AL, HO, UO).decl.
+  auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
+seq 1 : (run_le base BlotScheduler.s /\ 2 <= UCore.ph <= 3).
+- if; last by auto => />; smt().
+  seq 2 : (run_le base BlotScheduler.s /\ UCore.ph = 2 /\ d = None).
+  + wp; call (_ : true); auto.
+  inline UCore(BlotScheduler, O, AL, HO, UO).decl.
+  sp; if; first by auto => />; smt().
+  wp; call (_ : true); auto.
+by auto => />; rewrite /is_ask; smt().
+by auto => />; rewrite /is_ask; smt().
+qed.
+
+lemma core_next_active (base : blot_state) (p : int) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).next :
+    BlotScheduler.s = base /\ UCore.ph = p /\ (p = 0 \/ p = 1) ==>
+    run_le base BlotScheduler.s /\ 0 <= UCore.ph <= 3 /\
+    (run_waiting base.`mb_pc => run_lt base BlotScheduler.s) /\
+    (is_ask res =>
+      ((UCore.ph = 0 \/ UCore.ph = 1) /\ run_waiting BlotScheduler.s.`mb_pc) \/
+      UCore.ph = 2)].
+proof.
+proc.
+seq 1 : ((p = 0 \/ p = 1) /\ UCore.ph = p /\ run_ready BlotScheduler.s UCore.st /\
+         run_le base BlotScheduler.s /\
+         (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)).
+- by call (core_complete_active base p); auto.
+exlim BlotScheduler.s => before; call (core_peek_run before).
+auto => />; smt(run_le_trans run_lt_le_trans).
+qed.
+lemma core_peek_stopped (base : blot_state) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).peek :
+    BlotScheduler.s = base /\ UCore.ph = 3 ==>
+    BlotScheduler.s = base /\ UCore.ph = 3 /\ !is_ask res].
+proof.
+proc.
+rcondf 1; first by auto.
+rcondf 1; first by auto.
+rcondf 2; first by auto.
+rcondf 2; first by auto.
+rcondt 2; first by auto.
+by auto.
+qed.
+
+lemma core_next_inactive (base : blot_state) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).next :
+    BlotScheduler.s = base /\ UCore.ph <> 0 /\ UCore.ph <> 1 ==>
+    BlotScheduler.s = base /\ UCore.ph = 3 /\ !is_ask res].
+proof.
+proc; call (core_peek_stopped base).
+inline UCore(BlotScheduler, O, AL, HO, UO).complete.
+rcondf 1; first by auto => />; smt().
+if; [wp; call (core_fin_frame base) | ]; auto.
+qed.
+
+op driver_ready (p : int) (s : blot_state) =
+  ((p = 0 \/ p = 1) /\ run_waiting s.`mb_pc) \/ p = 2.
+
+lemma core_next_run (base : blot_state) (p : int) :
+  hoare [UCore(BlotScheduler, O, AL, HO, UO).next :
+    BlotScheduler.s = base /\ UCore.ph = p ==>
+    run_le base BlotScheduler.s /\
+    (is_ask res => driver_ready UCore.ph BlotScheduler.s) /\
+    (driver_ready p base /\ is_ask res => run_lt base BlotScheduler.s)].
+proof.
+case (p = 0 \/ p = 1) => hp.
+- conseq (core_next_active base p) => />; rewrite /driver_ready; smt().
+- conseq (core_next_inactive base) => />; rewrite /driver_ready; smt(run_le_refl).
+qed.
+
+declare axiom oracle_ll : islossless O.get.
+declare axiom setup_ll : islossless AL.setup.
+declare axiom akey_ll : islossless AL.akey.
+declare axiom asig_ll : islossless AL.asig.
+declare axiom aver_ll : islossless AL.aver.
+declare axiom ver_ll : islossless AL.ver.
+declare axiom hash_ll : islossless HO.h.
+declare axiom gen_ll : islossless UO.gen.
+declare axiom corrupt_ll : islossless UO.corrupt.
+declare axiom reveal_ll : islossless UO.reveal.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll s r : is_lossless (AM.step s r).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll s r : is_lossless (PM.step s r).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll s r : is_lossless (XM.step s r).
+
+lemma driver_scheduler_next_ll : islossless BlotScheduler(O, AL).next.
+proof.
+exact (scheduler_next_ll AL O oracle_ll setup_ll akey_ll asig_ll aver_ll keys_ll
+  astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+
+lemma core_hv_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).hv.
+proof. by proc; sp; if; [wp; call hash_ll | ]; auto. qed.
+
+lemma core_fin_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).fin.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+wp; while true (t - k).
+- move=> z; wp; sp; if; last by auto => />; smt().
+  seq 2 : (k = t - z) => //.
+  + sp; if; [wp; call ver_ll | ]; auto => />; smt().
+  sp; if; [wp; call core_hv_ll | ]; auto => />; smt().
+  hoare; sp; if; [call (_ : true) | ]; auto => />; smt().
+by auto => />; smt().
+qed.
+
+lemma core_fq_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).fq.
+proof. by proc; islossless; exact ver_ll. qed.
+
+lemma core_peek_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).peek.
+proof.
+proc.
+seq 1 : true => //.
+- if; last by auto.
+  if; [wp; call driver_scheduler_next_ll | ]; auto.
+seq 1 : true => //; first by auto.
+sp; if.
+- by inline UCore(BlotScheduler, O, AL, HO, UO).decl; auto.
+seq 1 : true => //; last by auto.
+if; last by auto.
+seq 2 : true => //; first by wp; call core_fq_ll; auto.
+inline UCore(BlotScheduler, O, AL, HO, UO).decl.
+sp; if; first by auto.
+by wp; call core_fin_ll; auto.
+qed.
+
+lemma core_complete_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).complete.
+proof.
+proc; if.
+- wp; call driver_scheduler_next_ll; sp; match.
+  + by wp; call core_hv_ll; auto.
+  + by wp; sp; if; [call gen_ll | ]; auto.
+  + by wp; sp; if; [call corrupt_ll | ]; auto.
+  + by wp; sp; if; [call reveal_ll | ]; auto.
+by if; [wp; call core_fin_ll | ]; auto.
+qed.
+
+lemma core_next_ll : islossless UCore(BlotScheduler, O, AL, HO, UO).next.
+proof. by proc; call core_peek_ll; call core_complete_ll; auto. qed.
+
+lemma core_next_total (base : blot_state) (p : int) :
+  phoare [UCore(BlotScheduler, O, AL, HO, UO).next :
+    BlotScheduler.s = base /\ UCore.ph = p ==>
+    run_le base BlotScheduler.s /\
+    (is_ask res => driver_ready UCore.ph BlotScheduler.s) /\
+    (driver_ready p base /\ is_ask res => run_lt base BlotScheduler.s)] = 1%r.
+proof. by conseq core_next_ll (core_next_run base p). qed.
+end section DriverProgress.

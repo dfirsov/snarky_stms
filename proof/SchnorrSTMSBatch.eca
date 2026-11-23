@@ -1,0 +1,248 @@
+(* Refinement of the scheduler's batched interface. *)
+require import AllCore List Distr.
+require SchnorrSTMSUnGrind.
+clone include SchnorrSTMSUnGrind.
+
+op hash_pending_output (q:T.rin) : T.ustep =
+  with q = T.HQ a => T.UAsk (T.UQH a)
+  with q = T.OQ _ => T.UForge (witness,[],[]).
+
+op pending_output (s:T.blot_state) : T.ustep =
+  if s.`mb_pc=2 then T.USetW s.`mb_ws else
+  if s.`mb_pc=6 then T.UForge (s.`mb_output.`3.`1.`2,s.`mb_output.`1,T.slots (odflt [] s.`mb_z)) else
+  if s.`mb_pc=20 then T.UAsk (T.UQGen s.`mb_i) else
+  if s.`mb_pc=21 then T.UAsk (T.UQCor s.`mb_i) else
+  if s.`mb_pc=31 then T.UAsk (T.UQRev (s.`mb_i,T.enc_top s.`mb_m.`1)) else
+  if s.`mb_pc=33 then T.UAsk (T.UQRev (s.`mb_i,T.enc_full s.`mb_m)) else
+  if s.`mb_pc=10 \/ s.`mb_pc=11 \/ s.`mb_pc=13 \/ s.`mb_pc=14 \/
+     s.`mb_pc=15 \/ s.`mb_pc=32 \/ s.`mb_pc=42 then
+    hash_pending_output s.`mb_query
+  else T.UForge (witness,[],[]).
+
+lemma pending_step (base:T.blot_state) :
+  phoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s=base /\ T.scheduler_phase base.`mb_pc=5 ==>
+    T.BlotScheduler.s=base /\ res=Some (pending_output base)] = 1%r.
+proof.
+proc; sp.
+do 7! (rcondf 1; first by auto => />; rewrite /T.scheduler_phase; smt()).
+auto => />; rewrite /pending_output /hash_pending_output /T.scheduler_phase; smt().
+qed.
+
+lemma pending_step_hoare (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s=base /\ T.scheduler_phase base.`mb_pc=5 ==>
+    T.BlotScheduler.s=base /\ res=Some (pending_output base)].
+proof. by conseq (pending_step base). qed.
+
+lemma pending_advance (base:T.blot_state) :
+  phoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    T.BlotScheduler.s=base /\ T.scheduler_phase base.`mb_pc=5 ==>
+    T.BlotScheduler.s=base /\ res=pending_output base] = 1%r.
+proof.
+proc; unroll 2; rcondt 2; first by auto.
+rcondf 3; first by call (pending_step_hoare base); auto.
+call (pending_step base); auto.
+qed.
+
+module SchedulerService = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run(q:T.uq) : unit = {
+    var r,y,v,sk,ss;
+    r <- T.URGo;
+    match q with
+    | T.UQH a => { y <@ T.FO.get(T.HQ a); r <- T.URH (T.ofHR y); }
+    | T.UQGen i => { v <@ T.UGO(Schnorr,T.FO).gen(i); r <- T.URGen v; }
+    | T.UQCor i => { sk <@ T.UGO(Schnorr,T.FO).corrupt(i); r <- T.URCor sk; }
+    | T.UQRev p => { ss <@ T.UGO(Schnorr,T.FO).reveal(p.`1,p.`2); r <- T.URRev ss; }
+    end;
+    B.resume(r);
+  }
+}.
+module SchedulerMicro = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var out;
+    out <@ B.advance_step();
+    if (out<>None /\ T.is_uask (oget out)) {
+      SchedulerService.run(T.uask_of (oget out));
+    }
+  }
+}.
+module SchedulerPending = {
+  proc run() : unit = {
+    SchedulerService.run(T.uask_of (pending_output T.BlotScheduler.s));
+  }
+}.
+
+lemma micro_pending (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerPending.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    T.scheduler_phase base.`mb_pc=5 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; rcondt{1} 2; first by move=> &m; call (pending_step_hoare base); auto.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+call{1} (pending_step base); auto => />.
+qed.
+
+module SchedulerNext = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.ustep = {
+    var out;
+    SchedulerService.run(T.uask_of (pending_output B.s));
+    out <@ B.advance();
+    return out;
+  }
+}.
+
+lemma drive_step1_pending :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step1 ~ SchedulerNext.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.Drive.s{1}=pending_output T.BlotScheduler.s{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=res{2}].
+proof.
+proc; inline SchedulerService.run T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).next.
+wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+sp; match; auto => />; sim;
+  (call (_ : ={T.FO.h,glob T.UGO}); [by sim | auto => />; smt()]).
+qed.
+
+lemma advance_step_output :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step : true ==>
+    res<>None => T.scheduler_phase T.BlotScheduler.s.`mb_pc=5 /\
+      res=Some (pending_output T.BlotScheduler.s)].
+proof.
+proc; sp.
+do 7! (if; first by conseq (_ : true ==> true); auto).
+auto => />; rewrite /pending_output /T.scheduler_phase; smt().
+qed.
+
+lemma advance_output :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance : true ==>
+    T.scheduler_phase T.BlotScheduler.s.`mb_pc=5 /\
+    res=pending_output T.BlotScheduler.s].
+proof.
+proc; while (r<>None => T.scheduler_phase T.BlotScheduler.s.`mb_pc=5 /\
+  r=Some (pending_output T.BlotScheduler.s)).
++ call advance_step_output; auto.
+auto => />; smt().
+qed.
+
+lemma scheduler_next_output :
+  hoare [SchedulerNext.run : true ==>
+    T.scheduler_phase T.BlotScheduler.s.`mb_pc=5 /\
+    res=pending_output T.BlotScheduler.s].
+proof.
+proc; call advance_output; call (_ : true); auto.
+qed.
+
+lemma drive_step1_pending_full :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step1 ~ SchedulerNext.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.Drive.s{1}=pending_output T.BlotScheduler.s{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=res{2} /\
+    T.scheduler_phase T.BlotScheduler.s{2}.`mb_pc=5 /\
+    res{2}=pending_output T.BlotScheduler.s{2}].
+proof. by conseq drive_step1_pending _ scheduler_next_output. qed.
+
+module SchedulerBatchedForge = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <- pending_output B.s;
+    while (T.is_uask out) { out <@ SchedulerNext.run(); }
+    return if T.is_forge out then T.forge_of out else (witness,[],[]);
+  }
+}.
+
+lemma drive_forge_batched :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).forge ~ SchedulerBatchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.Drive.s{1}=pending_output T.BlotScheduler.s{1} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  T.Drive.s{1}=out{2} /\ out{2}=pending_output T.BlotScheduler.s{2}).
++ call drive_step1_pending_full; auto => />.
+auto => />.
+qed.
+
+lemma scheduler_init_output :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init : true ==>
+    res=pending_output T.BlotScheduler.s].
+proof. proc; call advance_output; auto. qed.
+
+lemma scheduler_next_output_direct :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).next : true ==>
+    res=pending_output T.BlotScheduler.s].
+proof. proc; call advance_output; call (_ : true); auto. qed.
+
+lemma drive_step0_output :
+  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step0 : true ==>
+    T.Drive.s=pending_output T.BlotScheduler.s].
+proof.
+proc; call scheduler_next_output_direct.
+conseq (_ : true ==> true); auto.
+qed.
+
+lemma drive_tr_output :
+  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr :
+    T.Drive.s=pending_output T.BlotScheduler.s ==>
+    T.Drive.s=pending_output T.BlotScheduler.s].
+proof.
+proc; if; last by auto.
+if; last by auto.
+call scheduler_next_output_direct; auto.
+qed.
+
+lemma drive_setw_output :
+  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw : true ==>
+    T.Drive.s=pending_output T.BlotScheduler.s].
+proof.
+proc; while (T.Drive.s=pending_output T.BlotScheduler.s).
++ call drive_tr_output; call drive_step0_output; auto.
+call drive_tr_output; wp; call scheduler_init_output; auto.
+qed.
+
+(* Proof-only adapter for the concrete fixed-oracle experiment. *)
+module BatchedBlot (RO:T.MS.Oracle) (O:T.UGOracles) = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,RO,O)
+  proc setw = D.setw
+  proc forge = SchedulerBatchedForge.run
+}.
+
+lemma drive_setw_coupled :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw ~
+         T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw :
+    ={arg,T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s} ==>
+    ={res,T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s} /\
+    T.Drive.s{1}=pending_output T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={arg,T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s} ==>
+  ={res,T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s}) drive_setw_output _ => //.
+by sim.
+qed.
+
+lemma drive_ungrind_batched :
+  equiv [T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main ~
+         T.UnGrind(Schnorr,Hash,T.FO,BatchedBlot).main :
+    ={T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s} ==> ={res}].
+proof.
+proc.
+seq 14 14 : (={b,w,T.FO.h,glob T.UGO,glob T.Drive,T.BlotScheduler.s} /\
+  T.Drive.s{1}=pending_output T.BlotScheduler.s{1}).
++ call drive_setw_coupled.
+  inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen; auto => />.
+if; first by auto => />.
++ seq 4 4 : (={u,vks,sl,b,T.FO.h,glob T.UGO,T.BlotScheduler.s}).
+  - call drive_forge_batched; auto => />.
+  sim.
++ auto.
+qed.
+
+lemma drive_ungrind_batched_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,BatchedBlot).main() @ &m : res].
+proof. by byequiv drive_ungrind_batched. qed.

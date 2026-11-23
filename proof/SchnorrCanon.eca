@@ -1,0 +1,243 @@
+(* Projection canonicity for compact Schnorr, including adversarial keys.
+   [lem:ms-projection-canonicity] (ii).  The canonical value is an
+   analysis-only function: no reduction computes the discrete logarithm.
+   This file uses the lazy Schnorr oracle; the STMS oracle bridge is a
+   separate obligation. *)
+require import AllCore List FMap Distr FelTactic.
+require import StdOrder StdBigop.
+import RealOrder Bigreal.
+require SchnorrROM.
+
+clone include SchnorrROM.
+import G GP FD GP.ZModE.
+
+op canonical (tab : (in_t, out_t) fmap) (p : pp) (v : group) (m : msg) =
+  enc (ofR1 (oget tab.[Q1 p.`1 m]) ^ loge v).
+
+module type Adv_Canon (O : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : (group * msg * sig) list
+}.
+
+module Canon (A : Adv_Canon) = {
+  proc main() : bool = {
+    var l, i, tr, ok, b;
+    b <- false;
+    SRO.init();
+    MS.MSO(Schnorr, SRO).init();
+    l <@ A(SRO, MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    if (1 <= size l /\ all (fun (tr : group * msg * sig) => msp_dom tr.`2) l) {
+      i <- 0;
+      while (i < size l) {
+        tr <- nth witness l i;
+        ok <@ Schnorr(SRO).ver(MS.MSO.pp, tr.`1, tr.`2, tr.`3);
+        b <- b \/ (ok /\ enc tr.`3.`1 <> canonical SRO.m MS.MSO.pp tr.`1 tr.`2);
+        i <- i + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+(* Oracle-only form of the finalizer.  Its canonical H_1 read follows
+   successful verification, so that read is already in the table. *)
+module CanonOracle (O : MS.Oracle_i) (A : Adv_Canon) = {
+  proc main() : bool = {
+    var l, i, tr, ok, b, h;
+    b <- false;
+    O.init();
+    MS.MSO(Schnorr, O).init();
+    l <@ A(O, MS.MSO(Schnorr, O)).run(MS.MSO.pp);
+    if (1 <= size l /\ all (fun (tr : group * msg * sig) => msp_dom tr.`2) l) {
+      i <- 0;
+      while (i < size l) {
+        tr <- nth witness l i;
+        ok <@ Schnorr(O).ver(MS.MSO.pp, tr.`1, tr.`2, tr.`3);
+        if (ok) {
+          h <@ Schnorr(O).h1(MS.MSO.pp.`1, tr.`2);
+          b <- b \/ enc tr.`3.`1 <> enc (h ^ loge tr.`1);
+        }
+        i <- i + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+lemma ver_known p0 v0 m0 s0 :
+  hoare [Schnorr(SRO).ver : arg = (p0, v0, m0, s0)
+    ==> res => Q1 p0.`1 m0 \in SRO.m].
+proof.
+proc; inline *; sp; if; last by auto.
+seq 4 : (Q1 p0.`1 m0 \in SRO.m).
+- by sp; if; auto => />; smt(mem_set).
+by sp; if; auto => />; smt(mem_set).
+qed.
+
+lemma h1_known k0 m0 tab :
+  phoare [Schnorr(SRO).h1 : arg = (k0, m0) /\ SRO.m = tab /\ Q1 k0 m0 \in tab
+    ==> SRO.m = tab /\ res = ofR1 (oget tab.[Q1 k0 m0])] = 1%r.
+proof. by proc; inline *; rcondf 2; auto. qed.
+
+lemma ver_self_known p0 v0 m0 s0 :
+  equiv [Schnorr(SRO).ver ~ Schnorr(SRO).ver :
+    ={arg, SRO.m} /\ arg{2} = (p0, v0, m0, s0)
+    ==> ={res, SRO.m} /\ (res{2} => Q1 p0.`1 m0 \in SRO.m{2})].
+proof.
+conseq (_ : ={arg, SRO.m} ==> ={res, SRO.m}) _ (ver_known p0 v0 m0 s0) => //.
+by sim.
+qed.
+
+section OracleFinalizer.
+declare module A <: Adv_Canon {-SRO, -MS.MSO}.
+
+lemma canon_oracle : equiv [Canon(A).main ~ CanonOracle(SRO, A).main :
+  ={glob A} ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={glob A, b, l, SRO.m, glob MS.MSO}); 1: by sim.
+if => //.
+while (={b, i, l, SRO.m, glob MS.MSO}).
+- wp.
+  seq 1 1 : (={b, i, l, tr, SRO.m, glob MS.MSO}); 1: by auto.
+  seq 1 1 : (={b, i, l, tr, ok, SRO.m, glob MS.MSO}
+       /\ (ok{2} => Q1 MS.MSO.pp{2}.`1 tr{2}.`2 \in SRO.m{2})).
+  + by ecall (ver_self_known MS.MSO.pp{2} tr{2}.`1 tr{2}.`2 tr{2}.`3); auto.
+  if{2}.
+  + wp; ecall{2} (h1_known MS.MSO.pp{2}.`1 tr{2}.`2 SRO.m{2}).
+    by auto => />.
+  by auto => /> /#.
+by auto.
+qed.
+end section OracleFinalizer.
+
+op kout : int.
+
+section Canonicity.
+declare module A <: Adv_Canon {-SRO, -BadRO, -Cnt, -MS.MSO}.
+declare axiom ge0_qchal : 0 <= qchal.
+declare axiom ge0_kout : 0 <= kout.
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+declare axiom A_kout (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  hoare [A(O, Go).run : true ==> size res <= kout].
+
+local module G1 = {
+  proc main() : bool = {
+    var l, i, tr, ok, b;
+    b <- false;
+    SRO.init();
+    BadRO.bad <- false;
+    Cnt.c <- 0;
+    MS.MSO(Schnorr, SRO).init();
+    l <@ A(Cnt(BadRO), MS.MSO(Schnorr, SRO)).run(MS.MSO.pp);
+    if (1 <= size l /\ all (fun (tr : group * msg * sig) => msp_dom tr.`2) l) {
+      i <- 0;
+      while (i < size l) {
+        tr <- nth witness l i;
+        ok <@ Schnorr(Cnt(BadRO)).ver(MS.MSO.pp, tr.`1, tr.`2, tr.`3);
+        b <- b \/ (ok /\ enc tr.`3.`1 <> canonical SRO.m MS.MSO.pp tr.`1 tr.`2);
+        i <- i + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+local lemma canon_g1 :
+  equiv [Canon(A).main ~ G1.main : ={glob A} ==> ={res}].
+proof.
+proc.
+seq 3 5 : (={glob A, b, SRO.m, glob MS.MSO}).
+- by inline *; auto.
+seq 1 1 : (={b, SRO.m, glob MS.MSO, l}).
+- call (_ : ={SRO.m, glob MS.MSO}); 1..3: by sim.
+  + by conseq get_eq.
+  by auto.
+if => //; wp.
+while (={b, i, l, SRO.m, glob MS.MSO}).
+- by wp; call ver_eq; auto.
+by auto.
+qed.
+
+local lemma g1_bad : hoare [G1.main : true ==> res => BadRO.bad].
+proof.
+proc.
+seq 5 : (inv_bad SRO.m BadRO.bad /\ !b).
+- by inline *; auto => />; smt(mem_empty).
+seq 1 : (inv_bad SRO.m BadRO.bad /\ !b).
+- call (_ : inv_bad SRO.m BadRO.bad).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; sp; if; [wp; call sig_inv; auto | auto].
+  + by exlim x, SRO.m, BadRO.bad => x0 m0 b0; conseq (get_inv x0 m0 b0).
+  by auto.
+if; last by auto.
+while (inv_bad SRO.m BadRO.bad /\ (b => BadRO.bad)).
+- wp; sp; ecall (ver_bad MS.MSO.pp tr.`1 tr.`2 tr.`3 SRO.m BadRO.bad).
+  auto => /> &hr hi hb hlt ok bad tab hi' mono hbad hv.
+  rewrite /canonical => hwin.
+  case: hwin => [/hb /hbad // | [hok hne]].
+  have [_ hf] := hv hok.
+  apply hf; rewrite /cpfalse /verT /=.
+  by apply/negP => he; apply hne; rewrite he.
+by auto.
+qed.
+
+local lemma g1_cnt : hoare [G1.main : true ==> Cnt.c <= qchal + kout].
+proof.
+proc.
+seq 5 : (Cnt.c = 0); 1: by inline *; auto.
+seq 1 : (Cnt.c <= qchal /\ size l <= kout).
+- call (_ : Cnt.c = 0 ==> Cnt.c <= qchal /\ size res <= kout).
+  + by conseq (A_qchal BadRO (MS.MSO(Schnorr, SRO)))
+      (A_kout (Cnt(BadRO)) (MS.MSO(Schnorr, SRO))).
+  by auto.
+if; last by auto => />; smt(ge0_kout).
+while (0 <= i <= size l /\ size l <= kout /\ Cnt.c <= qchal + i).
+- wp; exlim Cnt.c => cc; call (ver_cnt cc); auto => /> /#.
+by auto => />; smt(size_ge0).
+qed.
+
+local lemma g1_fel &m :
+  Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c <= qchal + kout]
+  <= (qchal + kout)%r * (1%r / order%r).
+proof.
+fel 5 Cnt.c (fun _ => 1%r / order%r) (qchal + kout) BadRO.bad
+  [Cnt(BadRO).get : (isQ2 x)] => //.
+- rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qchal ge0_kout).
+- by inline *; auto.
+- proc; inline BadRO.get; rcondt 1; 1: by auto.
+  sp; if; last by hoare; auto => />; smt(gt0_order).
+  wp; rnd (badq x0); auto => /> &hr *; have := badq_pr x{hr}; smt().
+- by move=> c; proc; inline *; rcondt 1; [auto | sp; if; auto => /> /#].
+move=> b c; proc; inline *; rcondf 1; 1: by auto.
+by sp; if; auto => />; smt(badq_Q1).
+qed.
+
+local lemma g1_post :
+  hoare [G1.main : true ==> (res => BadRO.bad) /\ Cnt.c <= qchal + kout].
+proof. by conseq g1_bad g1_cnt. qed.
+
+lemma schnorr_proj_canon &m :
+  Pr[Canon(A).main() @ &m : res] <= (qchal + kout)%r / order%r.
+proof.
+have -> : Pr[Canon(A).main() @ &m : res] = Pr[G1.main() @ &m : res].
+- by byequiv canon_g1.
+have h : Pr[G1.main() @ &m : res]
+         <= Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c <= qchal + kout].
+- byequiv (_ : ={glob A} ==> ={res, BadRO.bad, Cnt.c}
+      /\ (res{1} => BadRO.bad{1}) /\ Cnt.c{1} <= qchal + kout) => //; 2: smt().
+  conseq (_ : ={glob A} ==> ={res, BadRO.bad, Cnt.c}) g1_post _ => //.
+  by proc; sim.
+apply (ler_trans _ _ _ h); apply (ler_trans _ _ _ (g1_fel &m)).
+by rewrite RField.mul1r.
+qed.
+
+lemma schnorr_proj_canon_oracle &m :
+  Pr[CanonOracle(SRO, A).main() @ &m : res] <= (qchal + kout)%r / order%r.
+proof.
+have <- : Pr[Canon(A).main() @ &m : res]
+  = Pr[CanonOracle(SRO, A).main() @ &m : res] by byequiv (canon_oracle A).
+exact: schnorr_proj_canon.
+qed.
+end section Canonicity.

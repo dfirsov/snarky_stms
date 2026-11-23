@@ -43,11 +43,14 @@ e6d7938 (2026-11-20); the remaining differences are listed under
   stated on Game UnGrind itself. Both are mechanized for the commitment
   `Com = STMS.AKey` and for adversaries that are stoppable machines run by
   `Drive`.
-- **Not mechanized as one statement:** the end-to-end α-UF-CMA bound in
-  the ROM, i.e. part (iii) with its UnGrind term bounded by
-  [thm:lottery-ro-bounds]. The UnGrind adversary of part (iii) (`Blot`)
-  is not a stoppable machine. See "Modelling conventions" in
-  [`HYPOTHESES.md`](HYPOTHESES.md).
+- **End-to-end Schnorr composition:** `SchnorrSTMSFinal.schnorr_end_to_end_vc_ddh_security`
+  combines the original STMS game, its concrete scheduler execution, lottery
+  security, and all three Schnorr component bounds. It derives the exact
+  reduction query counts and termination from explicit local kernel contracts.
+  The resulting bound uses PS extraction, VC binding, DDH, and the lottery
+  tail. Its scope is ordinary runners of explicit resumable models; VC and PS
+  remain abstract. See [`COMPOSITION.md`](COMPOSITION.md) for the formula,
+  hypotheses, and validation status.
 - **Commitments in the lottery** ([app:lottery-games]): the aggregate key as a
   commitment is binding from AVK-CR and VC position binding ([lem:akey-commitment]),
   and commitment fixing follows from binding by rewinding,
@@ -74,6 +77,97 @@ e6d7938 (2026-11-20); the remaining differences are listed under
 | `proof/SchnorrROM.eca` | [thm:schnorr-ms-security] (iii)–(vii) | H_1, H_2 as a lazily sampled random oracle (`SRO`; H_1 uniform on G \ {1}, H_2 uniform on Z_q); Chaum–Pedersen uniqueness (`cp_unique`: a false statement has at most one accepting challenge); projection uniqueness `Adv^Proj-Unique <= (Q_chal + 2)/q` (`schnorr_proj_unique`); individual unforgeability under DDH, `Adv^Indv-UF <= (Q_chal + 1 + Q_sign (Q_chal + Q_sign))/q + Q_gen (Adv^DDH + (Q_chal + 2)/q)` (`schnorr_indv_uf`); projection unforgeability `Adv^Proj-UF <= Adv^Indv-UF(A) + Adv^Proj-Unique(C_uniq)` ([lem:ms-projection-security] (i), `schnorr_proj_uf_red`) and with both bounds substituted (`schnorr_proj_uf`); aggregate unforgeability with the bound of (iii), via a reduction to Indv-UF that selects the constituent and PROM's `RO_LRO` (`schnorr_agg_uf_red`, `schnorr_agg_uf`); projection unpredictability under DDH, `Adv^Proj-Pred <= Q_sign (Q_chal + Q_sign)/q + Q_gen (Adv^DDH + 3/q)` (`schnorr_proj_pred`) |
 | `proof/FixMath.ec` | [lem:fixing-from-binding] | probability facts of that proof: a most likely opening exists, b² ≤ d, Jensen, Cauchy–Schwarz |
 | `proof/Consistency.ec` | — | a model of all global axioms: `LotteryBounds` (the top of the STMS chain) and `SchnorrMS` cloned with concrete parameters, every axiom proved |
+| `proof/SchnorrCanon.eca` | [lem:ms-projection-canonicity] (ii) | Schnorr canonicity for lists of adversarial keys, bound `(Q_chal + k)/q`; equivalence with an oracle-only finalizer |
+| `proof/SchnorrOracle.eca` | composition support | Whole-experiment finite eager/lazy oracle equivalence; aggregate-unforgeability, projection-prediction, and canonicity bounds for `Fixed` |
+| `proof/Resumable.ec` | composition support | Explicit-state bounded execution, exact snapshots, ordinary/resumable execution equivalence, and termination including resumed execution |
+| `proof/STMSMachines.eca` | composition support | Typed ordinary runners for explicit-state adversary, PS, and extractor models; `MachineBlot` instantiation and termination lemmas; no `Blot`/`Drive` equivalence yet |
+| `proof/STMSMachineBridge.eca` | composition support | Concrete nested scheduler, kernel refinements and rewindability; lottery-reduction oracle forwarding; full Schnorr execution equivalence proved in SchnorrSTMSExecution |
+| `proof/STMSMachineSigning.eca` | composition support | Signing-slot and complete signing-row refinements, with registry and trace preservation |
+| `proof/STMSMachineRelation.eca` | composition support | Complete raw-oracle relation-evaluation refinement |
+| `proof/STMSMachineTermination.eca` | composition support | Inactive driver phases halt; signing-row and relation-evaluation termination |
+| `proof/STMSMachineScheduler.eca` | composition support | Phase/rank progress and all-memory termination of scheduler `advance`, `init`, and `next` |
+| `proof/STMSMachineRun.eca` | composition support | Global progress across scheduler suspensions and responses |
+| `proof/STMSMachineDriver.eca` | composition support | Driver progress and losslessness, including the weight handshake and finalizer |
+| `proof/STMSMachineFixing.eca` | composition support | All-memory termination of the actual fixing-game loop, supplying the scheduler's `As_ll` premise |
+| `proof/STMSMachineExecution.eca` | composition support | Exact extractor-kernel execution equivalence with the scheduler's raw-query/resumption helpers, including traces and fuel exhaustion |
+| `proof/STMSMachineExtractor.eca` | composition support | Extractor phases through actual scheduler control steps, setup-to-adversary initialization, extraction result decoding, and emitted requests/output |
+| `proof/STMSMachineWeights.eca` | composition support | Weight-selection queries, complete kernel execution, weight validation, adversary/registry state correspondence, and emitted weights |
+| `proof/STMSMachineSetup.eca` | composition support | Original `MachineBlot.setw` equivalent to initialized scheduler setup and weight selection with one adversary initialization |
+| `proof/STMSMachineForge.eca` | composition support | Forge-stage key-generation and corruption requests through actual scheduler control steps, including registry and continuation frames |
+| `proof/STMSMachineSigningFixed.eca` | composition support | Signing-row refinement with a shared fixed oracle, including continuation frames and concrete Schnorr applicability |
+| `proof/STMSMachineForgeStep.eca` | composition support | All adversary request types, complete forge kernel loop, initialization, and equivalence with the ordinary runner |
+| `proof/STMSMachineFinalize.eca` | composition support | Actual forge/verification exits and extraction from the existing initialized snapshot |
+| `proof/SchnorrSTMSVerify.eca` | composition support | Concrete verification, relation queries, extraction, and final submission |
+| `proof/SchnorrSTMSCompose.eca` | composition support | Original `MachineBlot.forge` equivalent to the complete phase runner |
+| `proof/SchnorrSTMSUnGrind.eca` | composition support | Complete original UnGrind game equivalent to the proof-only phase adapter; full Drive bridge proved in SchnorrSTMSExecution |
+| `proof/SchnorrSTMSTermination.eca` | composition support | Concrete Schnorr fixing-loop termination from kernel and key-sampling losslessness |
+| `proof/SchnorrSTMSBatch.eca` | composition support | Exact pending outputs, batched output invariant, request servicing, and `Drive.forge` refinement to the batched runner |
+| `proof/SchnorrSTMSFlat.eca` | composition support | Asynchronous proof flattening batched scheduler loops into individual steps, preserving request order and final output |
+| `proof/SchnorrSTMSRotation.eca` | composition support | Loop rotation placing request servicing after each individual step, proved equivalent to the actual batched runner |
+| `proof/SchnorrSTMSMicro.eca` | composition support | Raw, generation, and corruption phase handlers equivalent to individual scheduler steps, including suspended responses and exact transition-budget consumption |
+| `proof/SchnorrSTMSMicroSign.eca` | composition support | Complete signing request refinement to scheduler steps, including rejected requests, all row slots, trace preservation, and signing entry/exit |
+| `proof/SchnorrSTMSMicroForge.eca` | composition support | Complete adversary phase through scheduler steps, preserving registry/oracle state and consuming one adversary transition per request |
+| `proof/SchnorrSTMSMicroRelation.eca` | composition support | Complete verification relation-evaluation request through scheduler steps, including the slot loop, suspended hashes, and return to the verification kernel |
+| `proof/SchnorrSTMSMicroVerify.eca` | composition support | Complete verification phase through scheduler steps, covering raw queries, setup, relation evaluation, and exact verification transition-budget consumption |
+| `proof/SchnorrSTMSMicroExtract.eca` | composition support | Extractor loops for setup and final extraction through scheduler steps, preserving state and exact extractor budget consumption |
+| `proof/SchnorrSTMSMicroCompose.eca` | composition support | Original MachineBlot forging equivalent to composed scheduler-step phases through verification and extraction |
+| `proof/SchnorrSTMSStateLoop.eca` | composition support | State-based stopping loop equivalent to flat and batched scheduler execution, preserving decoded forgery output from pending states |
+| `proof/SchnorrSTMSMicroProgress.eca` | composition support | Signing-step frame and progress facts transported through checked refinements, for flattening structured phase loops |
+| `proof/SchnorrSTMSSigningLoop.eca` | composition support | Checked flattening of signing slots and the complete signing row, with asynchronous coupling by slot-index increments |
+| `proof/SchnorrSTMSSigningRequestLoop.eca` | composition support | Every adversary request equivalent to a flat step loop ending on return to the adversary kernel, including exact budget consumption |
+| `proof/SchnorrSTMSForgeLoop.eca` | composition support | Complete adversary phase equivalent to one flat scheduler-step loop, grouped by exact adversary transition-budget decrements |
+| `proof/SchnorrSTMSRelationLoop.eca` | composition support | Relation-slot loop equivalent to individual scheduler steps, grouped by completed slot indices |
+| `proof/SchnorrSTMSRelationRequestLoop.eca` | composition support | Complete relation evaluation equivalent to a flat scheduler loop returning to the verifier kernel |
+| `proof/SchnorrSTMSVerificationRequestLoop.eca` | composition support | Every verifier request equivalent to a flat scheduler loop with exact transition-budget consumption |
+| `proof/SchnorrSTMSVerificationLoop.eca` | composition support | Complete verifier phase equivalent to one flat scheduler-step loop, grouped by verifier budget decrements |
+| `proof/SchnorrSTMSExtractorLoop.eca` | composition support | Final extractor phase equivalent to one flat scheduler-step loop |
+| `proof/SchnorrSTMSPhaseExit.eca` | composition support | Checked terminal states and final-output initialization at each forging-phase boundary |
+| `proof/SchnorrSTMSPhaseState.eca` | composition support | Flat phase bodies and complete final extraction equivalent to the scheduler stopping loop |
+| `proof/SchnorrSTMSPhaseJoin.eca` | composition support | All forging phases joined into the scheduler stopping loop, preserving the final submission |
+| `proof/SchnorrSTMSStateForge.eca` | composition support | Original Schnorr forging execution equivalent to the resumed flat scheduler, preserving the submission and trace |
+| `proof/SchnorrSTMSSetupLoops.eca` | composition support | Setup extractor loop flattened and weight-selection scheduler progress checked |
+| `proof/SchnorrSTMSWeightsLoop.eca` | composition support | Complete weight-selection phase equivalent to a flat scheduler loop with exact transition-budget consumption |
+| `proof/SchnorrSTMSSetupState.eca` | composition support | Setup phase transitions and weight-selection continuation connected to the scheduler stopping loop |
+| `proof/SchnorrSTMSSetupJoin.eca` | composition support | Complete scheduled setup equivalent to initialization followed by the flat scheduler, ending at weight output |
+| `proof/SchnorrSTMSSetupSafety.eca` | composition support | Setup execution preserves its phase states and exposes only raw hash requests before weight output |
+| `proof/SchnorrSTMSDriveRotation.eca` | composition support | Driver setup-loop transition moved to its end by checked loop reordering |
+| `proof/SchnorrSTMSDriveSetup.eca` | composition support | Driver setup requests matched to scheduler batches, with its weight transition delayed to the end |
+| `proof/SchnorrSTMSSetupBatches.eca` | composition support | Driver setup batches and ordinary scheduled setup agree through the weight-output boundary |
+| `proof/SchnorrSTMSDriveModel.eca` | composition support | Actual driver setup equivalent to scheduled setup followed by the eager driver transition |
+| `proof/SchnorrSTMSPrefetch.eca` | composition support | Original forging execution equivalent to explicit resume/prefetch followed by the batched forging loop |
+| `proof/SchnorrSTMSGameAdapters.eca` | composition support | Whole-game equivalences exposing the same prefetch boundary on the original and driver sides |
+| `proof/SchnorrSTMSEagerBoundary.eca` | composition support | Eager prefetch commutes with weight installation; whole games on both sides of the boundary are equivalent |
+| `proof/SchnorrSTMSExecution.eca` | composition support | Exact success-probability equality between the original Schnorr MachineBlot game and the scheduler-driven game |
+| `proof/SchnorrSTMSModular.eca` | composition support | Concrete modular security inequality with the checked driver game, derived runner termination, and zero Schnorr batch error |
+| `proof/SchnorrSTMSRegistryBound.eca` | composition support | Driven UnGrind registry size bounded by the configured maximum through checked weight validation |
+| `proof/SchnorrSTMSBudget.eca` | composition support | Local kernel caps preserved through scheduler execution, with a bounded decreasing potential |
+| `proof/SchnorrSTMSQueryBound.eca` | composition support | Complete driven lottery-game query count derived from local kernel caps, including the finalizer |
+| `proof/SchnorrSTMSLottery.eca` | composition support | Concrete lottery-security theorem with execution, query, registry, and termination premises discharged |
+| `proof/SchnorrSTMSComposed.eca` | composition support | Checked STMS security inequality composed with the concrete lottery reduction |
+| `proof/SchnorrSTMSCanonicalSize.eca` | composition support | Canonicity reduction output list bounded by the lottery threshold |
+| `proof/SchnorrSTMSPredictionKeys.eca` | composition support | Prediction reduction generates at most one game-oracle key |
+| `proof/SchnorrSTMSPredictionSigning.eca` | composition support | Prediction signing-query count derived from local kernel caps |
+| `proof/SchnorrSTMSComponentCounts.eca` | composition support | Output, signing, and key counts in the exact adapters used by the Schnorr bounds |
+| `proof/SchnorrSTMSCoreBudget.eca` | composition support | Budget preservation and strict progress through lottery reduction cores |
+| `proof/SchnorrSTMSCoreTermination.eca` | composition support | Total core initialization and progress from local losslessness |
+| `proof/SchnorrSTMSAggregateCounts.eca` | composition support | Aggregate reduction signing and generated-key counts in the exact Schnorr adapter |
+| `proof/SchnorrSTMSChallengePrimitives.eca` | composition support | Local query costs for concrete counted Schnorr oracle adapters |
+| `proof/SchnorrSTMSRelationSize.eca` | composition support | Reachable scheduler relation verification lists bounded by the threshold |
+| `proof/SchnorrSTMSStrictSteps.eca` | composition support | Strict progress of internal scheduler steps |
+| `proof/SchnorrSTMSSchedulerQueries.eca` | composition support | Concrete challenge costs of scheduler operations |
+| `proof/SchnorrSTMSSchedulerCredit.eca` | composition support | Whole-scheduler challenge accounting by decreasing potential |
+| `proof/SchnorrSTMSCanonicalQueries.eca` | composition support | Complete canonicity adapter challenge count |
+| `proof/SchnorrSTMSAggregateQueryPrimitives.eca` | composition support | Local aggregate-reduction challenge costs including both relation checks |
+| `proof/SchnorrSTMSAggregateQueries.eca` | composition support | Complete aggregate adapter challenge count |
+| `proof/SchnorrSTMSPredictionQueries.eca` | composition support | Complete prediction adapter challenge count |
+| `proof/SchnorrSTMSAggregateTermination.eca` | composition support | Aggregate adapter losslessness from local kernel contracts |
+| `proof/SchnorrSTMSPredictionTermination.eca` | composition support | Prediction adapter losslessness from bounded progress |
+| `proof/SchnorrSTMSEndToEnd.eca` | composition support | Original STMS game bounded by instantiated Schnorr DDH terms and lottery security |
+| `proof/SchnorrSTMSBinding.eca` | composition support | Direct registry-commitment collision reduction to VC binding |
+| `proof/SchnorrSTMSFinal.eca` | composition support | Final end-to-end PS, VC, DDH and lottery bound |
+| `proof/SchnorrSTMS.eca` | concrete instantiation | Schnorr STMS types and oracle adapter; deterministic algorithms, projections, trace separation, termination, statelessness, and zero batch error |
+| `proof/SchnorrSTMSGames.eca` | concrete component security | Whole STMS aggregate, prediction, and canonicity games connected to product-oracle security bounds under their explicit query/output-count premises |
+| `proof/SchnorrProduct.eca` | composition support | Independent auxiliary-oracle product; whole-experiment equivalence and concrete aggregate, prediction, and canonicity bounds |
 
 Every hypothesis of these theorems, with its source in the paper and the
 reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).

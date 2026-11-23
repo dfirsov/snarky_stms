@@ -1,0 +1,92 @@
+(* Local oracle-call bounds for the exact counted Schnorr oracle adapters. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSAggregateCounts.
+clone include SchnorrSTMSAggregateCounts.
+module CountedOracle (O:S.MS.Oracle) = WithLottery(S.WithAux(S.Cnt(O))).
+module CountedComponent (O:S.MS.Oracle) = T.OmR(CountedOracle(O)).
+module CountedCoreOracle (O:S.MS.Oracle) = T.OmW(CountedComponent(O)).
+section ChallengePrimitives.
+declare module O <: S.MS.Oracle {-S.Cnt,-WithLottery,-S.WithAux}.
+lemma lifted_challenge_oracle_count c :
+ hoare [CountedOracle(O).get : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof.
+proc; sp; match; first by auto => />; smt().
+inline S.WithAux(S.Cnt(O)).get; sp; match; last by auto => />; smt().
+inline S.Cnt(O).get; wp; call (_ : true); auto => />; smt().
+qed.
+lemma traced_challenge_oracle_count c :
+ hoare [T.PS.Traced(CountedOracle(O)).get : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof. proc; wp; call (lifted_challenge_oracle_count c); auto. qed.
+lemma component_challenge_oracle_count c :
+ hoare [CountedComponent(O).get : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof. proc; wp; call (lifted_challenge_oracle_count c); auto. qed.
+lemma core_challenge_oracle_count c :
+ hoare [CountedCoreOracle(O).get : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof.
+proc; sp; match; first by auto => />; smt().
+wp; call (component_challenge_oracle_count c); auto.
+qed.
+lemma schnorr_ver_query_count (c:int) :
+ hoare [Schnorr(CountedOracle(O)).ver : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline Schnorr(CountedOracle(O)).h1 Schnorr(CountedOracle(O)).h2 SchnorrROView(CountedOracle(O)).get.
+wp; call (lifted_challenge_oracle_count (c+1)); wp; call (lifted_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma schnorr_sig_query_count (c:int) :
+ hoare [Schnorr(CountedOracle(O)).sig : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; inline Schnorr(CountedOracle(O)).h1 Schnorr(CountedOracle(O)).h2 SchnorrROView(CountedOracle(O)).get.
+wp; call (lifted_challenge_oracle_count (c+1)); wp; rnd; wp; call (lifted_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma schnorr_aver_query_count (c k:int) :
+ hoare [Schnorr(CountedOracle(O)).aver : S.Cnt.c<=c /\ size arg.`2<=k ==> S.Cnt.c<=c+2*max 0 k].
+proof.
+proc; sp; if; last by auto => />; smt().
+wp; while (0<=i<=size avk /\ S.Cnt.c+2*(size avk-i)<=c+2*max 0 k).
++ exlim S.Cnt.c => before; wp; call (schnorr_ver_query_count before); auto => />; smt().
+auto => />; smt().
+qed.
+lemma traced_schnorr_ver_query_count (c:int) :
+ hoare [Schnorr(T.PS.Traced(CountedOracle(O))).ver : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline Schnorr(T.PS.Traced(CountedOracle(O))).h1 Schnorr(T.PS.Traced(CountedOracle(O))).h2 SchnorrROView(T.PS.Traced(CountedOracle(O))).get.
+wp; call (traced_challenge_oracle_count (c+1)); wp; call (traced_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma traced_schnorr_sig_query_count (c:int) :
+ hoare [Schnorr(T.PS.Traced(CountedOracle(O))).sig : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; inline Schnorr(T.PS.Traced(CountedOracle(O))).h1 Schnorr(T.PS.Traced(CountedOracle(O))).h2 SchnorrROView(T.PS.Traced(CountedOracle(O))).get.
+wp; call (traced_challenge_oracle_count (c+1)); wp; rnd; wp; call (traced_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma traced_schnorr_aver_query_count (c k:int) :
+ hoare [Schnorr(T.PS.Traced(CountedOracle(O))).aver : S.Cnt.c<=c /\ size arg.`2<=k ==> S.Cnt.c<=c+2*max 0 k].
+proof.
+proc; sp; if; last by auto => />; smt().
+wp; while (0<=i<=size avk /\ S.Cnt.c+2*(size avk-i)<=c+2*max 0 k).
++ exlim S.Cnt.c => before; wp; call (traced_schnorr_ver_query_count before); auto => />; smt().
+auto => />; smt().
+qed.
+lemma core_schnorr_ver_query_count (c:int) :
+ hoare [Schnorr(CountedCoreOracle(O)).ver : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline Schnorr(CountedCoreOracle(O)).h1 Schnorr(CountedCoreOracle(O)).h2 SchnorrROView(CountedCoreOracle(O)).get.
+wp; call (core_challenge_oracle_count (c+1)); wp; call (core_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma core_schnorr_sig_query_count (c:int) :
+ hoare [Schnorr(CountedCoreOracle(O)).sig : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; inline Schnorr(CountedCoreOracle(O)).h1 Schnorr(CountedCoreOracle(O)).h2 SchnorrROView(CountedCoreOracle(O)).get.
+wp; call (core_challenge_oracle_count (c+1)); wp; rnd; wp; call (core_challenge_oracle_count c); auto => />; smt().
+qed.
+lemma core_schnorr_aver_query_count (c k:int) :
+ hoare [Schnorr(CountedCoreOracle(O)).aver : S.Cnt.c<=c /\ size arg.`2<=k ==> S.Cnt.c<=c+2*max 0 k].
+proof.
+proc; sp; if; last by auto => />; smt().
+wp; while (0<=i<=size avk /\ S.Cnt.c+2*(size avk-i)<=c+2*max 0 k).
++ exlim S.Cnt.c => before; wp; call (core_schnorr_ver_query_count before); auto => />; smt().
+auto => />; smt().
+qed.
+end section ChallengePrimitives.

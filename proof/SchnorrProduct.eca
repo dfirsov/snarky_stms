@@ -1,0 +1,418 @@
+(* Schnorr's ROM in the presence of an independent auxiliary oracle.
+   Auxiliary queries may be interleaved adaptively with Schnorr queries.
+   The auxiliary function can itself encode the lottery and PS oracles.
+   This proves the oracle-distribution bridge, not the STMS reduction. *)
+require import AllCore List FSet Distr DProd.
+require SchnorrOracle.
+clone include SchnorrOracle.
+
+type aux_in, aux_out.
+op [lossless] dAux : (aux_in -> aux_out) distr.
+
+type product_in = [ SQ of in_t | AQ of aux_in ].
+type product_out = [ SR of out_t | AR of aux_out ].
+
+op product_combine (f : in_t -> out_t) (g : aux_in -> aux_out) x =
+  with x = SQ a => SR (f a)
+  with x = AQ a => AR (g a).
+op schnorr_part y = with y = SR v => v with y = AR _ => witness.
+op auxiliary_part y = with y = AR v => v with y = SR _ => witness.
+op product_split (h : product_in -> product_out) =
+  ((fun x => schnorr_part (h (SQ x))), (fun x => auxiliary_part (h (AQ x)))).
+
+op dProduct = dmap (dS `*` dAux)
+  (fun (p : (in_t -> out_t) * (aux_in -> aux_out)) => product_combine p.`1 p.`2).
+
+lemma product_split_combine (p : (in_t -> out_t) * (aux_in -> aux_out)) :
+  product_split (product_combine p.`1 p.`2) = p.
+proof.
+case: p => f g; rewrite /product_split /=.
+by split; apply fun_ext.
+qed.
+
+lemma product_combine_inj (p q : (in_t -> out_t) * (aux_in -> aux_out)) :
+  product_combine p.`1 p.`2 = product_combine q.`1 q.`2 => p = q.
+proof.
+by move=> h; rewrite -(product_split_combine p) -(product_split_combine q) h.
+qed.
+
+lemma dProduct_ll : is_lossless dProduct.
+proof. by apply dmap_ll; apply dprod_ll; split; [exact dS_ll | exact dAux_ll]. qed.
+
+module type ProductOracle = {
+  proc get(x : product_in) : product_out
+}.
+module type ProductExperiment (O : ProductOracle) = {
+  proc run() : bool
+}.
+
+module Joint = {
+  var h : product_in -> product_out
+  proc init() : unit = { h <$ dProduct; }
+  proc get(x : product_in) : product_out = { return h x; }
+}.
+
+module WithAux (O : MS.Oracle) = {
+  var aux : aux_in -> aux_out
+  proc init() : unit = { aux <$ dAux; }
+  proc get(x : product_in) : product_out = {
+    var r, y;
+    r <- witness;
+    match x with
+    | SQ q => { y <@ O.get(q); r <- SR y; }
+    | AQ q => { r <- AR (aux q); }
+    end;
+    return r;
+  }
+}.
+
+module WithAuxExperiment (D : ProductExperiment) (O : MS.Oracle) = {
+  proc run() : bool = {
+    var b;
+    WithAux(O).init();
+    b <@ D(WithAux(O)).run();
+    return b;
+  }
+}.
+
+module JointRun (D : ProductExperiment) = {
+  proc main() : bool = {
+    var b;
+    Joint.init();
+    b <@ D(Joint).run();
+    return b;
+  }
+}.
+
+clone DProd.ProdSampling as ProductSampling with
+  type t1 <- in_t -> out_t,
+  type t2 <- aux_in -> aux_out.
+
+module JointPair = {
+  proc init() : unit = {
+    var p;
+    p <@ ProductSampling.S.sample(dS, dAux);
+    Joint.h <- product_combine p.`1 p.`2;
+  }
+}.
+module JointSplit = {
+  proc init() : unit = {
+    var p;
+    p <@ ProductSampling.S.sample2(dS, dAux);
+    Joint.h <- product_combine p.`1 p.`2;
+  }
+}.
+
+lemma product_init_split :
+  equiv [Joint.init ~ JointSplit.init : true ==> ={Joint.h}].
+proof.
+transitivity JointPair.init (true ==> ={Joint.h}) (true ==> ={Joint.h}) => //.
+- proc; inline ProductSampling.S.sample; wp.
+  rnd product_split (fun (p : (in_t -> out_t) * (aux_in -> aux_out)) => product_combine p.`1 p.`2).
+  auto => />; split.
+  + by move=> p _; rewrite product_split_combine.
+  move=> _; split.
+  + move=> p _; rewrite /dProduct dmap1E /(\o) /pred1; apply mu_eq => q /=.
+    by apply eq_iff; split => [-> // | /product_combine_inj ->].
+  move=> _ h; rewrite /dProduct => /supp_dmap [p [hp ->>]].
+  by rewrite product_split_combine.
+by proc; wp; call ProductSampling.sample_sample2; auto.
+qed.
+
+section ProductBridge.
+declare module D <: ProductExperiment {-Joint, -WithAux, -SRO, -CR.RO, -CR.FRO, -CE.FunRO}.
+
+local module SplitRun = {
+  proc main() : bool = {
+    var b;
+    JointSplit.init();
+    b <@ D(Joint).run();
+    return b;
+  }
+}.
+
+local lemma joint_split_run :
+  equiv [JointRun(D).main ~ SplitRun.main : ={glob D} ==> ={res}].
+proof.
+proc; call (_ : ={Joint.h}); first by sim.
+by call product_init_split; auto.
+qed.
+
+lemma product_fixed :
+  equiv [JointRun(D).main ~ Run(Fixed, WithAuxExperiment(D)).main :
+    ={glob D} ==> ={res}].
+proof.
+transitivity SplitRun.main
+  (={glob D} ==> ={res}) (={glob D} ==> ={res}) => //.
+- by move=> &1 &2 h; exists (glob D){1}.
+- exact joint_split_run.
+proc; inline JointSplit.init ProductSampling.S.sample2
+  Fixed.init WithAuxExperiment(D, Fixed).run WithAux(Fixed).init.
+wp; call (_ : Joint.h{1} = product_combine CE.FunRO.f{2} WithAux.aux{2}).
+- proc; sp; match{2}.
+  + by inline Fixed.get; auto.
+  by auto.
+by auto.
+qed.
+
+lemma schnorr_product_eager_lazy &m :
+  Pr[JointRun(D).main() @ &m : res] =
+  Pr[Run(SRO, WithAuxExperiment(D)).main() @ &m : res].
+proof.
+have -> : Pr[JointRun(D).main() @ &m : res] =
+          Pr[Run(Fixed, WithAuxExperiment(D)).main() @ &m : res].
+- by byequiv product_fixed.
+exact: (schnorr_eager_lazy (WithAuxExperiment(D)) &m).
+qed.
+
+end section ProductBridge.
+
+module SchnorrView (O : ProductOracle) : MS.Oracle = {
+  proc get(x : in_t) : out_t = {
+    var y;
+    y <@ O.get(SQ x);
+    return schnorr_part y;
+  }
+}.
+
+module type ProductCanonAdv (O : ProductOracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : (G.group * msg * sig) list
+}.
+
+module CanonView (A : ProductCanonAdv) (O : ProductOracle)
+                 (S : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : (G.group * msg * sig) list = {
+    var l;
+    l <@ A(O, Go).run(p);
+    return l;
+  }
+}.
+
+module ProductCanon (A : ProductCanonAdv) (O : ProductOracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ CanonOracle(Read(SchnorrView(O)), CanonView(A, O)).main();
+    return b;
+  }
+}.
+
+(* Sampling the independent auxiliary function is part of the reduction,
+   so DDH reductions must keep that sampling too.  One must not average
+   pointwise absolute DDH advantages and then replace the average by
+   the absolute advantage of the averaged experiment. *)
+module CanonWithAux (A : ProductCanonAdv) (O : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : (G.group * msg * sig) list = {
+    var l;
+    WithAux(O).init();
+    l <@ A(WithAux(O), Go).run(p);
+    return l;
+  }
+}.
+
+section ProductCanonicity.
+declare module A <: ProductCanonAdv
+  {-Joint, -WithAux, -SRO, -CR.RO, -CR.FRO, -CE.FunRO, -MS.MSO, -BadRO, -Cnt}.
+
+lemma product_canon_fixed :
+  equiv [Run(Fixed, WithAuxExperiment(ProductCanon(A))).main ~
+         CanonOracle(Fixed, CanonWithAux(A)).main : ={glob A} ==> ={res}].
+proof.
+proc; inline WithAuxExperiment(ProductCanon(A), Fixed).run
+  ProductCanon(A, WithAux(Fixed)).run
+  CanonOracle(Read(SchnorrView(WithAux(Fixed))), CanonView(A, WithAux(Fixed))).main
+  CanonView(A, WithAux(Fixed), Read(SchnorrView(WithAux(Fixed))),
+    MS.MSO(Schnorr, Read(SchnorrView(WithAux(Fixed))))).run
+  CanonWithAux(A, Fixed, MS.MSO(Schnorr, Fixed)).run.
+swap{1} 2 4.
+seq 6 5 : (={glob A, glob MS.MSO, glob CE.FunRO, glob WithAux, p} /\ b2{1} = b{2}).
+- by inline *; auto.
+sim (: ={glob CE.FunRO, glob WithAux}); proc; inline *; auto.
+qed.
+
+declare axiom ge0_qchal : 0 <= qchal.
+declare axiom ge0_kout : 0 <= kout.
+declare axiom A_qchal
+  (O <: MS.Oracle {-A, -WithAux, -Cnt})
+  (Go <: MS.GOracles {-A, -WithAux, -Cnt}) :
+  hoare [CanonWithAux(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+declare axiom A_kout
+  (O <: MS.Oracle {-A, -WithAux})
+  (Go <: MS.GOracles {-A, -WithAux}) :
+  hoare [CanonWithAux(A, O, Go).run : true ==> size res <= kout].
+
+lemma schnorr_proj_canon_product &m :
+  Pr[JointRun(ProductCanon(A)).main() @ &m : res]
+  <= (qchal + kout)%r / G.order%r.
+proof.
+have -> : Pr[JointRun(ProductCanon(A)).main() @ &m : res] =
+  Pr[Run(Fixed, WithAuxExperiment(ProductCanon(A))).main() @ &m : res].
+- by byequiv (product_fixed (ProductCanon(A))).
+have -> : Pr[Run(Fixed, WithAuxExperiment(ProductCanon(A))).main() @ &m : res] =
+  Pr[CanonOracle(Fixed, CanonWithAux(A)).main() @ &m : res].
+- by byequiv product_canon_fixed.
+exact: (schnorr_proj_canon_fixed (CanonWithAux(A)) ge0_qchal ge0_kout A_qchal A_kout &m).
+qed.
+
+end section ProductCanonicity.
+
+module type ProductAggAdv (O : ProductOracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : msg * G.group list * sig list
+}.
+module AggView (A : ProductAggAdv) (O : ProductOracle)
+                (S : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : msg * G.group list * sig list = {
+    var r;
+    r <@ A(O, Go).run(p);
+    return r;
+  }
+}.
+module ProductAgg (A : ProductAggAdv) (O : ProductOracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ MS.AggUF(Schnorr, Read(SchnorrView(O)), AggView(A, O)).main();
+    return b;
+  }
+}.
+module AggWithAux (A : ProductAggAdv) (O : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : msg * G.group list * sig list = {
+    var r;
+    WithAux(O).init();
+    r <@ A(WithAux(O), Go).run(p);
+    return r;
+  }
+}.
+
+section ProductAggSecurity.
+declare module A <: ProductAggAdv {-Joint, -WithAux, -CR.RO, -CR.FRO, -CE.FunRO, -SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO, -CAL, -HRO.RO, -HRO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -WithAux, -Cnt}) (Go <: MS.GOracles {-A, -WithAux, -Cnt}) :
+  hoare [AggWithAux(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -WithAux, -CntG}) :
+  hoare [AggWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -WithAux, -CntG}) :
+  hoare [AggWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A, -WithAux}) (Go <: MS.GOracles {-A, -WithAux}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless AggWithAux(A, O, Go).run.
+
+lemma product_agg_fixed :
+  equiv [Run(Fixed, WithAuxExperiment(ProductAgg(A))).main ~
+         MS.AggUF(Schnorr, Fixed, AggWithAux(A)).main : ={glob A} ==> ={res}].
+proof.
+proc; inline WithAuxExperiment(ProductAgg(A), Fixed).run
+  ProductAgg(A, WithAux(Fixed)).run
+  MS.AggUF(Schnorr, Read(SchnorrView(WithAux(Fixed))), AggView(A, WithAux(Fixed))).main
+  AggView(A, WithAux(Fixed), Read(SchnorrView(WithAux(Fixed))),
+    MS.MSO(Schnorr, Read(SchnorrView(WithAux(Fixed))))).run
+  AggWithAux(A, Fixed, MS.MSO(Schnorr, Fixed)).run.
+swap{1} 2 4.
+seq 6 5 : (={glob A, glob MS.MSO, glob CE.FunRO, glob WithAux, p} /\ b2{1} = b{2}).
+- by inline *; auto.
+sim (: ={glob CE.FunRO, glob WithAux}); proc; inline *; auto.
+qed.
+
+lemma schnorr_agg_uf_product &m :
+  Pr[JointRun(ProductAgg(A)).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / G.order%r
+     + qgen%r * (`|Pr[DDH1(B(CA(AggWithAux(A)))).main() @ &m : res] - Pr[DDH0(B(CA(AggWithAux(A)))).main() @ &m : res]|
+                 + (qchal + 2)%r / G.order%r).
+proof.
+have -> : Pr[JointRun(ProductAgg(A)).main() @ &m : res] =
+  Pr[Run(Fixed, WithAuxExperiment(ProductAgg(A))).main() @ &m : res].
+- by byequiv (product_fixed (ProductAgg(A))).
+have -> : Pr[Run(Fixed, WithAuxExperiment(ProductAgg(A))).main() @ &m : res] =
+  Pr[MS.AggUF(Schnorr, Fixed, AggWithAux(A)).main() @ &m : res].
+- by byequiv product_agg_fixed.
+exact: (schnorr_agg_uf_fixed (AggWithAux(A)) ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section ProductAggSecurity.
+
+module type ProductPredAdv (O : ProductOracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : int * msg * sproj
+}.
+module PredView (A : ProductPredAdv) (O : ProductOracle)
+                (S : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : int * msg * sproj = {
+    var r;
+    r <@ A(O, Go).run(p);
+    return r;
+  }
+}.
+module ProductPred (A : ProductPredAdv) (O : ProductOracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ MS.ProjPred(Schnorr, Read(SchnorrView(O)), PredView(A, O)).main();
+    return b;
+  }
+}.
+module PredWithAux (A : ProductPredAdv) (O : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(p : pp) : int * msg * sproj = {
+    var r;
+    WithAux(O).init();
+    r <@ A(WithAux(O), Go).run(p);
+    return r;
+  }
+}.
+
+section ProductPredSecurity.
+declare module A <: ProductPredAdv {-Joint, -WithAux, -CR.RO, -CR.FRO, -CE.FunRO, -SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -RS, -UF2, -PP2, -XRO.RO, -XRO.FRO, -ES, -ARO.RO, -ARO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -WithAux, -Cnt}) (Go <: MS.GOracles {-A, -WithAux, -Cnt}) :
+  hoare [PredWithAux(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -WithAux, -CntG}) :
+  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -WithAux, -CntG}) :
+  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A, -WithAux}) (Go <: MS.GOracles {-A, -WithAux}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless PredWithAux(A, O, Go).run.
+
+lemma product_pred_fixed :
+  equiv [Run(Fixed, WithAuxExperiment(ProductPred(A))).main ~
+         MS.ProjPred(Schnorr, Fixed, PredWithAux(A)).main : ={glob A} ==> ={res}].
+proof.
+proc; inline WithAuxExperiment(ProductPred(A), Fixed).run
+  ProductPred(A, WithAux(Fixed)).run
+  MS.ProjPred(Schnorr, Read(SchnorrView(WithAux(Fixed))), PredView(A, WithAux(Fixed))).main
+  PredView(A, WithAux(Fixed), Read(SchnorrView(WithAux(Fixed))),
+    MS.MSO(Schnorr, Read(SchnorrView(WithAux(Fixed))))).run
+  PredWithAux(A, Fixed, MS.MSO(Schnorr, Fixed)).run.
+swap{1} 2 4.
+seq 6 5 : (={glob A, glob MS.MSO, glob CE.FunRO, glob WithAux, p} /\ b2{1} = b{2}).
+- by inline *; auto.
+sim (: ={glob CE.FunRO, glob WithAux}); proc; inline *; auto.
+qed.
+
+lemma schnorr_proj_pred_product &m :
+  Pr[JointRun(ProductPred(A)).main() @ &m : res]
+  <= (qsign * (qchal + qsign))%r / G.order%r
+     + qgen%r * (`|Pr[DDH1(BP(PredWithAux(A))).main() @ &m : res] - Pr[DDH0(BP(PredWithAux(A))).main() @ &m : res]|
+                 + 3%r / G.order%r).
+proof.
+have -> : Pr[JointRun(ProductPred(A)).main() @ &m : res] =
+  Pr[Run(Fixed, WithAuxExperiment(ProductPred(A))).main() @ &m : res].
+- by byequiv (product_fixed (ProductPred(A))).
+have -> : Pr[Run(Fixed, WithAuxExperiment(ProductPred(A))).main() @ &m : res] =
+  Pr[MS.ProjPred(Schnorr, Fixed, PredWithAux(A)).main() @ &m : res].
+- by byequiv product_pred_fixed.
+exact: (schnorr_proj_pred_fixed (PredWithAux(A)) ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section ProductPredSecurity.

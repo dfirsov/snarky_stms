@@ -1,0 +1,167 @@
+(* Complete challenge-query count for the oracle-forwarding prediction reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSAggregateQueries.
+clone include SchnorrSTMSAggregateQueries.
+module PredictionQueryCore (O:S.MS.Oracle) (Go:S.MS.GOracles) =
+ T.UCore(T.BlotScheduler,CountedComponent(O),T.ALI(Schnorr,Hash,CountedComponent(O)),T.HPP,
+ T.UOP(T.ALI(Schnorr,Hash,CountedComponent(O)),Go)).
+section PredictionQueries.
+declare module O <: S.MS.Oracle {-SchnorrPrediction,-WithLottery,-S.WithAux,-S.Cnt}.
+declare module Go <: S.MS.GOracles {-SchnorrPrediction,-WithLottery,-S.WithAux,-S.Cnt}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma prediction_scheduler_next (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).next : T.BlotScheduler.s=base /\ budget_state base /\
+ relation_size_state base /\ S.Cnt.c=c ==>
+ (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*budget_potential base
+ -(if T.run_waiting base.`mb_pc then query_step_cost else 0)) /\ T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; hoare split.
++ call (T.next_run (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+call (scheduler_next_credit O cap_nonnegative abudget_cap pbudget_cap xbudget_cap base c); auto.
+qed.
+lemma prediction_scheduler_init (c:int) :
+ hoare [QueryScheduler(O).init : S.Cnt.c<=c ==>
+ (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*(7*budget_stride)) /\
+ T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; hoare split.
++ inline QueryScheduler(O).init.
+  wp; call (_ : true ==> T.run_ready T.BlotScheduler.s res).
+  - proc*; exlim T.BlotScheduler.s => base.
+    call (T.advance_run (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+  auto.
+call (scheduler_init_credit O cap_nonnegative abudget_cap pbudget_cap xbudget_cap c); auto.
+qed.
+lemma prediction_reveal_queries (c:int) :
+ hoare [T.UOP(T.ALI(Schnorr,Hash,CountedComponent(O)),Go).reveal : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if.
++ conseq (_ : true ==> true); auto => />; smt().
++ wp; call (core_schnorr_sig_query_count O c); auto.
+qed.
+lemma prediction_fin_queries (c:int) :
+ hoare [PredictionQueryCore(O,Go).fin : S.Cnt.c<=c ==> S.Cnt.c<=c+2*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; while (S.Cnt.c<=c+2*k /\ 0<=k<=max 0 T.t).
++ wp; sp; if; last by auto => />; smt().
+  seq 2 : (S.Cnt.c<=c+2*k+2 /\ 0<=k<T.t).
+  - sp; if; [ecall (core_schnorr_ver_query_count O (c+2*k)) | ]; auto => />; smt().
+  wp; conseq (_ : true ==> true); auto => />; smt().
+auto => />; smt().
+qed.
+lemma prediction_fq_queries (c:int) :
+ hoare [PredictionQueryCore(O,Go).fq : S.Cnt.c<=c ==> S.Cnt.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; call (core_schnorr_ver_query_count O c); auto.
+qed.
+lemma prediction_complete_credit (limit:int) :
+ hoare [PredictionQueryCore(O,Go).complete : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; if.
++ exlim T.BlotScheduler.s,S.Cnt.c => base c.
+  wp; ecall (prediction_scheduler_next base S.Cnt.c); sp; match.
+  - conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [conseq (_ : true ==> true) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [conseq (_ : true ==> true) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [call (prediction_reveal_queries c) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+if; last by auto => />; rewrite /core_query_potential; smt().
+exlim S.Cnt.c => c; wp; call (prediction_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma prediction_peek_credit (limit:int) :
+ hoare [PredictionQueryCore(O,Go).peek : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; seq 1 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ (T.UCore.ph=0 => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ if; last by auto => />; smt().
+  if; last by auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+  exlim T.BlotScheduler.s,S.Cnt.c => base c.
+  wp; call (prediction_scheduler_next base c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+seq 1 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*peek_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+sp; if.
++ conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+wp; if; last by auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+seq 3 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=2 /\
+ S.Cnt.c+query_step_cost*(budget_potential T.BlotScheduler.s+1)<=limit).
++ exlim S.Cnt.c => c.
+  inline PredictionQueryCore(O,Go).decl; wp; call (prediction_fq_queries c); auto => />;
+  rewrite /peek_query_potential; smt(query_step_cost_bound).
+if; first by auto => />; rewrite /core_query_potential; smt().
+exlim S.Cnt.c => c; wp; call (prediction_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma prediction_next_credit (limit:int) :
+ hoare [PredictionQueryCore(O,Go).next : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof. proc; call (prediction_peek_credit limit); call (prediction_complete_credit limit); auto. qed.
+lemma prediction_init_credit (c:int) :
+ hoare [PredictionQueryCore(O,Go).init2 : S.Cnt.c<=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound].
+proof.
+proc; seq 17 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=0 /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound).
++ wp; call (prediction_scheduler_init c).
+  seq 15 : (S.Cnt.c<=c /\ T.UCore.ph=0).
+  - wp; conseq (_ : true ==> true); auto.
+  conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /lottery_challenge_bound; smt().
+call (prediction_peek_credit (c+lottery_challenge_bound)); auto => />; smt().
+qed.
+lemma prediction_reduction_queries :
+ hoare [SchnorrPrediction(CountedOracle(O),Go).run : S.Cnt.c=0 ==> S.Cnt.c<=lottery_challenge_bound].
+proof.
+proc; inline T.BPFOracle(Schnorr,Hash,T.BlotScheduler,CountedOracle(O),Go).run.
+wp; while (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ S.Cnt.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=lottery_challenge_bound).
++ call (prediction_next_credit lottery_challenge_bound); auto.
+call (prediction_init_credit 0); auto => />; rewrite /core_query_potential;
+ smt(budget_potential_positive cap_nonnegative query_step_cost_bound query_credit_monotone).
+qed.
+lemma schnorr_prediction_challenge_count :
+ hoare [S.PredWithAux(LiftPrediction(SchnorrPrediction),S.Cnt(O),Go).run :
+ S.Cnt.c=0 ==> S.Cnt.c<=lottery_challenge_bound].
+proof.
+proc; inline LiftPrediction(SchnorrPrediction,S.WithAux(S.Cnt(O)),Go).run.
+wp; call prediction_reduction_queries.
+inline WithLottery(S.WithAux(S.Cnt(O))).init S.WithAux(S.Cnt(O)).init; auto.
+qed.
+end section PredictionQueries.

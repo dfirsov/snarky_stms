@@ -1,0 +1,411 @@
+(* Concrete Schnorr realization of the STMS component and split oracle.
+   The security composition is developed separately from this realization. *)
+require import AllCore List FMap Distr DMap.
+require SchnorrProduct STMSMachineFinalize.
+clone SchnorrProduct as S.
+import S.G S.GP S.FD S.GP.ZModE.
+
+type hin, lottery_key, lottery_input.
+op lottery_encode : lottery_key -> lottery_input -> hin.
+op ps_aux : S.aux_in -> bool.
+op key_aggregate (_ : 'a) (_ : S.pp) (vks : group list) =
+  if 1 <= size vks /\ all (fun v => v <> e) vks then Some vks else None.
+op signature_aggregate (_ : 'a) (_ : S.pp) (l : (group * S.sig) list) =
+  if 1 <= size l /\ all (fun (p : group * S.sig) => p.`1 <> e) l then Some (map snd l) else None.
+op omega_function (h : S.product_in -> S.product_out) x = S.schnorr_part (h (S.SQ x)).
+op canonical_projection (h : S.product_in -> S.product_out) (p : S.pp) (v : group) (m : S.msg) =
+  Some (S.enc (S.ofR1 (omega_function h (S.Q1 p.`1 m)) ^ loge v)).
+
+clone STMSMachineFinalize as T with
+  type hin <- hin,
+  type oin <- S.product_in,
+  type oout <- S.product_out,
+  type ms_pp <- S.pp,
+  type sk <- exp,
+  type vk <- group,
+  type ms_msg <- S.msg,
+  type sig <- S.sig,
+  type ms_apk <- group list,
+  type ms_asig <- S.sig list,
+  type sproj <- S.sproj,
+  type hk <- lottery_key,
+  type lin <- lottery_input,
+  op hq = lottery_encode,
+  op ps_dom = (fun q => exists a, q = T.OQ (S.AQ a) /\ ps_aux a),
+  op dO = S.dProduct,
+  op MS.msp = (fun (_ : S.pp) m => S.msp_dom m),
+  op MS.proj = (fun (_ : S.pp) (s : S.sig) => Some (S.enc s.`1)),
+  op ver_f = (fun h => S.verf (fun x => S.schnorr_part (T.ofOR (h (T.OQ (S.SQ x)))))),
+  op akey_f = key_aggregate,
+  op asig_f = signature_aggregate,
+  op aver_f = (fun h (p : S.pp) (vs : group list) (m : S.msg) (ss : S.sig list) =>
+    size vs = size ss /\ 1 <= size vs /\ forall i, 0 <= i < size vs =>
+    S.verf (fun x => S.schnorr_part (T.ofOR (h (T.OQ (S.SQ x))))) p (nth witness vs i) m (nth witness ss i)),
+  op eval_f = (fun h k x => T.ofHR (h (T.HQ (lottery_encode k x)))),
+  op projf = (fun h (p : S.pp) (s : exp) m => Some (S.enc (S.ofR1 (S.schnorr_part (T.ofOR (h (T.OQ (S.SQ (S.Q1 p.`1 m)))))) ^ s))),
+  op pp_ok = (fun _ _ => true),
+  op kp_valid = (fun _ _ s v => s <> zero /\ v = g ^ s),
+  op val = canonical_projection
+proof dO_ll by exact S.dProduct_ll.
+
+op schnorr_function (h : T.rin -> T.rout) x = S.schnorr_part (T.ofOR (h (T.OQ (S.SQ x)))).
+op aggregate_verify (h : T.rin -> T.rout) (p : S.pp) (vks : group list) (m : S.msg) (ss : S.sig list) =
+  size vks = size ss /\ 1 <= size vks /\
+  forall i, 0 <= i < size vks => S.verf (schnorr_function h) p (nth witness vks i) m (nth witness ss i).
+op honest_projection (h : T.rin -> T.rout) (p : S.pp) (s : exp) (m : S.msg) =
+  Some (S.enc (S.ofR1 (schnorr_function h (S.Q1 p.`1 m)) ^ s)).
+
+module SchnorrROView (O : T.MS.Oracle) : S.MS.Oracle = {
+  proc get(x : S.in_t) : S.out_t = {
+    var y;
+    y <@ O.get(T.OQ (S.SQ x));
+    return S.schnorr_part (T.ofOR y);
+  }
+}.
+module Schnorr (O : T.MS.Oracle) = S.Schnorr(SchnorrROView(O)).
+module Hash = T.MachineHash.
+
+lemma lottery_not_ps a : !T.ps_dom (T.HQ a).
+proof. by rewrite /T.ps_dom; smt(). qed.
+lemma schnorr_not_ps x : !T.ps_dom (T.OQ (S.SQ x)).
+proof. by rewrite /T.ps_dom; smt(). qed.
+
+lemma concrete_ver p v m s :
+  phoare [Schnorr(T.FO).ver : arg = (p,v,m,s) ==>
+    res = T.ver_f T.FO.h p v m s] = 1%r.
+proof.
+proc; inline *; auto => />; rewrite /S.verf /schnorr_function; smt().
+qed.
+lemma concrete_akey p vs :
+  phoare [Schnorr(T.FO).akey : arg = (p,vs) ==>
+    res = T.akey_f T.FO.h p vs] = 1%r.
+proof. by proc; auto. qed.
+lemma concrete_asig p l :
+  phoare [Schnorr(T.FO).asig : arg = (p,l) ==>
+    res = T.asig_f T.FO.h p l] = 1%r.
+proof. by proc; auto. qed.
+lemma concrete_hash k x :
+  phoare [Hash(T.FO).eval : arg = (k,x) ==>
+    res = T.eval_f T.FO.h k x] = 1%r.
+proof.
+proc.
+inline T.FO.get.
+auto => />.
+qed.
+
+lemma concrete_aver p vs mx ss :
+  phoare [Schnorr(T.FO).aver : arg = (p,vs,mx,ss) ==>
+    res = T.aver_f T.FO.h p vs mx ss] = 1%r.
+proof.
+proc; sp; if; last by auto => />; rewrite /T.aver_f /aggregate_verify; smt().
+wp; while (pp = p /\ avk = vs /\ m = mx /\ t = ss /\
+  size vs = size ss /\ 1 <= size vs /\ 0 <= i <= size vs /\
+  (b <=> forall j, 0 <= j < i =>
+    S.verf (schnorr_function T.FO.h) p (nth witness vs j) mx (nth witness ss j)))
+  (size vs - i).
+- move=> z; wp; ecall (concrete_ver p (nth witness vs i) mx (nth witness ss i)).
+  auto => />; smt().
+auto => />; rewrite /T.aver_f /aggregate_verify; smt().
+qed.
+
+lemma concrete_sig_projection p s m :
+  phoare [Schnorr(T.FO).sig : arg = (p,s,m) ==>
+    T.MS.proj p res = T.projf T.FO.h p s m] = 1%r.
+proof.
+proc; inline *; auto => />; rewrite /T.MS.proj /T.projf /honest_projection /schnorr_function.
+by rewrite S.FD.dt_ll.
+qed.
+
+lemma concrete_setup_valid :
+  hoare [Schnorr(T.FO).setup : true ==> T.pp_ok T.FO.h res].
+proof. by proc; auto. qed.
+lemma concrete_gen_valid p :
+  hoare [Schnorr(T.FO).gen : arg = p ==> T.kp_valid T.FO.h p res.`1 res.`2].
+proof. by proc; auto => />; exact S.dZqs_ne. qed.
+lemma concrete_projection_value h p s v m :
+  T.kp_valid h p s v => T.projf h p s m = T.val (T.omega h) p v m.
+proof.
+rewrite /T.kp_valid /T.projf /T.val /honest_projection /canonical_projection
+  /omega_function /schnorr_function /T.omega => -[hs ->].
+by rewrite S.GP.loggK.
+qed.
+
+lemma schnorr_oracle_trace :
+  equiv [SchnorrROView(T.PS.Traced(T.FO)).get ~ SchnorrROView(T.FO).get :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; smt(). qed.
+lemma schnorr_sig_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).sig ~ Schnorr(T.FO).sig :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; smt(). qed.
+lemma schnorr_ver_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).ver ~ Schnorr(T.FO).ver :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; smt(). qed.
+lemma schnorr_setup_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).setup ~ Schnorr(T.FO).setup :
+    ={T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma schnorr_gen_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).gen ~ Schnorr(T.FO).gen :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+
+lemma schnorr_setup_noH :
+  equiv [Schnorr(T.FO).setup ~ Schnorr(T.FO).setup :
+    true ==> ={res}].
+proof. by proc; auto. qed.
+lemma schnorr_gen_noH :
+  equiv [Schnorr(T.FO).gen ~ Schnorr(T.FO).gen :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma schnorr_check_noH :
+  equiv [Schnorr(T.FO).check ~ Schnorr(T.FO).check :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma schnorr_akey_noH :
+  equiv [Schnorr(T.FO).akey ~ Schnorr(T.FO).akey :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma schnorr_asig_noH :
+  equiv [Schnorr(T.FO).asig ~ Schnorr(T.FO).asig :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma schnorr_sig_noH :
+  equiv [Schnorr(T.FO).sig ~ Schnorr(T.FO).sig :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /T.omeq; smt(). qed.
+lemma schnorr_ver_noH :
+  equiv [Schnorr(T.FO).ver ~ Schnorr(T.FO).ver :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /T.omeq; smt(). qed.
+lemma schnorr_aver_noH :
+  equiv [Schnorr(T.FO).aver ~ Schnorr(T.FO).aver :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof.
+proc; sp; if => //.
+while (={pp,avk,m,t,b,i} /\ T.omeq T.FO.h{1} T.FO.h{2}).
+- wp; call schnorr_ver_noH; auto.
+by auto.
+qed.
+
+section OracleLosslessness.
+declare module O <: T.MS.Oracle.
+declare axiom oracle_ll : islossless O.get.
+
+lemma schnorr_setup_ll : islossless Schnorr(O).setup.
+proof. by proc; auto => />; smt(S.dhk_ll). qed.
+lemma schnorr_gen_ll : islossless Schnorr(O).gen.
+proof. by proc; auto => />; exact S.dZqs_ll. qed.
+lemma schnorr_check_ll : islossless Schnorr(O).check.
+proof. by proc; auto. qed.
+lemma schnorr_akey_ll : islossless Schnorr(O).akey.
+proof. by proc; auto. qed.
+lemma schnorr_asig_ll : islossless Schnorr(O).asig.
+proof. by proc; auto. qed.
+lemma schnorr_sig_ll : islossless Schnorr(O).sig.
+proof.
+proc; inline S.Schnorr(SchnorrROView(O)).h1 S.Schnorr(SchnorrROView(O)).h2 SchnorrROView(O).get.
+wp; call oracle_ll; wp; rnd; wp; call oracle_ll; auto => />; exact S.FD.dt_ll.
+qed.
+lemma schnorr_ver_ll : islossless Schnorr(O).ver.
+proof.
+proc; inline S.Schnorr(SchnorrROView(O)).h1 S.Schnorr(SchnorrROView(O)).h2 SchnorrROView(O).get.
+sp; if; last by auto.
+wp; call oracle_ll; wp; call oracle_ll; auto.
+qed.
+lemma schnorr_aver_ll : islossless Schnorr(O).aver.
+proof.
+proc; sp; if; last by auto.
+wp; while (0 <= i <= size avk) (size avk - i).
+- move=> z; wp; call schnorr_ver_ll; auto => />; smt().
+auto => />; smt().
+qed.
+end section OracleLosslessness.
+
+lemma concrete_ver_spec p v m s :
+  hoare [Schnorr(T.FO).ver : arg = (p,v,m,s) ==>
+    res = S.verf (schnorr_function T.FO.h) p v m s].
+proof. by conseq (concrete_ver p v m s). qed.
+lemma concrete_aver_spec p vs m ss :
+  hoare [Schnorr(T.FO).aver : arg = (p,vs,m,ss) ==>
+    res = aggregate_verify T.FO.h p vs m ss].
+proof. by conseq (concrete_aver p vs m ss). qed.
+lemma concrete_listver p mx lx :
+  hoare [T.MS.ListVer(Schnorr,T.FO).run : arg = (p,mx,lx) ==>
+    res => S.allver (schnorr_function T.FO.h) p mx lx].
+proof.
+proc; inline Schnorr(T.FO).akey Schnorr(T.FO).asig; sp.
+if; last by auto.
+wp; ecall (concrete_aver_spec p (map fst lx) mx (map snd lx)).
+auto => />; rewrite /aggregate_verify /S.allver !size_map.
+move=> &hr hk hs; split; first by smt().
+move=> _ _ _ _ hall j hj.
+have := hall j hj.
+by rewrite (nth_map witness) 1:/# (nth_map witness) 1:/#.
+qed.
+
+section BatchSecurity.
+declare module B <: T.MS.Adv_Batch {-T.FO, -T.MS.MSO}.
+lemma schnorr_stms_batch &m :
+  Pr[T.MS.Batch(Schnorr,T.FO,B).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (!b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; last by auto.
+wp; ecall (concrete_listver T.MS.MSO.pp m l).
+while (0 <= i <= size l /\ (bad <=> exists j, 0 <= j < i /\
+  !S.verf (schnorr_function T.FO.h) T.MS.MSO.pp (nth witness l j).`1 m (nth witness l j).`2)).
+- wp; ecall (concrete_ver_spec T.MS.MSO.pp (nth witness l i).`1 m (nth witness l i).`2).
+  auto => /> &hr h0 _ hi; split; first by smt().
+  split => [[[j [hj hv]] | hv] | j hj0 hj1 hv].
+  + by exists j; smt().
+  + by exists i{hr}; smt().
+  by case: (j = i{hr}) => [->> | hne]; [right | left; exists j]; smt().
+auto => /> &hr *; split; first by smt(size_ge0).
+move=> i0 h1 h2 h3; rewrite /S.allver; smt().
+qed.
+end section BatchSecurity.
+
+lemma schnorr_stateless (O <: T.MS.Oracle) (gm : glob Schnorr) :
+     hoare [Schnorr(O).setup : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).gen : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).check : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).sig : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).ver : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).akey : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).asig : (glob Schnorr) = gm ==> (glob Schnorr) = gm]
+  /\ hoare [Schnorr(O).aver : (glob Schnorr) = gm ==> (glob Schnorr) = gm].
+proof.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+by proc*; call (_ : true); auto.
+qed.
+
+lemma hash_stateless (O <: T.MS.Oracle) (gh : glob Hash) :
+  hoare [Hash(O).gen : (glob Hash) = gh ==> (glob Hash) = gh].
+proof. by proc; auto. qed.
+lemma hash_gen_noH :
+  equiv [Hash(T.FO).gen ~ Hash(T.FO).gen : true ==> ={res}].
+proof. by proc; auto. qed.
+lemma hash_gen_trace :
+  equiv [Hash(T.PS.Traced(T.FO)).gen ~ Hash(T.FO).gen :
+    ={T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+
+lemma schnorr_machine_setup (UO <: T.UGOracles) (p : T.rpp) (h : T.rin -> T.rout) :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,UO).setw ~ T.ScheduledSetup(Schnorr).setw :
+    ={arg} /\ arg{1} = (p.`1,p.`3,p.`2) /\
+    T.FO.h{1} = h /\ T.FO.h{2} = h /\ T.typed_oracle h ==>
+    ={res} /\ res{2} = T.BlotScheduler.s{2}.`mb_ws /\
+    T.GV.p{1} = p /\ !T.GV.win{1} /\
+    T.GV2.q{1} = T.BlotScheduler.s{2}.`mb_q /\ T.GV.td{1} = T.BlotScheduler.s{2}.`mb_td /\
+    T.STMS.STMSO.pp{1} = (p, T.BlotScheduler.s{2}.`mb_q) /\
+    T.Adversary.st{1} = T.BlotScheduler.s{2}.`mb_as /\
+    T.STMS.STMSO.ws{1} = T.BlotScheduler.s{2}.`mb_ws /\
+    T.STMS.STMSO.nn{1} = T.BlotScheduler.s{2}.`mb_nn /\
+    T.STMS.STMSO.ww{1} = T.BlotScheduler.s{2}.`mb_ww /\
+    T.STMS.STMSO.sk{1} = empty /\
+    T.STMS.STMSO.vk{1} = T.BlotScheduler.s{2}.`mb_vk /\
+    T.STMS.STMSO.hon{1} = T.BlotScheduler.s{2}.`mb_hon /\
+    T.STMS.STMSO.cor{1} = T.BlotScheduler.s{2}.`mb_cor /\
+    T.STMS.STMSO.sgnd{1} = T.BlotScheduler.s{2}.`mb_sgnd /\
+    T.PS.Traced.tr{1} = T.BlotScheduler.s{2}.`mb_trace /\
+    T.BlotScheduler.s{2}.`mb_pc = 2 /\
+    T.setup_weights_frame T.BlotScheduler.s{2} = T.setup_weights_frame (T.blot_initial p) /\
+    T.FO.h{1} = h /\ T.FO.h{2} = h].
+proof. exact (T.machine_setup Schnorr Hash UO p h). qed.
+
+lemma schnorr_akey_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).akey ~ Schnorr(T.FO).akey :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma schnorr_asig_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).asig ~ Schnorr(T.FO).asig :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma schnorr_aver_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).aver ~ Schnorr(T.FO).aver :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ while (={pp,avk,m,t,b,i,T.FO.h,T.PS.Traced.tr}).
+  - wp; call schnorr_ver_trace; auto.
+  auto.
++ auto.
+qed.
+lemma hash_eval_trace :
+  equiv [Hash(T.PS.Traced(T.FO)).eval ~ Hash(T.FO).eval :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; smt(lottery_not_ps). qed.
+lemma relation_setup_trace :
+  equiv [T.RS(Schnorr,Hash,T.PS.Traced(T.FO)).setup ~ T.RS(Schnorr,Hash,T.FO).setup :
+    ={T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; call hash_gen_trace; rnd; call schnorr_setup_trace; auto.
+qed.
+lemma relation_eligible_trace :
+  equiv [T.RS(Schnorr,Hash,T.PS.Traced(T.FO)).eligible ~ T.RS(Schnorr,Hash,T.FO).eligible :
+    ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ sp; if; first by auto.
+  - sp; if; first by auto.
+    + wp; call hash_eval_trace; auto.
+    + auto.
+  - auto.
++ auto.
+qed.
+lemma relation_eval_trace :
+  equiv [T.RS(Schnorr,Hash,T.PS.Traced(T.FO)).eval ~ T.RS(Schnorr,Hash,T.FO).eval :
+    ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ seq 2 2 : (={p,x,z,a,m,b,akms,ttop,T.FO.h,T.PS.Traced.tr}).
+  - call schnorr_asig_trace; call schnorr_akey_trace; auto.
+  if; first by auto.
+  - seq 2 2 : (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+    + wp; call schnorr_aver_trace; auto.
+    seq 1 1 : (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+    + while (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+      - wp; call relation_eligible_trace; auto.
+      auto.
+    if; first by auto.
+    + seq 1 1 : (={p,x,z,a,m,b,akms,ttop,tbod,T.FO.h,T.PS.Traced.tr}).
+      - call schnorr_asig_trace; auto.
+      sp; if; first by auto.
+      - call schnorr_aver_trace; auto.
+      - auto.
+    + auto.
+  - auto.
++ auto.
+qed.
+
+lemma schnorr_forge_execution (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [T.AM.Direct(T.AForgeOracle(T.PS.Traced(T.FO),T.FwdU(T.MachineHash,T.FO,T.UGO(Schnorr,T.FO)))).main ~ T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).main :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    ={arg} /\
+    ={glob T.UGO} /\ T.PS.Traced.tr{1}=base.`mb_trace /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res} /\ res{2}=T.AM.result T.BlotScheduler.s{2}.`mb_am.`2 /\
+    !(T.AM.asking T.BlotScheduler.s{2}.`mb_am.`2 /\ 0 < T.BlotScheduler.s{2}.`mb_am.`3) /\ T.BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob T.UGO} /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    T.signing_registry T.BlotScheduler.s{2} T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.forge_outer_frame T.BlotScheduler.s{2}=T.forge_outer_frame base /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof. exact (T.forge_phase_execution Schnorr (T.UGO(Schnorr)) lottery_not_ps base h). qed.

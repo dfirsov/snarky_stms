@@ -8,8 +8,8 @@
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr DBool DInterval DList RealExp StdBigop.
 import Bigint.
-require STMSUF TotalProb.
-clone include STMSUF.
+require STMSMachines TotalProb.
+clone include STMSMachines.
 
 (* ==================================================================== *)
 (* Analysis operators                                                   *)
@@ -3838,7 +3838,8 @@ case: (hy _ ht) => [hq0 | [hf | [he ha]]].
 - have [vks' [hs ha]] := h1 top hq0; exists vks'; split => //.
   by apply (signers_mono sg m.`1 vks i top vks').
 - by have := enc_top_full top m; rewrite hf.
-have heq := enc_top_inj _ _ he; exists vks; rewrite heq; split => //.
+have hv : topic_valid m.`1 by have := akey_topic_valid pvc vks ws m.`1.`1 m.`1.`2 ha; smt().
+have heq := enc_top_inj _ _ hv he; exists vks; rewrite heq; split => //.
 by rewrite /STMS.signers get_set_sameE /= in_fsetU in_fset1.
 qed.
 

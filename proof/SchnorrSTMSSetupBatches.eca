@@ -1,0 +1,120 @@
+(* Setup batching with explicit saved pending requests. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSDriveSetup.
+clone include SchnorrSTMSDriveSetup.
+
+module SchedulerPendingRun = {
+  proc run() : T.ustep = {
+    var out;
+    out <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance();
+    while (T.is_uask out) { out <@ SchedulerNext.run(); }
+    return out;
+  }
+}.
+lemma batched_pending_run :
+  equiv [SchedulerBatchedRun.run ~ SchedulerPendingRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+proc; inline SchedulerNext.run.
+while (={out,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ out{2}=pending_output T.BlotScheduler.s{2}).
++ wp; call advance_coupled_output.
+  call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto.
+call advance_coupled_output; auto.
+qed.
+lemma state_pending_run :
+  equiv [SchedulerStateLoop.run ~ SchedulerPendingRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+transitivity SchedulerBatchedRun.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact state_batched_run.
+exact batched_pending_run.
+qed.
+lemma state_body_pending :
+  equiv [SchedulerStateBody.run ~ SchedulerPendingRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+transitivity SchedulerStateLoop.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{2}=pending_output T.BlotScheduler.s{2}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+  - call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto.
+  auto.
+exact state_pending_run.
+qed.
+module SchedulerBatchedSetup = {
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : T.ustep = {
+    var out;
+    SchedulerStart.run(pms,pvc,k);
+    out <@ SchedulerPendingRun.run();
+    return out;
+  }
+}.
+lemma state_setup_batched :
+  equiv [SchedulerStateSetup.run ~ SchedulerBatchedSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{1}=T.BlotScheduler.s{1}.`mb_ws /\
+    res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+proc; call state_body_pending.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.
+lemma scheduled_setup_batched :
+  equiv [T.ScheduledSetup(Schnorr).setw ~ SchedulerBatchedSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 /\
+    res{1}=T.BlotScheduler.s{1}.`mb_ws /\ res{2}=T.USetW res{1}].
+proof.
+transitivity SchedulerStateSetup.run
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2)
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ res{1}=T.BlotScheduler.s{1}.`mb_ws /\
+    res{2}=pending_output T.BlotScheduler.s{2}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; rewrite /pending_output; smt().
++ exact scheduled_setup_state.
+exact state_setup_batched.
+qed.
+module DriveSetupDrain = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : T.ustep = {
+    D.s <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init(pms,pvc,k);
+    D.w <- []; D.ph <- 0; D.qs <- fset0;
+    while (T.is_uask D.s) { D.step0(); }
+    return D.s;
+  }
+}.
+lemma drive_setup_drain :
+  equiv [DriveSetupDrain.run ~ SchedulerBatchedSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 /\
+    T.Drive.s{1}=res{2} /\ T.Drive.ph{1}=0 /\ T.Drive.w{1}=[]].
+proof.
+proc; inline{2} SchedulerPendingRun.run.
+seq 4 2 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=out0{2} /\
+  out0{2}=pending_output T.BlotScheduler.s{2} /\ setup_state T.BlotScheduler.s{1} /\
+  T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\ T.Drive.ph{1}=0 /\ T.Drive.w{1}=[]).
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init SchedulerStart.run.
+  wp; call setup_advance_coupled.
+  auto => />; rewrite /T.blot_initial /setup_state; smt().
+wp; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=out0{2} /\
+  out0{2}=pending_output T.BlotScheduler.s{2} /\ setup_state T.BlotScheduler.s{1} /\
+  T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\ T.Drive.ph{1}=0 /\ T.Drive.w{1}=[]).
++ call drive_setup_next; auto.
+auto => />; smt(setup_pending_stop).
+qed.

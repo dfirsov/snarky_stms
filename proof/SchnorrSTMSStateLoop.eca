@@ -1,0 +1,151 @@
+(* Replace output-driven stopping by the scheduler's saved-state predicate. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSMicroCompose.
+clone include SchnorrSTMSMicroCompose.
+
+op scheduler_stopped (s:T.blot_state) =
+  T.scheduler_phase s.`mb_pc=5 /\ !T.is_uask (pending_output s).
+
+lemma advance_continuing :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    !scheduler_stopped T.BlotScheduler.s ==> res=None \/ T.is_uask (oget res)].
+proof.
+proc*; case (T.scheduler_phase T.BlotScheduler.s.`mb_pc=5).
++ exlim T.BlotScheduler.s => base.
+  call (pending_step_hoare base); auto => />; rewrite /scheduler_stopped; smt().
+call internal_step_none; auto => />; smt().
+qed.
+module SchedulerMicroOutput = {
+  proc run() : T.ustep option = {
+    var out;
+    out <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step();
+    if (out<>None /\ T.is_uask (oget out)) {
+      SchedulerService.run(T.uask_of (oget out));
+    }
+    return out;
+  }
+}.
+lemma micro_output_continuing :
+  hoare [SchedulerMicroOutput.run : !scheduler_stopped T.BlotScheduler.s ==>
+    res=None \/ T.is_uask (oget res)].
+proof.
+proc; seq 1 : (out=None \/ T.is_uask (oget out)).
++ call advance_continuing; auto.
+if; [call (_ : true) | ]; auto.
+qed.
+lemma micro_output_micro :
+  equiv [SchedulerMicroOutput.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ !scheduler_stopped T.BlotScheduler.s{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (res{1}=None \/ T.is_uask (oget res{1}))].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) micro_output_continuing _.
+proc; sim.
+qed.
+
+module SchedulerStateLoop = {
+  proc run() : T.ustep = {
+    while (!scheduler_stopped T.BlotScheduler.s) { SchedulerMicro.run(); }
+    return pending_output T.BlotScheduler.s;
+  }
+}.
+
+module SchedulerOutputLoop = {
+  proc run() : T.ustep = {
+    var out;
+    out <- None;
+    while (out=None \/ T.is_uask (oget out)) { out <@ SchedulerMicroOutput.run(); }
+    return oget out;
+  }
+}.
+lemma flat_after_output_loop :
+  equiv [SchedulerFlatAfter.run ~ SchedulerOutputLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; inline SchedulerMicroOutput.run; sim. qed.
+lemma micro_output_stopped (base:T.blot_state) h u :
+  phoare [SchedulerMicroOutput.run : T.BlotScheduler.s=base /\ scheduler_stopped base /\ T.FO.h=h /\ (glob T.UGO)=u ==>
+    T.BlotScheduler.s=base /\ res=Some (pending_output base) /\ T.FO.h=h /\ (glob T.UGO)=u] = 1%r.
+proof.
+proc; rcondf 2; first by call (pending_step_hoare base);
+  auto => />; rewrite /scheduler_stopped; smt().
+call (pending_step base); auto => />; rewrite /scheduler_stopped; smt().
+qed.
+lemma micro_output_stopped_hoare (base:T.blot_state) h u :
+  hoare [SchedulerMicroOutput.run : T.BlotScheduler.s=base /\ scheduler_stopped base /\ T.FO.h=h /\ (glob T.UGO)=u ==>
+    T.BlotScheduler.s=base /\ res=Some (pending_output base) /\ T.FO.h=h /\ (glob T.UGO)=u].
+proof. by conseq (micro_output_stopped base h u). qed.
+lemma output_state_loop :
+  equiv [SchedulerOutputLoop.run ~ SchedulerStateLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; splitwhile{1} 2 : (!scheduler_stopped T.BlotScheduler.s).
+seq 2 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  scheduler_stopped T.BlotScheduler.s{1} /\ (out{1}=None \/ T.is_uask (oget out{1}))).
++ while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (out{1}=None \/ T.is_uask (oget out{1}))).
+  - call micro_output_micro; auto => />; smt().
+  auto => />; smt().
+exists* T.BlotScheduler.s{1},T.FO.h{1},(glob T.UGO){1}; elim* => base h u.
+unroll{1} 1; rcondt{1} 1; first by auto.
+rcondf{1} 2; first by move=> &m; call (micro_output_stopped_hoare base h u);
+  auto => />; rewrite /scheduler_stopped; smt().
+call{1} (micro_output_stopped base h u).
+auto => />; rewrite /scheduler_stopped; smt().
+qed.
+lemma flat_after_state_loop :
+  equiv [SchedulerFlatAfter.run ~ SchedulerStateLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerOutputLoop.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact flat_after_output_loop.
+exact output_state_loop.
+qed.
+
+lemma state_batched_run :
+  equiv [SchedulerStateLoop.run ~ SchedulerBatchedRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerFlatAfter.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ symmetry; conseq flat_after_state_loop => />; smt().
+exact flat_after_batched_run.
+qed.
+module SchedulerStateForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ SchedulerStateLoop.run();
+    return if T.is_forge out then T.forge_of out else (witness,[],[]);
+  }
+}.
+lemma state_batched_decode :
+  equiv [SchedulerStateForge.run ~ SchedulerBatchedDecode.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; call state_batched_run; auto. qed.
+lemma state_forge_batched (base:T.blot_state) :
+  equiv [SchedulerStateForge.run ~ SchedulerBatchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    T.scheduler_phase base.`mb_pc=5 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerBatchedDecode.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   T.scheduler_phase base.`mb_pc=5 ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact state_batched_decode.
+exact (batched_decode_forge base).
+qed.

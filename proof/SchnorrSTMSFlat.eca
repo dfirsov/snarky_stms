@@ -1,0 +1,222 @@
+(* Flatten the internal batching loop without changing oracle interactions. *)
+require import AllCore List Distr.
+require SchnorrSTMSBatch.
+clone include SchnorrSTMSBatch.
+
+module SchedulerFlat = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.ustep = {
+    var out,rounds;
+    rounds <- 0;
+    out <- None;
+    while (out=None \/ T.is_uask (oget out)) {
+      if (out<>None) {
+        SchedulerService.run(T.uask_of (oget out));
+        rounds <- rounds+1;
+      }
+      out <@ B.advance_step();
+    }
+    return oget out;
+  }
+}.
+module SchedulerCountedBatch = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.ustep = {
+    var out,rounds;
+    rounds <- 0;
+    out <- None;
+    while (out=None) { out <@ B.advance_step(); }
+    while (T.is_uask (oget out)) {
+      SchedulerService.run(T.uask_of (oget out));
+      rounds <- rounds+1;
+      out <- None;
+      while (out=None) { out <@ B.advance_step(); }
+    }
+    return oget out;
+  }
+}.
+
+lemma flat_counted_batch :
+  equiv [SchedulerFlat.run ~ SchedulerCountedBatch.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; splitwhile{1} 3 : (out=None).
+seq 3 3 : (={out,rounds,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ out{1}<>None).
++ while (={out,rounds,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+  - rcondf{1} 1; first by auto.
+    call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto => />.
+  auto => />; smt().
+async while [(fun c => out=None \/ rounds<c),rounds{1}+1]
+            [(fun c => rounds<c),rounds{2}+1]
+  (!(out=None \/ T.is_uask (oget out)){1}) (!(T.is_uask (oget out)){2}) :
+  (={out,rounds,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ out{1}<>None).
++ smt().
++ move=> v1 v2.
+  unroll{1} 1; unroll{2} 1.
+  rcondt{1} 1; first by auto => />; smt().
+  rcondt{2} 1; first by auto => />; smt().
+  rcondt{1} 1; first by auto => />.
+  rcondf{2} 5; first by move=> &m; while (rounds=v2);
+    [call (_ : true); auto | wp; call (_ : true); auto => />; smt()].
+  unroll{2} 4; rcondt{2} 4; first by move=> &m; wp; call (_ : true); auto.
+  wp; while (={out,rounds,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ rounds{1}=v1 /\ rounds{2}=v2).
+  - rcondf{1} 1; first by auto => />; smt().
+    call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto => />; smt().
+  wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt().
++ move=> &m2; exfalso => />; smt().
++ move=> &m1; exfalso => />; smt().
++ rcondf 1; auto => />; smt().
++ rcondf 1; auto => />; smt().
+auto => />.
+qed.
+
+module SchedulerDrain = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.ustep option = {
+    var r;
+    r <- None;
+    while (r=None) { r <@ B.advance_step(); }
+    return r;
+  }
+}.
+module SchedulerDrainRun = {
+  proc run() : T.ustep = {
+    var out;
+    out <@ SchedulerDrain.run();
+    while (T.is_uask (oget out)) {
+      SchedulerService.run(T.uask_of (oget out));
+      out <@ SchedulerDrain.run();
+    }
+    return oget out;
+  }
+}.
+module SchedulerBatchedRun = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.ustep = {
+    var out;
+    out <@ B.advance();
+    while (T.is_uask out) {
+      SchedulerService.run(T.uask_of out);
+      out <@ B.advance();
+    }
+    return out;
+  }
+}.
+
+lemma drain_advance :
+  equiv [SchedulerDrain.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    res{1}=Some res{2} /\ ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; while (={r,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto.
+auto => />; smt().
+qed.
+
+lemma counted_drain :
+  equiv [SchedulerCountedBatch.run ~ SchedulerDrainRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; inline SchedulerDrain.run; sim. qed.
+
+lemma drain_batched_run :
+  equiv [SchedulerDrainRun.run ~ SchedulerBatchedRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ out{1}=Some out{2}).
++ call drain_advance.
+  call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />.
+call drain_advance; auto => />.
+qed.
+
+lemma flat_batched_run :
+  equiv [SchedulerFlat.run ~ SchedulerBatchedRun.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerCountedBatch.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact flat_counted_batch.
+transitivity SchedulerDrainRun.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact counted_drain.
++ exact drain_batched_run.
+qed.
+
+lemma advance_coupled_output :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}) _ advance_output => //.
+by sim.
+qed.
+
+module SchedulerBatchedDecode = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ SchedulerBatchedRun.run();
+    return if T.is_forge out then T.forge_of out else (witness,[],[]);
+  }
+}.
+module SchedulerFlatForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ SchedulerFlat.run();
+    return if T.is_forge out then T.forge_of out else (witness,[],[]);
+  }
+}.
+
+lemma batched_decode_forge (base:T.blot_state) :
+  equiv [SchedulerBatchedDecode.run ~ SchedulerBatchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    T.scheduler_phase base.`mb_pc=5 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SchedulerBatchedRun.run SchedulerNext.run; wp.
+while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ out0{1}=out{2} /\
+  out{2}=pending_output T.BlotScheduler.s{2}).
++ wp; call advance_coupled_output.
+  call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />.
+wp; call{1} (pending_advance base); auto => />.
+qed.
+
+lemma flat_decode_batched :
+  equiv [SchedulerFlatForge.run ~ SchedulerBatchedDecode.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; call flat_batched_run; auto. qed.
+
+lemma flat_forge_batched (base:T.blot_state) :
+  equiv [SchedulerFlatForge.run ~ SchedulerBatchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    T.scheduler_phase base.`mb_pc=5 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerBatchedDecode.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   T.scheduler_phase base.`mb_pc=5 ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact flat_decode_batched.
++ exact (batched_decode_forge base).
+qed.

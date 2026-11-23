@@ -1,0 +1,517 @@
+(* Whole component games for the concrete Schnorr STMS realization. *)
+require import AllCore List Distr DMap DProd.
+require SchnorrSTMS.
+clone include SchnorrSTMS.
+
+module SplitOracle = {
+  var lot : hin -> int
+  var other : S.product_in -> S.product_out
+  proc init() : unit = {
+    lot <$ T.dH;
+    other <$ S.dProduct;
+  }
+  proc get(q : T.rin) : T.rout = {
+    return T.combine lot other q;
+  }
+}.
+module PairedInit = {
+  proc init() : unit = {
+    var p;
+    p <@ T.PSa.S.sample(T.dH, S.dProduct);
+    SplitOracle.lot <- p.`1;
+    SplitOracle.other <- p.`2;
+  }
+}.
+module SplitInit = {
+  proc init() : unit = {
+    var p;
+    p <@ T.PSa.S.sample2(T.dH, S.dProduct);
+    SplitOracle.lot <- p.`1;
+    SplitOracle.other <- p.`2;
+  }
+}.
+
+lemma paired_init :
+  equiv [T.FO.init ~ PairedInit.init : true ==>
+    T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}].
+proof.
+proc; inline T.PSa.S.sample; wp.
+rnd T.splitf (fun (p : (hin -> int) * (S.product_in -> S.product_out)) => T.combine p.`1 p.`2).
+auto => />; split.
+- by move=> p _; rewrite T.splitf_combine.
+move=> _; split.
+- move=> p _; rewrite /T.dh /T.dO dmap1E /(\o) /pred1; apply mu_eq => q /=.
+  by apply eq_iff; split => [-> // | /T.combine_inj ->].
+move=> _ h; rewrite /T.dh /T.dO => /supp_dmap [p [hp ->>]].
+by rewrite T.splitf_combine.
+qed.
+lemma paired_split :
+  equiv [PairedInit.init ~ SplitInit.init : true ==> ={glob SplitOracle}].
+proof. by proc; wp; call T.PSa.sample_sample2; auto. qed.
+lemma split_init :
+  equiv [T.FO.init ~ SplitOracle.init : true ==>
+    T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}].
+proof.
+transitivity PairedInit.init
+  (true ==> T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2})
+  (true ==> ={glob SplitOracle}).
+- by move=> &1 &2 _; smt().
+- by move=> &1 &m &2 />.
+- exact paired_init.
+transitivity SplitInit.init (true ==> ={glob SplitOracle}) (true ==> ={glob SplitOracle}) => //.
+- exact paired_split.
+by proc; inline T.PSa.S.sample2; auto.
+qed.
+
+lemma split_aver :
+  equiv [Schnorr(T.FO).aver ~ Schnorr(SplitOracle).aver :
+    ={arg} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2} ==>
+    ={res}].
+proof.
+proc; sp; if => //.
+while (={pp,avk,m,t,b,i} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- inline Schnorr(T.FO).ver Schnorr(SplitOracle).ver
+    S.Schnorr(SchnorrROView(T.FO)).h1 S.Schnorr(SchnorrROView(T.FO)).h2
+    S.Schnorr(SchnorrROView(SplitOracle)).h1 S.Schnorr(SchnorrROView(SplitOracle)).h2
+    SchnorrROView(T.FO).get SchnorrROView(SplitOracle).get T.FO.get SplitOracle.get.
+  auto => />; smt().
+by auto.
+qed.
+
+section AggregateSplit.
+declare module A <: T.MS.Adv_AggUF {-T.FO, -SplitOracle, -T.MS.MSO}.
+lemma aggregate_split :
+  equiv [T.MS.AggUF(Schnorr,T.FO,A).main ~
+         T.MS.AggUF(Schnorr,SplitOracle,A).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+seq 2 2 : (={glob A,b} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by call split_init; auto.
+seq 1 1 : (={glob A,glob T.MS.MSO,b} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by inline *; auto.
+seq 1 1 : (={glob T.MS.MSO,b,m,vks,t} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- call (_ : ={glob T.MS.MSO} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  by auto.
+if => //.
+inline Schnorr(T.FO).akey Schnorr(SplitOracle).akey; sp.
+if => //.
+call split_aver; auto.
+qed.
+end section AggregateSplit.
+
+module WithLottery (O : S.ProductOracle) = {
+  var lot : hin -> int
+  proc init() : unit = { lot <$ T.dH; }
+  proc get(q : T.rin) : T.rout = {
+    var r, y;
+    r <- witness;
+    match q with
+    | T.HQ a => { r <- T.HR (lot a); }
+    | T.OQ x => { y <@ O.get(x); r <- T.OR y; }
+    end;
+    return r;
+  }
+}.
+module LiftAggregate (A : T.MS.Adv_AggUF) (O : S.ProductOracle) (Go : S.MS.GOracles) = {
+  proc run(p : S.pp) : S.msg * S.G.group list * S.sig list = {
+    var r;
+    WithLottery(O).init();
+    r <@ A(WithLottery(O),Go).run(p);
+    return r;
+  }
+}.
+
+lemma product_aver :
+  equiv [Schnorr(SplitOracle).aver ~ S.Schnorr(S.Read(S.SchnorrView(S.Joint))).aver :
+    ={arg} /\ SplitOracle.other{1} = S.Joint.h{2} ==> ={res}].
+proof.
+proc; sp; if => //.
+while (={pp,avk,m,t,b,i} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- by inline *; auto => />; smt().
+by auto.
+qed.
+
+section AggregateProduct.
+declare module A <: T.MS.Adv_AggUF {-T.FO, -SplitOracle, -WithLottery, -S.Joint, -T.MS.MSO, -S.MS.MSO}.
+lemma aggregate_product :
+  equiv [T.MS.AggUF(Schnorr,SplitOracle,A).main ~
+         S.JointRun(S.ProductAgg(LiftAggregate(A))).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+inline SplitOracle.init S.Joint.init
+  S.ProductAgg(LiftAggregate(A),S.Joint).run
+  S.MS.AggUF(S.Schnorr,S.Read(S.SchnorrView(S.Joint)),S.AggView(LiftAggregate(A),S.Joint)).main
+  S.AggView(LiftAggregate(A),S.Joint,S.Read(S.SchnorrView(S.Joint)),S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  LiftAggregate(A,S.Joint,S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  WithLottery(S.Joint).init S.Read(S.SchnorrView(S.Joint)).init
+  T.MS.MSO(Schnorr,SplitOracle).init S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint))).init
+  Schnorr(SplitOracle).setup S.Schnorr(S.Read(S.SchnorrView(S.Joint))).setup.
+swap{2} 14 -13.
+seq 12 14 : (={glob A} /\ b{1} = b1{2} /\ p0{2} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- by auto.
+seq 1 3 : (={m,vks,t} /\ b{1} = b1{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- wp; call (_ : T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + proc; inline *; sp; match{2}; auto => />; smt().
+  by auto.
+wp; if; first by auto => />; rewrite /T.MS.msp /T.MS.signed_on /S.MS.signed_on; smt().
+- inline Schnorr(SplitOracle).akey S.Schnorr(S.Read(S.SchnorrView(S.Joint))).akey; sp.
+  if => //; call product_aver; auto.
+by auto.
+qed.
+end section AggregateProduct.
+
+section PredictionSplit.
+declare module A <: T.MS.Adv_HMP {-T.FO, -SplitOracle, -T.MS.MSO}.
+lemma prediction_split :
+  equiv [T.MS.ProjPred(Schnorr,T.FO,A).main ~
+         T.MS.ProjPred(Schnorr,SplitOracle,A).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+seq 2 2 : (={glob A,b} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by call split_init; auto.
+seq 1 1 : (={glob A,glob T.MS.MSO,b} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by inline *; auto.
+seq 1 1 : (={glob T.MS.MSO,b,i,m,sf} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- call (_ : ={glob T.MS.MSO} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  by auto.
+if => //.
+by inline *; auto => />; smt().
+qed.
+end section PredictionSplit.
+
+module LiftPrediction (A : T.MS.Adv_HMP) (O : S.ProductOracle) (Go : S.MS.GOracles) = {
+  proc run(p : S.pp) : int * S.msg * S.sproj = {
+    var r;
+    WithLottery(O).init();
+    r <@ A(WithLottery(O),Go).run(p);
+    return r;
+  }
+}.
+
+section PredictionProduct.
+declare module A <: T.MS.Adv_HMP {-T.FO, -SplitOracle, -WithLottery, -S.Joint, -T.MS.MSO, -S.MS.MSO}.
+lemma prediction_product :
+  equiv [T.MS.ProjPred(Schnorr,SplitOracle,A).main ~
+         S.JointRun(S.ProductPred(LiftPrediction(A))).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+inline SplitOracle.init S.Joint.init
+  S.ProductPred(LiftPrediction(A),S.Joint).run
+  S.MS.ProjPred(S.Schnorr,S.Read(S.SchnorrView(S.Joint)),S.PredView(LiftPrediction(A),S.Joint)).main
+  S.PredView(LiftPrediction(A),S.Joint,S.Read(S.SchnorrView(S.Joint)),S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  LiftPrediction(A,S.Joint,S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  WithLottery(S.Joint).init S.Read(S.SchnorrView(S.Joint)).init
+  T.MS.MSO(Schnorr,SplitOracle).init S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint))).init
+  Schnorr(SplitOracle).setup S.Schnorr(S.Read(S.SchnorrView(S.Joint))).setup.
+swap{2} 14 -13.
+seq 12 14 : (={glob A} /\ b{1} = b1{2} /\ p0{2} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- by auto.
+seq 1 3 : (={i,m,sf} /\ b{1} = b1{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- wp; call (_ : T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + proc; inline *; sp; match{2}; auto => />; smt().
+  by auto.
+wp; if; first by auto => />; rewrite /T.MS.msp /T.MS.signed_on /S.MS.signed_on; smt().
+- by inline *; auto => />; smt().
+by auto.
+qed.
+end section PredictionProduct.
+
+module CanonicalSplit (A : T.Adv_ProjCanon) = {
+  proc main() : bool = {
+    var l, k, b, ok, tr;
+
+    b <- false;
+    SplitOracle.init();
+    T.MS.MSO(Schnorr,SplitOracle).init();
+    l <@ A(SplitOracle, T.MS.MSO(Schnorr,SplitOracle)).run(T.MS.MSO.pp);
+    if (1 <= size l /\ all (fun (tr : S.G.group * S.msg * S.sig) => T.MS.msp T.MS.MSO.pp tr.`2) l) {
+      k <- 0;
+      while (k < size l) {
+        tr <- nth witness l k;
+        ok <@ Schnorr(SplitOracle).ver(T.MS.MSO.pp, tr.`1, tr.`2, tr.`3);
+        b  <- b \/ (ok /\ T.MS.proj T.MS.MSO.pp tr.`3 <> T.val (T.omega (T.combine SplitOracle.lot SplitOracle.other)) T.MS.MSO.pp tr.`1 tr.`2);
+        k  <- k + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+module LiftCanonical (A : T.Adv_ProjCanon) (O : S.ProductOracle) (Go : S.MS.GOracles) = {
+  proc run(p : S.pp) : (S.G.group * S.msg * S.sig) list = {
+    var r;
+    WithLottery(O).init();
+    r <@ A(WithLottery(O),Go).run(p);
+    return r;
+  }
+}.
+
+section CanonicalSplit.
+declare module A <: T.Adv_ProjCanon {-T.FO, -SplitOracle, -T.MS.MSO}.
+lemma canonical_split :
+  equiv [T.ProjCanon(Schnorr,A).main ~
+         CanonicalSplit(A).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+seq 2 2 : (={glob A,b} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by call split_init; auto.
+seq 1 1 : (={glob A,glob T.MS.MSO,b} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by inline *; auto.
+seq 1 1 : (={glob T.MS.MSO,b,l} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- call (_ : ={glob T.MS.MSO} /\ T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  by auto.
+if => //.
+while (={l,k,b} /\ ={glob T.MS.MSO} /\
+  T.FO.h{1} = T.combine SplitOracle.lot{2} SplitOracle.other{2}).
+- by inline *; auto => />; smt().
+by auto.
+qed.
+end section CanonicalSplit.
+section CanonicalProduct.
+declare module A <: T.Adv_ProjCanon {-T.FO, -SplitOracle, -WithLottery, -S.Joint, -T.MS.MSO, -S.MS.MSO}.
+lemma canonical_product :
+  equiv [CanonicalSplit(A).main ~
+         S.JointRun(S.ProductCanon(LiftCanonical(A))).main :
+    ={glob A} ==> ={res}].
+proof.
+proc.
+inline SplitOracle.init S.Joint.init
+  S.ProductCanon(LiftCanonical(A),S.Joint).run
+  S.CanonOracle(S.Read(S.SchnorrView(S.Joint)),S.CanonView(LiftCanonical(A),S.Joint)).main
+  S.CanonView(LiftCanonical(A),S.Joint,S.Read(S.SchnorrView(S.Joint)),S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  LiftCanonical(A,S.Joint,S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint)))).run
+  WithLottery(S.Joint).init S.Read(S.SchnorrView(S.Joint)).init
+  T.MS.MSO(Schnorr,SplitOracle).init S.MS.MSO(S.Schnorr,S.Read(S.SchnorrView(S.Joint))).init
+  Schnorr(SplitOracle).setup S.Schnorr(S.Read(S.SchnorrView(S.Joint))).setup.
+swap{2} 14 -13.
+seq 12 14 : (={glob A} /\ b{1} = b1{2} /\ p0{2} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- by auto.
+seq 1 3 : (={l} /\ b{1} = b1{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+- wp; call (_ : T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\
+    T.MS.MSO.sk{1} = S.MS.MSO.sk{2} /\
+    T.MS.MSO.vk{1} = S.MS.MSO.vk{2} /\
+    T.MS.MSO.hon{1} = S.MS.MSO.hon{2} /\
+    T.MS.MSO.cor{1} = S.MS.MSO.cor{2} /\
+    T.MS.MSO.sgnd{1} = S.MS.MSO.sgnd{2} /\
+    T.MS.MSO.sigs{1} = S.MS.MSO.sigs{2} /\
+    SplitOracle.lot{1} = WithLottery.lot{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+  + by proc; inline *; sp; if; auto => />; smt().
+  + by proc; inline *; auto => />; smt().
+  + by proc; inline *; sp; if; auto => />; smt().
+  + proc; inline *; sp; match{2}; auto => />; smt().
+  by auto.
+wp; if; first by auto => />; rewrite /T.MS.msp; smt().
+- while (={l} /\ k{1} = i{2} /\ b{1} = b1{2} /\
+    T.MS.MSO.pp{1} = S.MS.MSO.pp{2} /\ SplitOracle.other{1} = S.Joint.h{2}).
+  + inline *; auto => />; rewrite /T.MS.proj /T.val /canonical_projection /T.omega /omega_function; smt().
+  by auto.
+by auto.
+qed.
+end section CanonicalProduct.
+
+section ConcreteAggregateBound.
+declare module A <: T.MS.Adv_AggUF
+  {-T.FO, -T.MS.MSO, -SplitOracle, -WithLottery, -S.Joint, -S.WithAux,
+   -S.CR.RO, -S.CR.FRO, -S.CE.FunRO, -S.SRO, -S.BadRO, -S.Cnt, -S.CntG,
+   -S.MS.MSO, -S.UF1, -S.RS, -S.UF2, -S.XRO.RO, -S.XRO.FRO,
+   -S.CAL, -S.HRO.RO, -S.HRO.FRO}.
+declare axiom ge0_qchal : 0 <= S.qchal.
+declare axiom ge0_qsign : 0 <= S.qsign.
+declare axiom ge1_qgen : 1 <= S.qgen.
+declare axiom A_qchal
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux, -S.Cnt})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux, -S.Cnt}) :
+  hoare [S.AggWithAux(LiftAggregate(A),S.Cnt(O),Go).run :
+    S.Cnt.c = 0 ==> S.Cnt.c <= S.qchal].
+declare axiom A_qsign (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
+  hoare [S.AggWithAux(LiftAggregate(A),S.ROv(P),S.CntG(S.GOv(P))).run :
+    S.CntG.ns = 0 ==> S.CntG.ns <= S.qsign].
+declare axiom A_qgen (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
+  hoare [S.AggWithAux(LiftAggregate(A),S.ROv(P),S.CntG(S.GOv(P))).run :
+    S.CntG.ng = 0 /\ S.CntG.seen = FSet.fset0 ==> S.CntG.ng <= S.qgen].
+declare axiom A_ll
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless S.AggWithAux(LiftAggregate(A),O,Go).run.
+
+lemma schnorr_stms_aggregate_bound &m :
+  Pr[T.MS.AggUF(Schnorr,T.FO,A).main() @ &m : res]
+  <= (S.qchal + 1 + S.qsign * (S.qchal + S.qsign))%r / S.G.order%r
+    + S.qgen%r * (`|Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(A))))).main() @ &m : res]
+                    - Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(A))))).main() @ &m : res]|
+                  + (S.qchal + 2)%r / S.G.order%r).
+proof.
+have -> : Pr[T.MS.AggUF(Schnorr,T.FO,A).main() @ &m : res] =
+  Pr[T.MS.AggUF(Schnorr,SplitOracle,A).main() @ &m : res]
+  by byequiv (aggregate_split A).
+have -> : Pr[T.MS.AggUF(Schnorr,SplitOracle,A).main() @ &m : res] =
+  Pr[S.JointRun(S.ProductAgg(LiftAggregate(A))).main() @ &m : res]
+  by byequiv (aggregate_product A).
+exact (S.schnorr_agg_uf_product (LiftAggregate(A)) ge0_qchal A_qchal
+  ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section ConcreteAggregateBound.
+
+section ConcretePredictionBound.
+declare module A <: T.MS.Adv_HMP
+  {-T.FO, -T.MS.MSO, -SplitOracle, -WithLottery, -S.Joint, -S.WithAux,
+   -S.CR.RO, -S.CR.FRO, -S.CE.FunRO, -S.SRO, -S.BadRO, -S.Cnt, -S.CntG,
+   -S.MS.MSO, -S.RS, -S.UF2, -S.PP2, -S.XRO.RO, -S.XRO.FRO,
+   -S.ES, -S.ARO.RO, -S.ARO.FRO}.
+declare axiom ge0_qchal : 0 <= S.qchal.
+declare axiom ge0_qsign : 0 <= S.qsign.
+declare axiom ge1_qgen : 1 <= S.qgen.
+declare axiom A_qchal
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux, -S.Cnt})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux, -S.Cnt}) :
+  hoare [S.PredWithAux(LiftPrediction(A),S.Cnt(O),Go).run :
+    S.Cnt.c = 0 ==> S.Cnt.c <= S.qchal].
+declare axiom A_qsign (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
+  hoare [S.PredWithAux(LiftPrediction(A),S.ROv(P),S.CntG(S.GOv(P))).run :
+    S.CntG.ns = 0 ==> S.CntG.ns <= S.qsign].
+declare axiom A_qgen (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
+  hoare [S.PredWithAux(LiftPrediction(A),S.ROv(P),S.CntG(S.GOv(P))).run :
+    S.CntG.ng = 0 /\ S.CntG.seen = FSet.fset0 ==> S.CntG.ng <= S.qgen].
+declare axiom A_ll
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless S.PredWithAux(LiftPrediction(A),O,Go).run.
+
+lemma schnorr_stms_prediction_bound &m :
+  Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res]
+  <= (S.qsign * (S.qchal + S.qsign))%r / S.G.order%r
+    + S.qgen%r * (`|Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]
+                    - Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]|
+                  + 3%r / S.G.order%r).
+proof.
+have -> : Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res] =
+  Pr[T.MS.ProjPred(Schnorr,SplitOracle,A).main() @ &m : res]
+  by byequiv (prediction_split A).
+have -> : Pr[T.MS.ProjPred(Schnorr,SplitOracle,A).main() @ &m : res] =
+  Pr[S.JointRun(S.ProductPred(LiftPrediction(A))).main() @ &m : res]
+  by byequiv (prediction_product A).
+exact (S.schnorr_proj_pred_product (LiftPrediction(A)) ge0_qchal A_qchal
+  ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section ConcretePredictionBound.
+
+section ConcreteCanonicalBound.
+declare module A <: T.Adv_ProjCanon
+  {-T.FO, -T.MS.MSO, -SplitOracle, -WithLottery, -S.Joint, -S.WithAux,
+   -S.CR.RO, -S.CR.FRO, -S.CE.FunRO, -S.SRO, -S.BadRO, -S.Cnt, -S.MS.MSO}.
+declare axiom ge0_qchal : 0 <= S.qchal.
+declare axiom ge0_kout : 0 <= S.kout.
+declare axiom A_qchal
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux, -S.Cnt})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux, -S.Cnt}) :
+  hoare [S.CanonWithAux(LiftCanonical(A),S.Cnt(O),Go).run :
+    S.Cnt.c = 0 ==> S.Cnt.c <= S.qchal].
+declare axiom A_kout
+  (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux})
+  (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux}) :
+  hoare [S.CanonWithAux(LiftCanonical(A),O,Go).run : true ==> size res <= S.kout].
+lemma schnorr_stms_canonical_bound &m :
+  Pr[T.ProjCanon(Schnorr,A).main() @ &m : res]
+  <= (S.qchal + S.kout)%r / S.G.order%r.
+proof.
+have -> : Pr[T.ProjCanon(Schnorr,A).main() @ &m : res] =
+  Pr[CanonicalSplit(A).main() @ &m : res] by byequiv (canonical_split A).
+have -> : Pr[CanonicalSplit(A).main() @ &m : res] =
+  Pr[S.JointRun(S.ProductCanon(LiftCanonical(A))).main() @ &m : res]
+  by byequiv (canonical_product A).
+exact (S.schnorr_proj_canon_product (LiftCanonical(A)) ge0_qchal ge0_kout A_qchal A_kout &m).
+qed.
+end section ConcreteCanonicalBound.

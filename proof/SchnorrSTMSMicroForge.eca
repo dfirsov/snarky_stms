@@ -1,0 +1,80 @@
+(* Complete adversary phase executed through individual scheduler steps. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSMicroSign.
+clone include SchnorrSTMSMicroSign.
+
+lemma forge_signing_progress (base:T.blot_state) (i:int) (m:T.msg) (vks:S.G.group option list) :
+  hoare [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run :
+    T.BlotScheduler.s=base /\ base.`mb_pc=3 /\
+    T.AM.question base.`mb_am.`2=T.AQSign i m vks ==>
+    T.BlotScheduler.s.`mb_pc=3 /\ T.BlotScheduler.s.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+proc; sp; match.
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  wp; rnd; wp.
+  call (T.signing_row_frame_fixed Schnorr (T.UGO(Schnorr)) lottery_not_ps base).
+  auto => />; rewrite /T.signing_outer_frame /T.sign_frame /=; smt().
+qed.
+
+lemma forge_nonsigning_micro_full (base:T.blot_state) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ NonSigningMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=3 /\ T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 /\
+    nonsigning_query (T.AM.question base.`mb_am.`2) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.BlotScheduler.s{1}.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+conseq (forge_nonsigning_step_micro base) _ (nonsigning_micro_complete base) => />; smt().
+qed.
+
+lemma forge_signing_micro_full (base:T.blot_state) (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ SigningRequestMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=3 /\ T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 /\
+    T.AM.question base.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.BlotScheduler.s{1}.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+conseq (forge_signing_step_micro i m vks) (forge_signing_progress base i m vks) _ => />; smt().
+qed.
+
+lemma forge_step_micro_full (base:T.blot_state) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ ForgeMicroStep.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=3 /\ T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.BlotScheduler.s{1}.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+proc*; inline{2} ForgeMicroStep.run; sp; match{2}.
++ call (forge_nonsigning_micro_full base).
+  auto => />; rewrite /nonsigning_query; smt().
++ call (forge_nonsigning_micro_full base).
+  auto => />; rewrite /nonsigning_query; smt().
++ call (forge_nonsigning_micro_full base).
+  auto => />; rewrite /nonsigning_query; smt().
++ ecall (forge_signing_micro_full base i{2} m{2} vks{2}); auto => />; smt().
+qed.
+
+module ForgeMicroPhase = {
+  proc loop() : T.AM.snapshot = {
+    while (T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3) {
+      ForgeMicroStep.run();
+    }
+    return T.BlotScheduler.s.`mb_am;
+  }
+}.
+lemma forge_phase_micro :
+  equiv [T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).loop ~ ForgeMicroPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3)].
+proof.
+proc.
+while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (forge_step_micro_full current); auto => />; smt().
+auto => />.
+qed.

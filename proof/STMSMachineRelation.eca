@@ -1,0 +1,221 @@
+(* Refinement of the relation-evaluation continuation used by Blot. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineSigning.
+clone include STMSMachineSigning.
+
+op relation_step_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_rb = false; mb_ri = 0; mb_slot = witness;
+     mb_query = witness; mb_trace = [] |}.
+
+module RelationSlotRun (MSc : MS.Scheme) (O : MS.Oracle) = {
+  module S = BlotScheduler(OmR(O), MSc(O))
+  proc run() : bool = {
+    var y;
+    S.relation_prepare();
+    if (S.s.`mb_pc = 42) {
+      y <@ O.get(S.s.`mb_query);
+      S.relation_hash(ofHR y);
+    }
+    return S.s.`mb_rb;
+  }
+}.
+
+module RelationRun (MSc : MS.Scheme) (O : MS.Oracle) = {
+  module S = BlotScheduler(OmR(O), MSc(O))
+  proc eval(p : rpp, x : avk * msg, z : share list) : bool = {
+    var b;
+    S.s <- {| S.s with mb_rp = p; mb_rx = x; mb_rz = z |};
+    S.relation_start();
+    while (S.s.`mb_rb /\ S.s.`mb_ri < t) {
+      b <@ RelationSlotRun(MSc, O).run();
+    }
+    S.relation_prepare();
+    b <@ S.relation_finish();
+    return b;
+  }
+}.
+
+section EligibleSlot.
+declare module MSc <: MS.Scheme {-BlotScheduler}.
+declare module O <: MS.Oracle {-BlotScheduler, -MSc}.
+
+lemma eligible_step (base : blot_state) :
+  equiv [EligibleQuery(MachineHash, O).run ~ RelationSlotRun(MSc, O).run :
+    ={glob O} /\ BlotScheduler.s{2} = base /\
+    base.`mb_pc = 41 /\ base.`mb_rb /\ base.`mb_ri < t /\
+    arg{1} = (base.`mb_rp, base.`mb_rx.`1, base.`mb_rx.`2,
+               nth witness base.`mb_rz base.`mb_ri)
+    ==> ={res, glob O} /\ BlotScheduler.s{2}.`mb_rb = res{2} /\
+        BlotScheduler.s{2}.`mb_ri = base.`mb_ri + 1 /\
+        BlotScheduler.s{2}.`mb_pc = 41 /\
+        relation_step_frame BlotScheduler.s{2} = relation_step_frame base].
+proof.
+proc; inline BlotScheduler(OmR(O), MSc(O)).relation_prepare
+  BlotScheduler(OmR(O), MSc(O)).relation_hash
+  BlotScheduler(OmR(O), MSc(O)).trace MachineHash(O).eval.
+rcondt{2} 1; first by auto.
+sp; simplify.
+if; first by auto => />; smt().
+- wp; call (_ : true).
+  by auto => />; rewrite /relation_step_frame /=; smt().
+by auto => />; rewrite /relation_step_frame /=; smt().
+qed.
+
+lemma relation_eligible (base : blot_state) :
+  equiv [RS(MSc, MachineHash, O).eligible ~ RelationSlotRun(MSc, O).run :
+    ={glob O} /\ BlotScheduler.s{2} = base /\
+    base.`mb_pc = 41 /\ base.`mb_rb /\ base.`mb_ri < t /\
+    arg{1} = (base.`mb_rp, base.`mb_rx.`1, base.`mb_rx.`2,
+               nth witness base.`mb_rz base.`mb_ri)
+    ==> ={res, glob O} /\ BlotScheduler.s{2}.`mb_rb = res{2} /\
+        BlotScheduler.s{2}.`mb_ri = base.`mb_ri + 1 /\
+        BlotScheduler.s{2}.`mb_pc = 41 /\
+        relation_step_frame BlotScheduler.s{2} = relation_step_frame base].
+proof.
+transitivity EligibleQuery(MachineHash, O).run
+  (={arg, glob O} ==> ={res, glob O})
+  (={glob O} /\ BlotScheduler.s{2} = base /\
+   base.`mb_pc = 41 /\ base.`mb_rb /\ base.`mb_ri < t /\
+   arg{1} = (base.`mb_rp, base.`mb_rx.`1, base.`mb_rx.`2,
+              nth witness base.`mb_rz base.`mb_ri)
+   ==> ={res, glob O} /\ BlotScheduler.s{2}.`mb_rb = res{2} /\
+       BlotScheduler.s{2}.`mb_ri = base.`mb_ri + 1 /\
+       BlotScheduler.s{2}.`mb_pc = 41 /\
+       relation_step_frame BlotScheduler.s{2} = relation_step_frame base) => //.
+- move=> &1 &2 h; exists (glob O){1} arg{1}; smt().
+- by conseq (eligible_suspend MSc MachineHash O) => /#.
+exact (eligible_step base).
+qed.
+end section EligibleSlot.
+
+op relation_context (s : blot_state) (p : rpp) (x : avk * msg)
+    (z : share list) (ak : ms_apk option) (b : bool) (i : int) =
+  s.`mb_rp = p /\ s.`mb_rx = x /\ s.`mb_rz = z /\
+  s.`mb_rak = ak /\ s.`mb_rb = b /\ s.`mb_ri = i.
+
+section RelationEvaluation.
+declare module MSc <: MS.Scheme {-BlotScheduler}.
+declare module O <: MS.Oracle {-BlotScheduler, -MSc}.
+
+lemma relation_eval :
+  equiv [RS(MSc, MachineHash, O).eval ~ RelationRun(MSc, O).eval :
+    ={arg, glob MSc, glob O} ==> ={res, glob MSc, glob O}].
+proof.
+proc; inline BlotScheduler(OmR(O), MSc(O)).relation_start
+             BlotScheduler(OmR(O), MSc(O)).relation_finish.
+sp; simplify.
+if; first by auto => />; smt().
+- seq 2 2 : (={p, x, z, glob MSc, glob O} /\ (a, m){1} = x{1} /\
+      b{1} = false /\ b0{2} = false /\ akms{1} = ak{2} /\ ttop{1} = at{2} /\
+      BlotScheduler.s{2}.`mb_rp = p{1} /\ BlotScheduler.s{2}.`mb_rx = x{1} /\
+      BlotScheduler.s{2}.`mb_rz = z{1}).
+  + call (_ : ={glob O}); first by sim.
+    call (_ : ={glob O}); first by sim.
+    by auto => />; smt().
+  if; first by auto => />; smt().
+  + seq 2 2 : (={p, x, z, glob MSc, glob O} /\ (a, m){1} = x{1} /\
+    relation_context BlotScheduler.s{2} p{1} x{1} z{1} akms{1} b{1} i{1} /\
+    BlotScheduler.s{2}.`mb_pc = 41).
+    - wp; call (_ : ={glob O}); first by sim.
+      by auto => />; rewrite /relation_context; smt().
+    seq 1 1 : ((={p, x, z, glob MSc, glob O} /\ (a, m){1} = x{1} /\
+    relation_context BlotScheduler.s{2} p{1} x{1} z{1} akms{1} b{1} i{1} /\
+    BlotScheduler.s{2}.`mb_pc = 41) /\ !(b{1} /\ i{1} < t)).
+    - while (={p, x, z, glob MSc, glob O} /\ (a, m){1} = x{1} /\
+    relation_context BlotScheduler.s{2} p{1} x{1} z{1} akms{1} b{1} i{1} /\
+    BlotScheduler.s{2}.`mb_pc = 41).
+      + exlim BlotScheduler.s{2} => base.
+        wp; call (relation_eligible MSc O base).
+        auto => />; rewrite /relation_context /relation_step_frame /=; smt().
+      by auto => />; rewrite /relation_context; smt().
+    inline BlotScheduler(OmR(O), MSc(O)).relation_prepare.
+    rcondf{2} 1; first by auto => />; rewrite /relation_context; smt().
+    sp; simplify; if; first by auto => />; rewrite /relation_context; smt().
+    - seq 1 1 : (={p, x, z, glob MSc, glob O} /\ (a, m){1} = x{1} /\
+        relation_context BlotScheduler.s{2} p{1} x{1} z{1} akms{1} b{1} i{1} /\
+        tbod{1} = at0{2} /\ b1{2} = false).
+      + call (_ : ={glob O}); first by sim.
+        by auto => />; rewrite /relation_context; smt().
+      sp; if; first by auto => />; smt().
+      + wp; call (_ : ={glob O}); first by sim.
+        by auto => />; rewrite /relation_context; smt().
+      by auto.
+    by auto => />; rewrite /relation_context; smt().
+  + rcondf{2} 2; first by auto.
+    inline BlotScheduler(OmR(O), MSc(O)).relation_prepare.
+    sp; simplify; rcondf{2} 1; first by auto => />; smt().
+    by auto => />; smt().
+- rcondf{2} 2; first by auto.
+  inline BlotScheduler(OmR(O), MSc(O)).relation_prepare.
+  sp; simplify; rcondf{2} 1; first by auto => />; smt().
+  by auto => />; smt().
+qed.
+end section RelationEvaluation.
+
+(* Preserve every saved continuation while evaluating the relation. *)
+op relation_outer_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_query = witness; mb_rp = witness;
+    mb_rx = witness; mb_rz = []; mb_ri = 0; mb_rb = false;
+    mb_rak = None; mb_slot = witness |}.
+
+section RelationFrame.
+declare module MSc <: MS.Scheme {-BlotScheduler}.
+declare module O <: MS.Oracle {-BlotScheduler,-MSc}.
+declare axiom lottery_not_ps a : !ps_dom (HQ a).
+
+lemma relation_slot_frame (base : blot_state) :
+  hoare [RelationSlotRun(MSc,O).run :
+    BlotScheduler.s=base /\ base.`mb_pc=41 /\ base.`mb_rb /\ base.`mb_ri<t ==>
+    BlotScheduler.s.`mb_pc=41 /\
+    relation_outer_frame BlotScheduler.s=relation_outer_frame base].
+proof.
+proc; inline BlotScheduler(OmR(O),MSc(O)).relation_prepare
+  BlotScheduler(OmR(O),MSc(O)).relation_hash
+  BlotScheduler(OmR(O),MSc(O)).trace.
+rcondt 1; first by auto => />; smt().
+sp; if.
++ wp; call (_ : true).
+  auto => />; rewrite /relation_outer_frame /=; smt(lottery_not_ps).
++ auto => />; rewrite /relation_outer_frame /=; smt().
+qed.
+
+lemma relation_run_frame (base : blot_state) :
+  hoare [RelationRun(MSc,O).eval : BlotScheduler.s=base ==>
+    relation_outer_frame BlotScheduler.s=relation_outer_frame base /\
+    BlotScheduler.s.`mb_pc=43].
+proof.
+proc.
+seq 2 : (relation_outer_frame BlotScheduler.s=relation_outer_frame base /\
+  BlotScheduler.s.`mb_pc=41).
++ inline BlotScheduler(OmR(O),MSc(O)).relation_start.
+  sp; if.
+  - seq 2 : (relation_outer_frame BlotScheduler.s=relation_outer_frame base).
+    + call (_ : true); first by auto.
+       call (_ : true); first by auto.
+       auto => />; rewrite /relation_outer_frame /=; smt().
+    wp; if.
+    + call (_ : true); first by auto.
+       auto => />; rewrite /relation_outer_frame /=; smt().
+    + auto => />; rewrite /relation_outer_frame /=; smt().
+  - auto => />; rewrite /relation_outer_frame /=; smt().
+seq 1 : (relation_outer_frame BlotScheduler.s=relation_outer_frame base /\
+  BlotScheduler.s.`mb_pc=41 /\ !(BlotScheduler.s.`mb_rb /\ BlotScheduler.s.`mb_ri<t)).
++ while (relation_outer_frame BlotScheduler.s=relation_outer_frame base /\
+    BlotScheduler.s.`mb_pc=41).
+  - exists* BlotScheduler.s; elim* => current.
+    call (relation_slot_frame current); auto => />; smt().
+  auto => />.
+inline BlotScheduler(OmR(O),MSc(O)).relation_prepare
+  BlotScheduler(OmR(O),MSc(O)).relation_finish.
+rcondf 1; first by auto => />; smt().
+sp; if.
++ seq 1 : (relation_outer_frame BlotScheduler.s=relation_outer_frame base /\ BlotScheduler.s.`mb_pc=43).
+  - call (_ : true); first by auto.
+       auto => />; rewrite /relation_outer_frame /=; smt().
+  wp; if.
+  - call (_ : true); first by auto.
+       auto => />.
+  - auto => />.
++ auto => />; rewrite /relation_outer_frame /=; smt().
+qed.
+end section RelationFrame.

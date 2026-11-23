@@ -1,0 +1,240 @@
+(* Flatten the complete adversary phase using its transition budget. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSigningRequestLoop.
+clone include SchnorrSTMSSigningRequestLoop.
+
+op forge_request_status (base s:T.blot_state) =
+  (s.`mb_pc=3 /\ s.`mb_am.`3=base.`mb_am.`3-1) \/
+  ((s.`mb_pc=13 \/ s.`mb_pc=20 \/ s.`mb_pc=21 \/ s.`mb_pc=30 \/
+    s.`mb_pc=31 \/ s.`mb_pc=32 \/ s.`mb_pc=33) /\ s.`mb_am.`3=base.`mb_am.`3 /\
+   ((s.`mb_pc=13 \/ s.`mb_pc=32) => T.is_uask (pending_output s))).
+lemma forge_advance_status (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    res=None /\ forge_request_status base T.BlotScheduler.s].
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+rcondt 1; first by auto => />.
+sp; match.
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).raw
+    T.OmR(T.FO).get T.FO.get T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).xstep
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  sp; match.
+  - auto => />; rewrite /forge_request_status /pending_output /hash_pending_output /=; smt().
+  - sp.
+    rcondf 1; first by auto => />; smt().
+    rcondt 1; first by auto => />; smt().
+    rcondf 4; first by auto => />; smt().
+    auto => />; rewrite /forge_request_status; smt().
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  if; [if | ]; auto => />; rewrite /forge_request_status /pending_output /=; smt().
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  if; auto => />; rewrite /forge_request_status /pending_output /=; smt().
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_row_begin
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  if; auto => />; rewrite /forge_request_status; smt().
+qed.
+
+
+lemma micro_forge_start_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    forge_request_status base T.BlotScheduler.s].
+proof.
+proc; rcondf 2; first by call (forge_advance_status base); auto.
+call (forge_advance_status base); auto.
+qed.
+lemma sign_frame_am (a b:T.blot_state) : T.sign_frame a=T.sign_frame b => a.`mb_am=b.`mb_am.
+proof. rewrite /T.sign_frame; smt(). qed.
+lemma micro_forge_pending_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : forge_request_status base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc<>3 ==>
+    forge_request_status base T.BlotScheduler.s].
+proof.
+proc*; exlim T.BlotScheduler.s => current.
+case (current.`mb_pc=13 \/ current.`mb_pc=20 \/ current.`mb_pc=21).
++ call (nonsigning_micro_pending current).
+  auto => />; rewrite /forge_request_status /pending_output; smt().
+case (current.`mb_pc=30).
++ case (current.`mb_j<=T.n).
+  - call (micro_sign_start_status current).
+    auto => />; rewrite /forge_request_status /signing_slot_status /T.slot_done /T.slot_pending;
+      smt(sign_frame_am).
+  - call (micro_sign_finish_progress current).
+    auto => />; rewrite /forge_request_status; smt().
+call (micro_sign_pending_status current).
+auto => />; rewrite /forge_request_status /signing_slot_status /T.slot_done /T.slot_pending;
+  smt(sign_frame_am).
+qed.
+lemma forge_request_status_shape (base s:T.blot_state) :
+  forge_request_status base s =>
+  (s.`mb_pc=3 /\ s.`mb_am.`3=base.`mb_am.`3-1) \/
+  (s.`mb_pc<>3 /\ s.`mb_am.`3=base.`mb_am.`3 /\ !scheduler_stopped s).
+proof.
+rewrite /forge_request_status /scheduler_stopped /T.scheduler_phase /pending_output; smt().
+qed.
+lemma micro_forge_start_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ forge_request_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_forge_start_status base) _.
+by sim.
+qed.
+lemma micro_forge_pending_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ forge_request_status base T.BlotScheduler.s{1} /\
+    T.BlotScheduler.s{1}.`mb_pc<>3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ forge_request_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_forge_pending_status base) _.
+by sim.
+qed.
+
+module ForgeRequestIndexLoop = {
+  proc run() : unit = {
+    var f0;
+    f0 <- T.BlotScheduler.s.`mb_am.`3;
+    SchedulerMicro.run();
+    while (T.BlotScheduler.s.`mb_am.`3=f0) { SchedulerMicro.run(); }
+  }
+}.
+lemma forge_request_index_loop (base:T.blot_state) :
+  equiv [ForgeRequestLoop.run ~ ForgeRequestIndexLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 2 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  forge_request_status base T.BlotScheduler.s{1} /\ f0{2}=base.`mb_am.`3).
++ call (micro_forge_start_coupled base); auto.
+while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  forge_request_status base T.BlotScheduler.s{1} /\ f0{2}=base.`mb_am.`3).
++ call (micro_forge_pending_coupled base); auto => />; smt(forge_request_status_shape).
+auto => />; smt(forge_request_status_shape).
+qed.
+lemma forge_request_index_done (base:T.blot_state) :
+  hoare [ForgeRequestIndexLoop.run : T.BlotScheduler.s=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    T.BlotScheduler.s.`mb_pc=3 /\ T.BlotScheduler.s.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+proc; seq 2 : (forge_request_status base T.BlotScheduler.s /\ f0=base.`mb_am.`3).
++ call (micro_forge_start_status base); auto.
+while (forge_request_status base T.BlotScheduler.s /\ f0=base.`mb_am.`3).
++ call (micro_forge_pending_status base); auto => />; smt(forge_request_status_shape).
+auto => />; smt(forge_request_status_shape).
+qed.
+lemma forge_step_index_loop (base:T.blot_state) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ ForgeRequestIndexLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    T.BlotScheduler.s{1}.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+transitivity ForgeRequestLoop.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    T.BlotScheduler.s{1}.`mb_am.`3=base.`mb_am.`3-1)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=3 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (forge_request_loop base).
+exact (forge_request_index_loop base).
+qed.
+module ForgeIndexPhase = {
+  proc loop() : T.AM.snapshot = {
+    while (T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3) {
+      ForgeRequestIndexLoop.run();
+    }
+    return T.BlotScheduler.s.`mb_am;
+  }
+}.
+lemma forge_phase_index :
+  equiv [T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).loop ~ ForgeIndexPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3)].
+proof.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ exists* T.BlotScheduler.s{1}; elim* => base.
+  call (forge_step_index_loop base); auto => />; smt().
+auto => />.
+qed.
+
+op forge_phase_running (s:T.blot_state) =
+  !scheduler_stopped s /\ (s.`mb_pc<>3 \/ (T.AM.asking s.`mb_am.`2 /\ 0<s.`mb_am.`3)).
+lemma forge_running_boundary (s:T.blot_state) :
+  s.`mb_pc=3 => (forge_phase_running s <=> (T.AM.asking s.`mb_am.`2 /\ 0<s.`mb_am.`3)).
+proof. rewrite /forge_phase_running /scheduler_stopped /T.scheduler_phase; smt(). qed.
+lemma forge_request_status_running (base s:T.blot_state) :
+  forge_request_status base s => s.`mb_pc<>3 => forge_phase_running s.
+proof. rewrite /forge_phase_running; smt(forge_request_status_shape). qed.
+module ForgeFlatPhase = {
+  proc loop() : T.AM.snapshot = {
+    while (forge_phase_running T.BlotScheduler.s) { SchedulerMicro.run(); }
+    return T.BlotScheduler.s.`mb_am;
+  }
+}.
+lemma forge_index_flat :
+  equiv [ForgeIndexPhase.loop ~ ForgeFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3].
+proof.
+proc.
+async while [(fun c => c<T.BlotScheduler.s.`mb_am.`3),T.BlotScheduler.s{1}.`mb_am.`3-1]
+            [(fun c => c<T.BlotScheduler.s.`mb_am.`3),T.BlotScheduler.s{2}.`mb_am.`3-1]
+  (!(T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3){1})
+  (!(forge_phase_running T.BlotScheduler.s){2}) :
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ smt().
++ move=> v1 v2.
+  exists* T.BlotScheduler.s{1}; elim* => base.
+  unroll{1} 1; unroll{2} 1.
+  rcondt{1} 1; first by auto => />; smt().
+  rcondt{2} 1; first by auto => />; smt(forge_running_boundary).
+  rcondf{1} 2; first by move=> &m; call (forge_request_index_done base);
+    auto => />; smt().
+  inline{1} ForgeRequestIndexLoop.run.
+  seq 2 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    forge_request_status base T.BlotScheduler.s{1} /\ f0{1}=base.`mb_am.`3 /\
+    v1=base.`mb_am.`3-1 /\ v2=base.`mb_am.`3-1).
+  - call (micro_forge_start_coupled base); auto => />; smt().
+  while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    forge_request_status base T.BlotScheduler.s{1} /\ f0{1}=base.`mb_am.`3 /\
+    v1=base.`mb_am.`3-1 /\ v2=base.`mb_am.`3-1).
+  - call (micro_forge_pending_coupled base).
+    auto => />; smt(forge_request_status_shape forge_request_status_running).
+  auto => />; smt(forge_request_status_shape forge_request_status_running).
++ move=> &m2; exfalso => />; smt(forge_running_boundary).
++ move=> &m1; exfalso => />; smt(forge_running_boundary).
++ rcondf 1; auto => />; smt().
++ rcondf 1; auto => />; smt().
+auto => />.
+qed.
+lemma forge_phase_flat :
+  equiv [T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).loop ~ ForgeFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3)].
+proof.
+transitivity ForgeIndexPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact forge_phase_index.
+exact forge_index_flat.
+qed.

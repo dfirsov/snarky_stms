@@ -1,0 +1,81 @@
+(* Compose the forging phases into a single state-based scheduler run. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPhaseState.
+clone include SchnorrSTMSPhaseState.
+
+lemma verification_exit_micro_full :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=5 \/ T.BlotScheduler.s{1}.`mb_pc=6)].
+proof.
+conseq internal_step_micro verification_advance_exit_progress _ => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma verification_state_body :
+  equiv [VerificationTail.run ~ SchedulerStateBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6 /\
+    res{1}=(T.BlotScheduler.s{1}.`mb_output.`3.`1.`2,T.BlotScheduler.s{1}.`mb_output.`1,
+      T.slots (odflt [] T.BlotScheduler.s{1}.`mb_z))].
+proof.
+proc.
+splitwhile{2} 1 : (T.BlotScheduler.s.`mb_pc<>4 \/ (T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3)).
+outline{2} 1 by { VerificationFlatBody.run(); }.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+  !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3)).
++ call verification_phase_body; auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; rewrite /scheduler_stopped /T.scheduler_phase; smt().
+inline{1} T.VerifyExit(Schnorr).run.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  (T.BlotScheduler.s{1}.`mb_pc=5 \/ T.BlotScheduler.s{1}.`mb_pc=6)).
++ call verification_exit_micro_full; auto.
+sp; if{1}.
++ outline{2} 1 by { SchedulerStateBody.run(); }.
+  call extraction_state_body; auto => />; smt().
++ rcondf{2} 1; auto => />; rewrite /scheduler_stopped /T.scheduler_phase /pending_output; smt().
+qed.
+lemma forge_exit_micro_full :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=4 \/ T.BlotScheduler.s{1}.`mb_pc=6) /\ T.BlotScheduler.s{1}.`mb_z=None].
+proof.
+conseq internal_step_micro forge_advance_exit_progress _ => />; rewrite /T.scheduler_phase; smt().
+qed.
+module SchedulerResumeBody = {
+  proc run() : unit = {
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume(T.URGo);
+    SchedulerStateBody.run();
+  }
+}.
+lemma scheduled_forge_state_body :
+  equiv [ScheduledForge.run ~ SchedulerResumeBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6 /\
+    res{1}=(T.BlotScheduler.s{1}.`mb_output.`3.`1.`2,T.BlotScheduler.s{1}.`mb_output.`1,
+      T.slots (odflt [] T.BlotScheduler.s{1}.`mb_z))].
+proof.
+proc; inline{1} ScheduledForgePrefix.run.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+  rcondt{1} 1; first by auto.
+  rcondt{2} 1; first by auto.
+  auto => />.
+inline{2} SchedulerStateBody.run.
+splitwhile{2} 1 : (T.BlotScheduler.s.`mb_pc<>3 \/ (T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3)).
+outline{2} 1 by { ForgeFlatBody.run(); }.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+  !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3)).
++ call forge_phase_body; auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; rewrite /scheduler_stopped /T.scheduler_phase; smt().
+inline{1} T.ForgeExit(Schnorr).run.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  (T.BlotScheduler.s{1}.`mb_pc=4 \/ T.BlotScheduler.s{1}.`mb_pc=6) /\ T.BlotScheduler.s{1}.`mb_z=None).
++ call forge_exit_micro_full; auto.
+sp; if{1}.
++ outline{2} 1 by { SchedulerStateBody.run(); }.
+  call verification_state_body; auto => />; smt().
++ rcondf{2} 1; auto => />; rewrite /scheduler_stopped /T.scheduler_phase /pending_output /T.slots; smt().
+qed.

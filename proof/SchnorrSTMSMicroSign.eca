@@ -1,0 +1,746 @@
+(* Signing continuations through individual scheduler steps. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSMicro.
+clone include SchnorrSTMSMicro.
+
+lemma internal_step_none :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.scheduler_phase T.BlotScheduler.s.`mb_pc<>5 ==> res=None].
+proof.
+proc; sp.
+do 7! (if; first by conseq (_ : true ==> true); auto).
+conseq (_ : false ==> true); auto => />; rewrite /T.scheduler_phase; smt().
+qed.
+
+lemma internal_step_micro :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} SchedulerMicro.run.
+rcondf{2} 2; first by move=> &m; call internal_step_none; auto.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.
+
+lemma resume_sign_topic (base:T.blot_state) :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_topic ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ arg{2}=T.URRev arg{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+do 4! (rcondf{2} 1; first by auto => />; smt()).
+rcondt{2} 1; first by auto => />.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto => />.
+qed.
+
+lemma resume_sign_hash (base:T.blot_state) :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_hash ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=32 /\ arg{2}=T.URH arg{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+do 5! (rcondf{2} 1; first by auto => />; smt()).
+rcondt{2} 1; first by auto => />.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto => />.
+qed.
+
+lemma resume_sign_body (base:T.blot_state) :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_body ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=33 /\ arg{2}=T.URRev arg{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+do 6! (rcondf{2} 1; first by auto => />; smt()).
+rcondt{2} 1; first by auto => />.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto => />.
+qed.
+
+lemma pending_query_31 (s:T.blot_state) :
+  s.`mb_pc=31 => T.uask_of (pending_output s)=T.UQRev (s.`mb_i,T.enc_top s.`mb_m.`1).
+proof. by move=> hp; rewrite /pending_output hp. qed.
+
+lemma pending_query_33 (s:T.blot_state) :
+  s.`mb_pc=33 => T.uask_of (pending_output s)=T.UQRev (s.`mb_i,T.enc_full s.`mb_m).
+proof. by move=> hp; rewrite /pending_output hp. qed.
+
+lemma pending_query_32 (s:T.blot_state) :
+  s.`mb_pc=32 => T.is_uask (pending_output s) =>
+  exists a, s.`mb_query=T.HQ a /\ T.uask_of (pending_output s)=T.UQH a.
+proof.
+move=> hp; rewrite /pending_output hp /=.
+case: s.`mb_query => a; rewrite /hash_pending_output /=; smt().
+qed.
+
+module SigningTopicResponse = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var o;
+    o <@ T.UGO(Schnorr,T.FO).reveal(B.s.`mb_i,T.enc_top B.s.`mb_m.`1);
+    B.sign_topic(o);
+  }
+}.
+lemma signing_topic_service (base:T.blot_state) :
+  equiv [SigningTopicResponse.run ~ SchedulerPending.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SchedulerService.run.
+wp; call (resume_sign_topic base).
+sp; match{2}.
++ exfalso; auto => />; smt(pending_query_31).
++ exfalso; auto => />; smt(pending_query_31).
++ exfalso; auto => />; smt(pending_query_31).
++ wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt(pending_query_31).
+qed.
+
+module SigningHashResponse = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var y;
+    y <@ T.FO.get(B.s.`mb_query);
+    B.sign_hash(T.ofHR y);
+  }
+}.
+lemma signing_hash_service (base:T.blot_state) :
+  equiv [SigningHashResponse.run ~ SchedulerPending.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=32 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SchedulerService.run.
+wp; call (resume_sign_hash base).
+sp; match{2}.
++ wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt(pending_query_32).
++ exfalso; auto => />; smt(pending_query_32).
++ exfalso; auto => />; smt(pending_query_32).
++ exfalso; auto => />; smt(pending_query_32).
+qed.
+
+module SigningBodyResponse = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var o;
+    o <@ T.UGO(Schnorr,T.FO).reveal(B.s.`mb_i,T.enc_full B.s.`mb_m);
+    B.sign_body(o);
+  }
+}.
+lemma signing_body_service (base:T.blot_state) :
+  equiv [SigningBodyResponse.run ~ SchedulerPending.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=33 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SchedulerService.run.
+wp; call (resume_sign_body base).
+sp; match{2}.
++ exfalso; auto => />; smt(pending_query_33).
++ exfalso; auto => />; smt(pending_query_33).
++ exfalso; auto => />; smt(pending_query_33).
++ wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt(pending_query_33).
+qed.
+
+lemma sign_start_advance :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_start ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step; sp.
+do 3! (rcondf{2} 1; first by auto => />; smt()).
+rcondt{2} 1; first by auto => />.
+rcondt{2} 1; first by auto => />.
+wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.
+
+lemma sign_start_micro :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_start ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+   T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+   T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact sign_start_advance.
+exact internal_step_micro.
+qed.
+
+lemma signing_topic_micro (base:T.blot_state) :
+  equiv [SigningTopicResponse.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerPending.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   T.scheduler_phase base.`mb_pc=5 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (signing_topic_service base).
+symmetry; conseq (micro_pending base) => />; smt().
+qed.
+
+lemma signing_hash_micro (base:T.blot_state) :
+  equiv [SigningHashResponse.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=32 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerPending.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   base.`mb_pc=32 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   T.scheduler_phase base.`mb_pc=5 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (signing_hash_service base).
+symmetry; conseq (micro_pending base) => />; smt().
+qed.
+
+lemma signing_body_micro (base:T.blot_state) :
+  equiv [SigningBodyResponse.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=33 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerPending.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   base.`mb_pc=33 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+   T.scheduler_phase base.`mb_pc=5 /\ T.is_uask (pending_output base) ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (signing_body_service base).
+symmetry; conseq (micro_pending base) => />; smt().
+qed.
+
+lemma sign_topic_query :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_topic : true ==>
+    T.BlotScheduler.s.`mb_pc=32 => T.is_uask (pending_output T.BlotScheduler.s)].
+proof.
+proc; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).row_add.
+auto => />; rewrite /pending_output /hash_pending_output /=; smt().
+qed.
+
+lemma signing_topic_query :
+  hoare [SigningTopicResponse.run : true ==>
+    T.BlotScheduler.s.`mb_pc=32 => T.is_uask (pending_output T.BlotScheduler.s)].
+proof. proc; call sign_topic_query; call (_ : true); auto. qed.
+
+lemma signing_topic_micro_valid (base:T.blot_state) :
+  equiv [SigningTopicResponse.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=32 => T.is_uask (pending_output T.BlotScheduler.s{1}))].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) signing_topic_query _.
+exact (signing_topic_micro base).
+qed.
+
+module SigningSlotHelpers = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    B.sign_start();
+    if (B.s.`mb_pc=31) {
+      SigningTopicResponse.run();
+      if (B.s.`mb_pc=32) {
+        SigningHashResponse.run();
+        if (B.s.`mb_pc=33) { SigningBodyResponse.run(); }
+      }
+    }
+  }
+}.
+module SigningSlotMicro = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    SchedulerMicro.run();
+    if (B.s.`mb_pc=31) {
+      SchedulerMicro.run();
+      if (B.s.`mb_pc=32) {
+        SchedulerMicro.run();
+        if (B.s.`mb_pc=33) { SchedulerMicro.run(); }
+      }
+    }
+  }
+}.
+
+lemma signing_slot_micro :
+  equiv [SigningSlotHelpers.run ~ SigningSlotMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call sign_start_micro; auto.
+if; first by auto.
++ seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=32 => T.is_uask (pending_output T.BlotScheduler.s{1}))).
+  - exists* T.BlotScheduler.s{1}; elim* => current.
+    call (signing_topic_micro_valid current).
+    auto => />; rewrite /pending_output /=; smt().
+  if; first by auto.
+  - seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+    + exists* T.BlotScheduler.s{1}; elim* => current.
+      call (signing_hash_micro current); auto => />; smt().
+    if; first by auto.
+    + exists* T.BlotScheduler.s{1}; elim* => current.
+      call (signing_body_micro current).
+      auto => />; rewrite /pending_output /=; smt().
+    + auto.
+  - auto.
++ auto.
+qed.
+
+lemma signing_run_helpers (base:T.blot_state) :
+  equiv [T.SigningRun(Schnorr,T.FO,T.UGO(Schnorr,T.FO)).sig ~ SigningSlotHelpers.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    arg{1}=((base.`mb_p,base.`mb_q),base.`mb_vks,base.`mb_ws,
+      base.`mb_i,base.`mb_j,base.`mb_m) /\ T.PS.Traced.tr{1}=base.`mb_trace ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace].
+proof.
+proc; inline SigningTopicResponse.run SigningHashResponse.run SigningBodyResponse.run.
+wp.
+seq 3 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  i{1}=T.BlotScheduler.s{1}.`mb_i /\ m{1}=T.BlotScheduler.s{1}.`mb_m).
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_start
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).row_add.
+  auto => />; smt().
+if; first by auto.
++ seq 2 2 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    i{1}=T.BlotScheduler.s{1}.`mb_i /\ m{1}=T.BlotScheduler.s{1}.`mb_m).
+  - inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_topic
+      T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).row_add.
+    wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+    auto => />; smt().
+  if; first by auto.
+  - seq 2 2 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+      i{1}=T.BlotScheduler.s{1}.`mb_i /\ m{1}=T.BlotScheduler.s{1}.`mb_m).
+    + inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_hash
+        T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).row_add
+        T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace.
+      wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+      auto => />; smt().
+    if; first by auto.
+    + inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_body
+        T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).row_add.
+      wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+      auto => />; smt().
+    + auto.
+  - auto.
++ auto.
+qed.
+
+lemma signing_run_micro (base:T.blot_state) :
+  equiv [T.SigningRun(Schnorr,T.FO,T.UGO(Schnorr,T.FO)).sig ~ SigningSlotMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    arg{1}=((base.`mb_p,base.`mb_q),base.`mb_vks,base.`mb_ws,
+      base.`mb_i,base.`mb_j,base.`mb_m) /\ T.PS.Traced.tr{1}=base.`mb_trace /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace].
+proof.
+transitivity SigningSlotHelpers.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    arg{1}=((base.`mb_p,base.`mb_q),base.`mb_vks,base.`mb_ws,
+      base.`mb_i,base.`mb_j,base.`mb_m) /\ T.PS.Traced.tr{1}=base.`mb_trace ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+   T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+   ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (signing_run_helpers base).
+exact signing_slot_micro.
+qed.
+
+lemma signing_run_micro_full (base:T.blot_state) :
+  equiv [T.SigningRun(Schnorr,T.FO,T.UGO(Schnorr,T.FO)).sig ~ SigningSlotMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    arg{1}=((base.`mb_p,base.`mb_q),base.`mb_vks,base.`mb_ws,
+      base.`mb_i,base.`mb_j,base.`mb_m) /\ T.PS.Traced.tr{1}=base.`mb_trace /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace /\ T.slot_done base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    arg{1}=((base.`mb_p,base.`mb_q),base.`mb_vks,base.`mb_ws,
+      base.`mb_i,base.`mb_j,base.`mb_m) /\ T.PS.Traced.tr{1}=base.`mb_trace /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace)
+  (T.signing_slot_state_fixed Schnorr (T.UGO(Schnorr)) lottery_not_ps base) _.
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
+exact (signing_run_micro base).
+qed.
+
+module SigningRowMicro = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc sign(i:int,m:T.msg,vks:S.G.group option list) : T.STMS.row option = {
+    var r;
+    r <- None;
+    if (i \in B.s.`mb_hon /\ T.STMS.nth1 vks i = B.s.`mb_vk.[i] /\ T.app_msp m) {
+      B.sign_row_begin(i,m,vks);
+      while (B.s.`mb_j<=T.n) { SigningSlotMicro.run(); }
+      r <@ B.sign_row_finish();
+    }
+    return r;
+  }
+}.
+
+lemma signing_row_micro :
+  equiv [T.SigningRowRun(Schnorr,T.FO,T.UGO(Schnorr,T.FO)).sign ~ SigningRowMicro.sign :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace].
+proof.
+proc; sp; if; first by auto.
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_row_begin
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_row_finish.
+  wp; while (={i,m,vks,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{1}.`mb_trace /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_i=i{1} /\
+    T.BlotScheduler.s{1}.`mb_m=m{1} /\ T.BlotScheduler.s{1}.`mb_vks=vks{1}).
+  - exists* T.BlotScheduler.s{1}; elim* => current.
+    call (signing_run_micro_full current).
+    auto => />; rewrite /T.slot_done /T.sign_frame /=; smt().
+  auto => />.
++ auto.
+qed.
+
+module SigningEnter = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run(i:int,m:T.msg,vks:S.G.group option list) : unit = {
+    if (i \in B.s.`mb_hon /\ T.STMS.nth1 vks i=B.s.`mb_vk.[i] /\ T.app_msp m) {
+      B.sign_row_begin(i,m,vks);
+    } else { B.astep(T.ARSign None); }
+  }
+}.
+module SigningFinish = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var rw;
+    rw <@ B.sign_row_finish();
+    B.astep(T.ARSign rw);
+  }
+}.
+
+lemma signing_finish_step :
+  equiv [SigningFinish.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.n<T.BlotScheduler.s{1}.`mb_j ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; sp.
+do 3! (rcondf{2} 1; first by auto => />; smt()).
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />; smt().
+sim.
+qed.
+
+lemma signing_enter_step (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [SigningEnter.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+sp; match{2}.
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ if; first by auto => />; smt().
+  - wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto => />; smt().
+  - wp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto => />; smt().
+qed.
+
+lemma signing_finish_micro :
+  equiv [SigningFinish.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=30 /\ T.n<T.BlotScheduler.s{1}.`mb_j ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=30 /\ T.n<T.BlotScheduler.s{1}.`mb_j ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact signing_finish_step.
+exact internal_step_micro.
+qed.
+
+lemma signing_enter_micro (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [SigningEnter.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; rewrite /T.scheduler_phase; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (signing_enter_step i m vks).
+exact internal_step_micro.
+qed.
+
+module SigningRequestRow = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run(i:int,m:T.msg,vks:S.G.group option list) : unit = {
+    var rw;
+    rw <@ SigningRowMicro.sign(i,m,vks);
+    B.astep(T.ARSign rw);
+  }
+}.
+lemma forge_signing_row_micro (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ SigningRequestRow.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{2}=(i,m,vks) /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; sp; match{1}.
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ exfalso; auto => />; smt().
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  call signing_row_micro.
+  auto => />; smt().
+qed.
+
+module SigningRequestFactored = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run(i:int,m:T.msg,vks:S.G.group option list) : unit = {
+    SigningEnter.run(i,m,vks);
+    if (B.s.`mb_pc=30) {
+      while (B.s.`mb_j<=T.n) { SigningSlotMicro.run(); }
+      SigningFinish.run();
+    }
+  }
+}.
+
+lemma signing_request_factored :
+  equiv [SigningRequestRow.run ~ SigningRequestFactored.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SigningRowMicro.sign SigningEnter.run SigningFinish.run.
+sp; if; first by auto.
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_row_begin.
+  sp; rcondt{2} 1; first by auto.
+  sim.
++ rcondf{2} 2; first by move=> &m;
+    inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep;
+    auto => />; smt().
+  sp; call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt().
+qed.
+
+lemma signing_helpers_done (base:T.blot_state) :
+  hoare [SigningSlotHelpers.run : T.BlotScheduler.s=base ==>
+    T.slot_done base T.BlotScheduler.s].
+proof.
+proc.
+seq 1 : (T.slot_done base T.BlotScheduler.s \/
+  (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=31)).
++ call (T.sign_start_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+  auto => />; rewrite /T.slot_pending.
+if; last by auto => />; rewrite /T.slot_done; smt().
+seq 1 : (T.slot_done base T.BlotScheduler.s \/
+  (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=32)).
++ inline SigningTopicResponse.run.
+  call (T.sign_topic_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+  call (_ : true); auto => />; rewrite /T.slot_done; smt().
+if; last by auto => />; rewrite /T.slot_done; smt().
+seq 1 : (T.slot_done base T.BlotScheduler.s \/
+  (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=33)).
++ inline SigningHashResponse.run.
+  call (T.sign_hash_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+  call (_ : true); auto => />; rewrite /T.slot_done; smt().
+if; last by auto => />; rewrite /T.slot_done; smt().
+inline SigningBodyResponse.run.
+call (T.sign_body_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+call (_ : true); auto => />; rewrite /T.slot_done; smt().
+qed.
+
+lemma signing_slot_micro_full (base:T.blot_state) :
+  equiv [SigningSlotHelpers.run ~ SigningSlotMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.slot_done base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.BlotScheduler.s{1}.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (signing_helpers_done base) _.
++ by move=> &1 &2 />; smt().
+exact signing_slot_micro.
+qed.
+
+lemma signing_slot_micro_coupled (base:T.blot_state) :
+  equiv [SigningSlotMicro.run ~ SigningSlotMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.slot_done base T.BlotScheduler.s{1}].
+proof.
+transitivity SigningSlotHelpers.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.slot_done base T.BlotScheduler.s{2})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.slot_done base T.BlotScheduler.s{1}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ symmetry; conseq (signing_slot_micro_full base) => />; smt().
+exact (signing_slot_micro_full base).
+qed.
+
+module SigningRequestMicro = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    SchedulerMicro.run();
+    if (B.s.`mb_pc=30) {
+      while (B.s.`mb_j<=T.n) { SigningSlotMicro.run(); }
+      SchedulerMicro.run();
+    }
+  }
+}.
+lemma signing_request_micro (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [SigningRequestFactored.run ~ SigningRequestMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (signing_enter_micro i m vks); auto.
+if; first by auto.
++ seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=30 /\ T.n<T.BlotScheduler.s{1}.`mb_j).
+  - while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=30).
+    + exists* T.BlotScheduler.s{1}; elim* => current.
+      call (signing_slot_micro_coupled current).
+      auto => />; rewrite /T.slot_done; smt().
+    auto => />; smt().
+  call signing_finish_micro; auto.
++ auto.
+qed.
+
+lemma signing_row_request_micro (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [SigningRequestRow.run ~ SigningRequestMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SigningRequestFactored.run
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+   T.BlotScheduler.s{1}.`mb_pc=3 ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact signing_request_factored.
+exact (signing_request_micro i m vks).
+qed.
+
+lemma forge_signing_step_micro (i:int) (m:T.msg) (vks:S.G.group option list) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ SigningRequestMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SigningRequestRow.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{2}=(i,m,vks) /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{1}=(i,m,vks) /\
+    T.BlotScheduler.s{1}.`mb_pc=3 /\ T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\
+    0<T.BlotScheduler.s{1}.`mb_am.`3 /\
+    T.AM.question T.BlotScheduler.s{1}.`mb_am.`2=T.AQSign i m vks ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (forge_signing_row_micro i m vks).
+exact (signing_row_request_micro i m vks).
+qed.
+
+module ForgeMicroStep = {
+  proc run() : unit = {
+    var q;
+    q <- T.AM.question T.BlotScheduler.s.`mb_am.`2;
+    match q with
+    | T.AQOracle x => { NonSigningMicro.run(); }
+    | T.AQGen i => { NonSigningMicro.run(); }
+    | T.AQCorrupt i => { NonSigningMicro.run(); }
+    | T.AQSign i m vks => { SigningRequestMicro.run(); }
+    end;
+  }
+}.
+lemma forge_step_micro (base:T.blot_state) :
+  equiv [T.FStep(Schnorr,T.UGO(Schnorr,T.FO)).run ~ ForgeMicroStep.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=3 /\ T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} ForgeMicroStep.run; sp; match{2}.
++ call (forge_nonsigning_step_micro base).
+  auto => />; rewrite /nonsigning_query; smt().
++ call (forge_nonsigning_step_micro base).
+  auto => />; rewrite /nonsigning_query; smt().
++ call (forge_nonsigning_step_micro base).
+  auto => />; rewrite /nonsigning_query; smt().
++ ecall (forge_signing_step_micro i{2} m{2} vks{2}); auto => />; smt().
+qed.

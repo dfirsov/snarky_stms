@@ -7,6 +7,8 @@
 (* includes all the other STMS theories, and the separate theory        *)
 (* SchnorrMS, with concrete parameters, and proves every global axiom   *)
 (* of the development (see HYPOTHESES.md, "Global axioms") for them.    *)
+(* The final SInputModel supplies the additional finite Schnorr-input  *)
+(* enumeration required by SchnorrOracle.                              *)
 (* Hence the axioms have a model.                                       *)
 (*                                                                      *)
 (* EasyCrypt does not report the axioms that a clone leaves unproved,   *)
@@ -22,7 +24,7 @@
 (* not test the Chernoff bound itself.                                  *)
 (* ==================================================================== *)
 require import AllCore List Distr.
-require LotteryBounds SchnorrMS.
+require LotteryBounds SchnorrMS FinType.
 require (*--*) Group.
 
 (* MS messages: tagged topics and tagged full messages.                 *)
@@ -156,3 +158,33 @@ qed.
 realize dhk_ll by apply dunit_ll.
 realize enc_inj by done.
 realize dh_ll by apply dunit_ll.
+
+(* The additional finite Schnorr-input assumption used by SchnorrOracle
+   also has a model with these same group/message/hash-key choices.
+   Enumerate all six group fields of an H_2 transcript. *)
+op schnorr_inputs = undup
+  (SModel.Q1 tt tt :: map (fun (xs : Z2.zmod list) =>
+     SModel.Q2 tt (tt, nth witness xs 0, nth witness xs 1,
+       nth witness xs 2, nth witness xs 3, nth witness xs 4, nth witness xs 5))
+     (alltuples 6 (map Z2.ZModRing.inzmod (range 0 2)))).
+
+lemma schnorr_inputs_full (x : SModel.in_t) : x \in schnorr_inputs.
+proof.
+rewrite /schnorr_inputs mem_undup /=.
+case: x => [k m | k tr]; case: k => /=.
+- by case: m.
+case: tr => m a b c d e f; case: m => /=.
+apply/mapP; exists [a; b; c; d; e; f]; split => //.
+by rewrite alltuplesP /= !SModel.G.elemsP.
+qed.
+
+clone FinType.FinType as SInputModel with
+  type t <- SModel.in_t,
+  op enum <- schnorr_inputs
+proof enum_spec.
+realize enum_spec.
+proof.
+move=> x; rewrite count_uniq_mem.
+- by apply undup_uniq.
+by rewrite schnorr_inputs_full.
+qed.

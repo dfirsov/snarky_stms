@@ -1,0 +1,279 @@
+(* Composition of the concrete Schnorr execution phases. *)
+require import AllCore List FMap FSet Distr.
+require SchnorrSTMSVerify.
+clone include SchnorrSTMSVerify.
+
+module PreparedForgePrefix = {
+  proc run() : T.PM.snapshot option = {
+    var x,p,snap,out;
+    x <- T.AForge T.Adversary.st;
+    p <$ T.AM.start x;
+    snap <@ T.FLoop(T.UGO(Schnorr,T.FO)).run((p.`1,p.`2,max 0 (T.abudget x)));
+    out <@ T.OrdinaryForgeExit.run(T.AM.result snap.`2);
+    return out;
+  }
+}.
+module ScheduledForgePrefix = {
+  module B = T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.PM.snapshot option = {
+    var snap,out;
+    B.resume(T.URGo);
+    snap <@ T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).loop();
+    out <@ T.ForgeExit(Schnorr).run();
+    return out;
+  }
+}.
+op forge_prefix_frame (s:T.blot_state) =
+  T.forge_outer_frame {| s with T.mb_as=witness; T.mb_output=witness; T.mb_z=None; T.mb_pm=witness |}.
+
+lemma forge_prefix (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [PreparedForgePrefix.run ~ ScheduledForgePrefix.run :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\
+    res{2}=(if T.BlotScheduler.s{2}.`mb_pc=4 then Some T.BlotScheduler.s{2}.`mb_pm else None) /\
+    (T.BlotScheduler.s{2}.`mb_pc=4 \/ T.BlotScheduler.s{2}.`mb_pc=6) /\
+    T.GV.td{1}=T.BlotScheduler.s{2}.`mb_td /\ T.GV2.q{1}=T.BlotScheduler.s{2}.`mb_q /\
+    T.Adversary.st{1}=T.BlotScheduler.s{2}.`mb_as /\ T.BlotScheduler.s{2}.`mb_z=None /\
+    (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau){1}=T.BlotScheduler.s{2}.`mb_output /\
+    T.signing_registry T.BlotScheduler.s{2} T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    forge_prefix_frame T.BlotScheduler.s{2}=forge_prefix_frame base /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+rcondt{2} 1; first by auto => />; smt().
+sp.
+seq 1 2 : (T.BlotScheduler.s{2}={| base with T.mb_pc=3;
+    T.mb_am=(p{1}.`1,p{1}.`2,max 0 (T.abudget (T.AForge base.`mb_as))) |} /\
+  x{1}=T.AForge base.`mb_as /\ ={glob T.UGO} /\
+  T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+  T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+    T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+    T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+  T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ auto => />.
+seq 1 1 : (snap{1}=T.BlotScheduler.s{2}.`mb_am /\
+  !(T.AM.asking T.BlotScheduler.s{2}.`mb_am.`2 /\ 0<T.BlotScheduler.s{2}.`mb_am.`3) /\
+  T.BlotScheduler.s{2}.`mb_pc=3 /\ ={glob T.UGO} /\
+  T.GV.p{1}=T.BlotScheduler.s{2}.`mb_p /\ T.GV2.q{1}=T.BlotScheduler.s{2}.`mb_q /\ T.GV.td{1}=T.BlotScheduler.s{2}.`mb_td /\
+  T.signing_registry T.BlotScheduler.s{2} T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+    T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+    T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+  forge_prefix_frame T.BlotScheduler.s{2}=forge_prefix_frame base /\
+  T.FO.h{1}=h /\ T.FO.h{2}=h).
++ exists* T.BlotScheduler.s{2}; elim* => current.
+  call (T.forge_phase_loop Schnorr (T.UGO(Schnorr)) lottery_not_ps current h).
+  auto => />; rewrite /T.signing_registry /forge_prefix_frame /T.forge_outer_frame /T.signing_outer_frame /T.sign_frame /=; smt().
+exists* T.BlotScheduler.s{2}; elim* => current.
+call (T.forge_exit Schnorr current).
+auto => />; rewrite /T.forge_exit_frame /T.signing_registry /forge_prefix_frame /T.forge_outer_frame /T.signing_outer_frame /T.sign_frame /=; smt().
+qed.
+
+module PreparedForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var vr,out;
+    vr <@ PreparedForgePrefix.run();
+    out <- (T.GV.m.`1.`2,T.GV.vks,[]);
+    if (vr<>None) { out <@ OrdinaryVerificationTail.run(oget vr); }
+    return out;
+  }
+}.
+module ScheduledForge = {
+  module B = T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var vr,out;
+    vr <@ ScheduledForgePrefix.run();
+    out <- (B.s.`mb_output.`3.`1.`2,B.s.`mb_output.`1,[]);
+    if (vr<>None) { out <@ VerificationTail.run(); }
+    return out;
+  }
+}.
+
+lemma prepared_forge_execution (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [PreparedForge.run ~ ScheduledForge.run :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc.
+seq 1 1 : (={vr,glob T.UGO} /\
+  vr{2}=(if T.BlotScheduler.s{2}.`mb_pc=4 then Some T.BlotScheduler.s{2}.`mb_pm else None) /\
+  (T.BlotScheduler.s{2}.`mb_pc=4 \/ T.BlotScheduler.s{2}.`mb_pc=6) /\
+  T.BlotScheduler.s{2}.`mb_z=None /\
+  T.GV.td{1}=T.BlotScheduler.s{2}.`mb_td /\ T.GV2.q{1}=T.BlotScheduler.s{2}.`mb_q /\
+  (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau){1}=T.BlotScheduler.s{2}.`mb_output /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+  T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ call (forge_prefix base h); auto => />; smt().
+sp; if; first by auto => />.
++ exists* T.BlotScheduler.s{2}; elim* => current.
+  call (verification_tail current h); auto => />; smt().
++ auto => />; smt().
+qed.
+
+module type Finalization = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list
+}.
+module FactoredForge (F:Finalization) = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau) <@
+      T.Adversary(T.PS.Traced(T.FO),T.FwdU(Hash,T.FO,T.UGO(Schnorr,T.FO))).forge();
+    T.GV.cu <- T.STMS.STMSO.cor `|` T.STMS.substituted T.STMS.STMSO.vk T.GV.vks T.STMS.STMSO.nn
+      `|` T.STMS.signers T.STMS.STMSO.sgnd T.GV.m.`1 T.GV.vks;
+    out <- (T.GV.m.`1.`2,T.GV.vks,[]);
+    if (size T.GV.vks=T.STMS.STMSO.nn /\
+        (T.STMS.stake T.STMS.STMSO.ws T.GV.cu)%r <= T.alpha*T.STMS.STMSO.ww%r /\
+        T.app_msp T.GV.m /\ T.acheck T.GV.p.`3 T.GV.vks T.STMS.STMSO.ws T.GV.a /\
+        T.STMS.STMSO.ww=T.GV.a.`3 /\ T.mdom T.GV.a T.GV.m) {
+      out <@ F.run();
+    }
+    return out;
+  }
+}.
+
+lemma machine_forge_factored :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).forge ~ FactoredForge(OrdinaryFinalization).run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} /\ !T.GV.win{1} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+proc.
+seq 1 1 : (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} /\ !T.GV.win{1}).
++ call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}); first by sim.
+  auto => />.
+sp; if; first by auto => />.
++ inline OrdinaryFinalization.run.
+  wp; sim.
++ auto => />.
+qed.
+
+lemma factored_forge_prepared_finalization :
+  equiv [FactoredForge(OrdinaryFinalization).run ~ FactoredForge(PreparedFinalization).run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+proc.
+seq 1 1 : (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}).
++ call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}); first by sim.
+  auto => />.
+sp; if; first by auto => />.
++ call ordinary_finalization_prepared; auto.
++ auto.
+qed.
+
+module PreparedForgeKernel = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var r,vr,out;
+    r <@ T.FOrdinary(T.UGO(Schnorr,T.FO)).main(T.AForge T.Adversary.st,T.abudget (T.AForge T.Adversary.st));
+    vr <@ T.OrdinaryForgeExit.run(r);
+    out <- (T.GV.m.`1.`2,T.GV.vks,[]);
+    if (vr<>None) { out <@ OrdinaryVerificationTail.run(oget vr); }
+    return out;
+  }
+}.
+lemma forge_kernel_prepared :
+  equiv [PreparedForgeKernel.run ~ PreparedForge.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+proc; inline PreparedForgePrefix.run T.FOrdinary(T.UGO(Schnorr,T.FO)).main.
+wp; sim.
+call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}); first by sim.
+wp; call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}); first by sim.
+auto => />.
+qed.
+
+lemma factored_forge_kernel :
+  equiv [FactoredForge(PreparedFinalization).run ~ PreparedForgeKernel.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+proc; inline T.Adversary(T.PS.Traced(T.FO),T.FwdU(Hash,T.FO,T.UGO(Schnorr,T.FO))).forge T.OrdinaryForgeExit.run.
+seq 1 1 : (={r,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}).
++ call (T.forge_direct Schnorr (T.UGO(Schnorr)) lottery_not_ps); auto.
+seq 4 5 : (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}); first by sim.
+sp; if; first by auto => />.
++ inline PreparedFinalization.run.
+  rcondt{2} 6; first by auto.
+  wp; call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}); first by sim.
+  auto => />.
++ rcondf{2} 3; first by auto.
+  auto => />.
+qed.
+
+lemma factored_forge_prepared :
+  equiv [FactoredForge(PreparedFinalization).run ~ PreparedForge.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+transitivity PreparedForgeKernel.run
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st})
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact factored_forge_kernel.
++ exact forge_kernel_prepared.
+qed.
+
+lemma ordinary_forge_prepared :
+  equiv [FactoredForge(OrdinaryFinalization).run ~ PreparedForge.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+transitivity FactoredForge(PreparedFinalization).run
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st})
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact factored_forge_prepared_finalization.
++ exact factored_forge_prepared.
+qed.
+
+lemma machine_forge_prepared :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).forge ~ PreparedForge.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} /\ !T.GV.win{1} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}].
+proof.
+transitivity FactoredForge(OrdinaryFinalization).run
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} /\ !T.GV.win{1} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st})
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact machine_forge_factored.
++ exact ordinary_forge_prepared.
+qed.
+lemma machine_forge_execution (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).forge ~ ScheduledForge.run :
+    !T.GV.win{1} /\ T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+transitivity PreparedForge.run
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st} /\ !T.GV.win{1} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2,glob T.STMS.STMSO,glob T.UGO,T.Adversary.st})
+  (T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact machine_forge_prepared.
++ exact (prepared_forge_execution base h).
+qed.

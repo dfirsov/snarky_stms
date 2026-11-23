@@ -1,0 +1,272 @@
+(* Progress across scheduler suspensions and resumptions. *)
+require import AllCore List Distr.
+require STMSMachineScheduler.
+clone include STMSMachineScheduler.
+
+op run_phase (pc : int) : int =
+  if pc = 0 \/ pc = 10 then 0 else
+  if pc = 1 \/ pc = 11 then 1 else
+  if pc = 2 then 2 else
+  if pc = 3 \/ pc = 13 \/ pc = 20 \/ pc = 21 \/
+     pc = 30 \/ pc = 31 \/ pc = 32 \/ pc = 33 then 3 else
+  if pc = 4 \/ pc = 14 \/ pc = 40 \/ pc = 41 \/ pc = 42 \/ pc = 43 then 4 else
+  if pc = 5 \/ pc = 15 then 5 else 6.
+
+op run_astride = 5 * max 0 n + 6.
+op run_pstride = 2 * max 0 t + 8.
+op rows_left (s : blot_state) = max 0 (n - s.`mb_j + 1).
+
+op run_rank (s : blot_state) : int =
+  if s.`mb_pc = 0 \/ s.`mb_pc = 5 then 2 * max 0 s.`mb_xm.`3 + 3 else
+  if s.`mb_pc = 10 \/ s.`mb_pc = 15 then 2 * max 0 (s.`mb_xm.`3 - 1) + 4 else
+  if s.`mb_pc = 1 then 2 * max 0 s.`mb_am.`3 + 3 else
+  if s.`mb_pc = 11 then 2 * max 0 (s.`mb_am.`3 - 1) + 4 else
+  if s.`mb_pc = 3 then
+    (if AM.asking s.`mb_am.`2 /\ 0 < s.`mb_am.`3
+     then (s.`mb_am.`3 + 1) * run_astride else 1) else
+  if s.`mb_pc = 13 \/ s.`mb_pc = 20 \/ s.`mb_pc = 21 then
+    max 0 (s.`mb_am.`3 - 1) * run_astride + run_astride + 1 else
+  if s.`mb_pc = 30 then max 0 s.`mb_am.`3 * run_astride + 5 * rows_left s + 5 else
+  if s.`mb_pc = 31 \/ s.`mb_pc = 32 \/ s.`mb_pc = 33 then
+    max 0 s.`mb_am.`3 * run_astride + 5 * rows_left s + (35 - s.`mb_pc) +
+    (if rows_left s = 0 then 5 else 0) else
+  if s.`mb_pc = 4 then
+    (if PM.asking s.`mb_pm.`2 /\ 0 < s.`mb_pm.`3
+     then (s.`mb_pm.`3 + 1) * run_pstride else 1) else
+  if s.`mb_pc = 14 then max 0 (s.`mb_pm.`3 - 1) * run_pstride + run_pstride + 1 else
+  if s.`mb_pc = 40 then max 0 s.`mb_pm.`3 * run_pstride + 2 * max 0 t + 6 else
+  if s.`mb_pc = 41 then max 0 s.`mb_pm.`3 * run_pstride +
+    2 * (if s.`mb_rb then max 0 (t - s.`mb_ri) else 0) + 5 else
+  if s.`mb_pc = 42 then max 0 s.`mb_pm.`3 * run_pstride +
+    2 * max 0 (t - s.`mb_ri - 1) + 6 else
+  if s.`mb_pc = 43 then max 0 s.`mb_pm.`3 * run_pstride + 3 else 1.
+
+op run_le (a b : blot_state) =
+  run_phase a.`mb_pc <= run_phase b.`mb_pc /\
+  (run_phase a.`mb_pc = run_phase b.`mb_pc => run_rank b <= run_rank a).
+op run_lt (a b : blot_state) =
+  run_phase a.`mb_pc <= run_phase b.`mb_pc /\
+  (run_phase a.`mb_pc = run_phase b.`mb_pc => run_rank b < run_rank a).
+
+op run_waiting (pc : int) = scheduler_phase pc = 5 /\ run_phase pc < 6.
+op run_ready (s : blot_state) (out : ustep) =
+  scheduler_phase s.`mb_pc = 5 /\ (run_phase s.`mb_pc = 6 => !is_uask out).
+
+lemma run_rank_positive s : 0 < run_rank s.
+proof. rewrite /run_rank /run_astride /run_pstride /rows_left; smt(). qed.
+lemma run_le_refl s : run_le s s.
+proof. by rewrite /run_le. qed.
+lemma run_le_trans a b c : run_le a b => run_le b c => run_le a c.
+proof. rewrite /run_le; smt(). qed.
+lemma run_lt_le_trans a b c : run_lt a b => run_le b c => run_lt a c.
+proof. rewrite /run_lt /run_le; smt(). qed.
+
+section RunProgress.
+declare module MA <: MSAlg {-BlotScheduler}.
+declare module O <: FOracle {-BlotScheduler}.
+
+lemma raw_extract_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).raw :
+    BlotScheduler.s = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg.`2 = base.`mb_pc /\ 0 < base.`mb_xm.`3 ==>
+    run_lt base BlotScheduler.s].
+proof.
+conseq (raw_extract_progress MA O base.`mb_pc base.`mb_xm.`3) => />;
+  rewrite /run_lt /run_phase /run_rank /=; smt().
+qed.
+lemma raw_adversary_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).raw :
+    BlotScheduler.s = base /\ (base.`mb_pc = 1 \/ base.`mb_pc = 3) /\
+    arg.`2 = base.`mb_pc /\ AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3 ==>
+    run_lt base BlotScheduler.s].
+proof.
+conseq (raw_adversary_progress MA O base.`mb_pc base.`mb_am.`3) => />;
+  rewrite /run_lt /run_phase /run_rank /run_astride /=; smt().
+qed.
+
+lemma raw_proof_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).raw :
+    BlotScheduler.s = base /\ base.`mb_pc = 4 /\ arg.`2 = 4 /\
+    PM.asking base.`mb_pm.`2 /\ 0 < base.`mb_pm.`3 ==>
+    run_lt base BlotScheduler.s].
+proof.
+proc; match.
+- by auto => />; rewrite /run_lt /run_phase /run_rank /run_pstride /=; smt().
+- seq 1 : (BlotScheduler.s = base /\ base.`mb_pc = 4 /\ pc = 4 /\
+    PM.asking base.`mb_pm.`2 /\ 0 < base.`mb_pm.`3).
+  + by call (_ : true); auto.
+  inline BlotScheduler(O, MA).trace; sp.
+  rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  inline *; auto => />; rewrite /run_lt /run_phase /run_rank /run_pstride /=; smt().
+qed.
+
+lemma sign_start_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).sign_start :
+    BlotScheduler.s = base /\ base.`mb_pc = 30 /\ base.`mb_j <= n ==>
+    run_lt base BlotScheduler.s].
+proof.
+conseq (sign_start_progress O MA base) => />;
+  rewrite /slot_pending /slot_done /sign_frame /run_lt /run_phase /run_rank /rows_left /=; smt().
+qed.
+
+lemma sign_topic_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).sign_topic :
+    BlotScheduler.s = base /\ base.`mb_pc = 31 ==> run_lt base BlotScheduler.s].
+proof.
+conseq (sign_topic_progress O MA base) => />;
+  rewrite /slot_pending /slot_done /sign_frame /run_lt /run_phase /run_rank /rows_left /=; smt().
+qed.
+
+lemma sign_hash_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).sign_hash :
+    BlotScheduler.s = base /\ base.`mb_pc = 32 ==> run_lt base BlotScheduler.s].
+proof.
+conseq (sign_hash_progress O MA base) => />;
+  rewrite /slot_pending /slot_done /sign_frame /run_lt /run_phase /run_rank /rows_left /=; smt().
+qed.
+
+lemma sign_body_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).sign_body :
+    BlotScheduler.s = base /\ base.`mb_pc = 33 ==> run_lt base BlotScheduler.s].
+proof.
+conseq (sign_body_progress O MA base) => />;
+  rewrite /slot_pending /slot_done /sign_frame /run_lt /run_phase /run_rank /rows_left /=; smt().
+qed.
+
+lemma relation_prepare_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).relation_prepare :
+    BlotScheduler.s = base /\ base.`mb_pc = 41 ==> run_lt base BlotScheduler.s].
+proof.
+proc; auto => />; rewrite /run_lt /run_phase /run_rank /=; smt().
+qed.
+
+lemma relation_hash_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).relation_hash :
+    BlotScheduler.s = base /\ base.`mb_pc = 42 ==> run_lt base BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O, MA).trace.
+auto => />; rewrite /run_lt /run_phase /run_rank /=; smt().
+qed.
+
+lemma relation_start_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).relation_start :
+    BlotScheduler.s = base /\ base.`mb_pc = 40 ==> run_lt base BlotScheduler.s].
+proof.
+proc; sp; if; last by auto => />; rewrite /run_lt /run_phase /run_rank /=; smt().
+seq 2 : (BlotScheduler.s = base /\ base.`mb_pc = 40).
+- by call (_ : true); call (_ : true); auto.
+wp; if; [call (_ : true) | ]; auto => />; rewrite /run_lt /run_phase /run_rank /=; smt().
+qed.
+lemma resume_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).resume : BlotScheduler.s = base ==>
+    run_le base BlotScheduler.s /\
+    (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)].
+proof.
+proc; sp; if.
+- auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_waiting /scheduler_phase /=; smt().
+if.
+- inline BlotScheduler(O, MA).trace; sp; if.
+  + inline BlotScheduler(O, MA).xstep.
+    auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_waiting /scheduler_phase /=; smt().
+  if.
+  + inline BlotScheduler(O, MA).astep.
+    auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_astride /run_waiting /scheduler_phase /=; smt().
+  if; [inline BlotScheduler(O, MA).pstep | ];
+    auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_pstride /run_waiting /scheduler_phase /=; smt().
+if.
+- inline BlotScheduler(O, MA).astep.
+  auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_astride /run_waiting /scheduler_phase /=; smt().
+if.
+- inline BlotScheduler(O, MA).astep.
+  auto => />; rewrite /run_le /run_lt /run_phase /run_rank /run_astride /run_waiting /scheduler_phase /=; smt().
+if.
+- call (sign_topic_run base); auto => />; rewrite /run_le /run_lt; smt().
+if.
+- call (sign_hash_run base); auto => />; rewrite /run_le /run_lt; smt().
+if.
+- call (sign_body_run base); auto => />; rewrite /run_le /run_lt; smt().
+if.
+- call (relation_hash_run base); auto => />; rewrite /run_le /run_lt; smt().
+by auto => />; rewrite /run_le /run_lt /run_waiting /scheduler_phase /run_phase; smt().
+qed.
+lemma advance_step_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).advance_step : BlotScheduler.s = base ==>
+    run_le base BlotScheduler.s /\
+    (res <> None => run_ready BlotScheduler.s (oget res))].
+proof.
+proc; sp; if.
+- if.
+  + call (raw_extract_run base); auto => />; rewrite /run_le /run_lt; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /run_le /run_phase /=; smt().
+      match; auto => />; rewrite /run_le /run_phase /=; smt().
+    - if; last by auto => />; rewrite /run_le /run_phase /=; smt().
+      match; auto => />; rewrite /run_le /run_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_adversary_run base); auto => />; rewrite /run_le /run_lt; smt().
+    - inline BlotScheduler(O, MA).astep.
+      if; [if | ]; auto => />; rewrite /run_le /run_phase /run_rank /run_astride /=; smt().
+    - inline BlotScheduler(O, MA).astep.
+      if; auto => />; rewrite /run_le /run_phase /run_rank /run_astride /=; smt().
+    - inline BlotScheduler(O, MA).astep BlotScheduler(O, MA).sign_row_begin.
+      if; auto => />; rewrite /run_le /run_phase /run_rank /run_astride /rows_left /=; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /run_le /run_phase /=; smt().
+      match; auto => />; rewrite /run_le /run_phase /=; smt().
+    - sp; if.
+      + match; sp; if; auto => />; rewrite /run_le /run_phase /=; smt().
+      + sp; if; auto => />; rewrite /run_le /run_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_proof_run base); auto => />; rewrite /run_le /run_lt; smt().
+    - inline BlotScheduler(O, MA).pstep.
+      auto; call (_ : true); auto => />; rewrite /run_le /run_phase /run_rank /run_pstride /=; smt().
+    - by auto => />; rewrite /run_le /run_phase /run_rank /run_pstride /=; smt().
+  + sp; if.
+    - match; sp; if; auto => />; rewrite /run_le /run_phase /=; smt().
+    - sp; if; auto => />; rewrite /run_le /run_phase /=; smt().
+if.
+- if.
+  + call (sign_start_run base); auto => />; rewrite /run_le /run_lt; smt().
+  + inline BlotScheduler(O, MA).sign_row_finish BlotScheduler(O, MA).astep.
+    auto => />; rewrite /run_le /run_phase /run_rank /run_astride /rows_left /=; smt().
+if.
+- call (relation_start_run base); auto => />; rewrite /run_le /run_lt; smt().
+if.
+- call (relation_prepare_run base); auto => />; rewrite /run_le /run_lt; smt().
+if.
+- inline BlotScheduler(O, MA).pstep.
+  auto; call (relation_finish_frame MA O base).
+  auto => />; rewrite /run_le /run_phase /run_rank /run_pstride /=; smt().
+sp; if; auto => />; rewrite /run_le /run_ready /scheduler_phase /run_phase /is_uask /=; smt().
+qed.
+
+lemma advance_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).advance : BlotScheduler.s = base ==>
+    run_le base BlotScheduler.s /\ run_ready BlotScheduler.s res].
+proof.
+proc; while (run_le base BlotScheduler.s /\
+            (r <> None => run_ready BlotScheduler.s (oget r))).
+- exlim BlotScheduler.s => before; call (advance_step_run before).
+  auto => />; smt(run_le_trans).
+by auto => />; smt(run_le_refl).
+qed.
+
+lemma next_run (base : blot_state) :
+  hoare [BlotScheduler(O, MA).next : BlotScheduler.s = base ==>
+    run_le base BlotScheduler.s /\ run_ready BlotScheduler.s res /\
+    (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)].
+proof.
+proc.
+seq 1 : (run_le base BlotScheduler.s /\
+         (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)).
+- by call (resume_run base); auto.
+exlim BlotScheduler.s => before; call (advance_run before).
+auto => />; smt(run_le_trans run_lt_le_trans).
+qed.
+end section RunProgress.

@@ -1,0 +1,292 @@
+(* One complete signing slot, executed using the scheduler's actual
+   continuations.  This is a local refinement lemma for the Blot bridge. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineBridge.
+clone include STMSMachineBridge.
+
+lemma row_append (rw : STMS.row) (x : vk * share option) :
+  nth witness (rw ++ [x]) (size rw) = x.
+proof. rewrite nth_cat; have -> : !(size rw < size rw) by smt(). by simplify. qed.
+
+module SigningRun (MSc : MS.Scheme) (O : MS.Oracle) (UO : UGOracles) = {
+  module S = BlotScheduler(OmR(O), MSc(O))
+
+  proc sig(pp : rpp * ps_pp, vks : vk option list, ws : int list,
+           i : int, j : int, m : msg) : share option = {
+    var st, o, y;
+    st <- S.s;
+    S.s <- {| st with mb_p = pp.`1; mb_q = pp.`2; mb_vks = vks; mb_ws = ws;
+              mb_i = i; mb_j = j; mb_m = m; mb_trace = PS.Traced.tr |};
+    S.sign_start();
+    if (S.s.`mb_pc = 31) {
+      o <@ UO.reveal(i, enc_top m.`1);
+      S.sign_topic(o);
+      if (S.s.`mb_pc = 32) {
+        y <@ O.get(S.s.`mb_query);
+        S.sign_hash(ofHR y);
+        if (S.s.`mb_pc = 33) {
+          o <@ UO.reveal(i, enc_full m);
+          S.sign_body(o);
+        }
+      }
+    }
+    PS.Traced.tr <- S.s.`mb_trace;
+    return (nth witness S.s.`mb_row (size st.`mb_row)).`2;
+  }
+}.
+
+(* The outer continuation is unchanged while one signing slot runs.
+   Only the listed signing scratch fields, row, index and trace change. *)
+op sign_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_ca = None; mb_th = 0; mb_stop = witness;
+     mb_query = witness; mb_open = witness; mb_row = []; mb_j = 0;
+     mb_trace = [] |}.
+
+op slot_pending (base s : blot_state) =
+  sign_frame s = sign_frame base /\ s.`mb_row = base.`mb_row /\ s.`mb_j = base.`mb_j.
+
+op slot_done (base s : blot_state) =
+  sign_frame s = sign_frame base /\ s.`mb_pc = 30 /\ s.`mb_j = base.`mb_j + 1 /\
+  exists z, s.`mb_row = base.`mb_row ++ [(oget base.`mb_vk.[base.`mb_i], z)].
+
+section SignProgress.
+declare module O <: FOracle.
+declare module MA <: MSAlg.
+
+lemma sign_start_progress base :
+  hoare [BlotScheduler(O, MA).sign_start : slot_pending base BlotScheduler.s
+    ==> slot_done base BlotScheduler.s \/
+        (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 31)].
+proof.
+proc; inline BlotScheduler(O, MA).row_add.
+auto => />; rewrite /slot_pending /slot_done /sign_frame /=; smt().
+qed.
+
+lemma sign_topic_progress base :
+  hoare [BlotScheduler(O, MA).sign_topic : slot_pending base BlotScheduler.s
+    ==> slot_done base BlotScheduler.s \/
+        (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 32)].
+proof.
+proc; inline BlotScheduler(O, MA).row_add.
+auto => />; rewrite /slot_pending /slot_done /sign_frame /=; smt().
+qed.
+
+lemma sign_hash_progress base :
+  hoare [BlotScheduler(O, MA).sign_hash : slot_pending base BlotScheduler.s
+    ==> slot_done base BlotScheduler.s \/
+        (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 33)].
+proof.
+proc; inline BlotScheduler(O, MA).trace BlotScheduler(O, MA).row_add.
+auto => />; rewrite /slot_pending /slot_done /sign_frame /=; smt().
+qed.
+
+lemma sign_body_progress base :
+  hoare [BlotScheduler(O, MA).sign_body : slot_pending base BlotScheduler.s
+    ==> slot_done base BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O, MA).row_add.
+auto => />; rewrite /slot_pending /slot_done /sign_frame /=; smt().
+qed.
+end section SignProgress.
+
+section Signing.
+declare module MSc <: MS.Scheme {-PS.Traced, -BlotScheduler}.
+declare module UO <: UGOracles {-PS.Traced, -BlotScheduler}.
+declare module O <: MS.Oracle {-PS.Traced, -BlotScheduler, -UO}.
+
+(* The lottery and proof-system oracle domains are disjoint. *)
+declare axiom lottery_not_ps (a : hin) : ! ps_dom (HQ a).
+
+lemma signing_slot_state (base : blot_state) :
+  hoare [SigningRun(MSc, O, UO).sig :
+    BlotScheduler.s = base /\ PS.Traced.tr = base.`mb_trace /\
+    arg = ((base.`mb_p, base.`mb_q), base.`mb_vks, base.`mb_ws,
+           base.`mb_i, base.`mb_j, base.`mb_m)
+    ==> slot_done base BlotScheduler.s /\
+        BlotScheduler.s.`mb_row = base.`mb_row ++ [(oget base.`mb_vk.[base.`mb_i], res)] /\
+        BlotScheduler.s.`mb_trace = PS.Traced.tr].
+proof.
+proc.
+seq 4 : (st = base /\ slot_done base BlotScheduler.s); last first.
+- by auto => />; rewrite /slot_done; smt(row_append).
+seq 3 : (st = base /\ (slot_done base BlotScheduler.s \/
+  (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 31))).
+- call (sign_start_progress (OmR(O)) (MSc(O)) base).
+  by auto => />; rewrite /slot_pending /sign_frame.
+if; last by auto => />; rewrite /slot_done; smt().
+seq 2 : (st = base /\ (slot_done base BlotScheduler.s \/
+  (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 32))).
+- call (sign_topic_progress (OmR(O)) (MSc(O)) base).
+  call (_ : true); auto => />; rewrite /slot_done; smt().
+if; last by auto => />; rewrite /slot_done; smt().
+seq 2 : (st = base /\ (slot_done base BlotScheduler.s \/
+  (slot_pending base BlotScheduler.s /\ BlotScheduler.s.`mb_pc = 33))).
+- call (sign_hash_progress (OmR(O)) (MSc(O)) base).
+  call (_ : true); auto => />; rewrite /slot_done; smt().
+if; last by auto => />; rewrite /slot_done; smt().
+call (sign_body_progress (OmR(O)) (MSc(O)) base).
+call (_ : true); auto => />; rewrite /slot_done; smt().
+qed.
+
+lemma signing_slot :
+  equiv [SigU(MachineHash, O, UO).sig ~ SigningRun(MSc, O, UO).sig :
+    ={arg, glob O, glob UO, PS.Traced.tr}
+    ==> ={res, glob O, glob UO, PS.Traced.tr}].
+proof.
+proc; inline BlotScheduler(OmR(O), MSc(O)).sign_start
+  BlotScheduler(OmR(O), MSc(O)).sign_topic
+  BlotScheduler(OmR(O), MSc(O)).sign_hash
+  BlotScheduler(OmR(O), MSc(O)).sign_body
+  BlotScheduler(OmR(O), MSc(O)).row_add
+  BlotScheduler(OmR(O), MSc(O)).trace
+  MachineHash(PS.Traced(O)).eval PS.Traced(O).get.
+sp; simplify.
+if{1}; last first.
+- rcondf{2} 1; first by auto => />; smt(row_append).
+  by auto => />; smt(row_append).
+sp; if{1}; last first.
+- rcondf{2} 1; first by auto => />; smt(row_append).
+  by auto => />; smt(row_append).
+rcondt{2} 1; first by auto => />; smt(row_append).
+sp.
+seq 1 1 : (={pp, vks, ws, i, j, m, o, glob O, glob UO, PS.Traced.tr} /\
+  r{1} = None /\ (pms, k, pvc){1} = pp{1}.`1 /\
+  vki{1} = oget (STMS.nth1 vks{1} i{1}) /\
+  ca{1} = reg_commit pvc{1} vks{1} ws{1} /\
+  thi{1} = theta (nth 0 ws{1} (i{1} - 1)) (wtotal ws{1}) /\
+  BlotScheduler.s{2}.`mb_p = pp{1}.`1 /\
+  BlotScheduler.s{2}.`mb_vks = vks{1} /\
+  BlotScheduler.s{2}.`mb_ws = ws{1} /\
+  BlotScheduler.s{2}.`mb_i = i{1} /\ BlotScheduler.s{2}.`mb_j = j{1} /\
+  BlotScheduler.s{2}.`mb_m = m{1} /\ BlotScheduler.s{2}.`mb_ca = ca{1} /\
+  BlotScheduler.s{2}.`mb_th = thi{1} /\ BlotScheduler.s{2}.`mb_row = st{2}.`mb_row /\
+  BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{1}).
+- call (_ : ={glob O}).
+  by auto => />; smt(row_append).
+sp; simplify.
+if; first by auto => />; smt(row_append).
+- sp.
+  seq 1 1 : (={pp, vks, ws, i, j, m, glob O, glob UO, PS.Traced.tr} /\
+    y0{1} = y{2} /\ ! ps_dom x0{1} /\ r{1} = None /\
+    vki{1} = oget (STMS.nth1 vks{1} i{1}) /\
+    BlotScheduler.s{2}.`mb_p.`3 = pvc{1} /\
+    BlotScheduler.s{2}.`mb_vks = vks{1} /\
+    BlotScheduler.s{2}.`mb_i = i{1} /\ BlotScheduler.s{2}.`mb_j = j{1} /\
+    BlotScheduler.s{2}.`mb_ca = ca{1} /\ BlotScheduler.s{2}.`mb_th = thi{1} /\
+    BlotScheduler.s{2}.`mb_stop = stop{1} /\
+    BlotScheduler.s{2}.`mb_query = x0{1} /\ BlotScheduler.s{2}.`mb_row = st{2}.`mb_row /\
+    BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{1}).
+  + call (_ : ={glob UO}).
+    by auto => />; smt(lottery_not_ps).
+  rcondf{1} 1; first by auto.
+  rcondf{2} 4; first by auto => />; smt(row_append).
+  sp; simplify.
+  if{1}; last first.
+  + rcondf{2} 1; first by auto => />; smt(row_append).
+    by auto => />; smt(row_append).
+  sp; if{1}; last first.
+  + rcondf{2} 1; first by auto => />; smt(row_append).
+    by auto => />; smt(row_append).
+  rcondt{2} 1; first by auto => />; smt(row_append).
+  wp; call (_ : ={glob O}).
+  by auto => />; smt(row_append).
+- by auto => />; smt(row_append).
+qed.
+
+lemma signing_slot_full (base : blot_state) :
+  equiv [SigU(MachineHash, O, UO).sig ~ SigningRun(MSc, O, UO).sig :
+    ={arg, glob O, glob UO, PS.Traced.tr} /\
+    BlotScheduler.s{2} = base /\ PS.Traced.tr{2} = base.`mb_trace /\
+    arg{2} = ((base.`mb_p, base.`mb_q), base.`mb_vks, base.`mb_ws,
+               base.`mb_i, base.`mb_j, base.`mb_m)
+    ==> ={res, glob O, glob UO, PS.Traced.tr} /\
+        slot_done base BlotScheduler.s{2} /\
+        BlotScheduler.s{2}.`mb_row = base.`mb_row ++ [(oget base.`mb_vk.[base.`mb_i], res{2})] /\
+        BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{2}].
+proof. by conseq signing_slot _ (signing_slot_state base) => /#. qed.
+
+end section Signing.
+
+op signing_registry (s : blot_state) (p : rpp * ps_pp) (ws : int list)
+    (nn ww : int) (vk : (int, vk) fmap) (hon cor : int fset)
+    (sgnd : (topic * vk option list, int fset) fmap) =
+  s.`mb_p = p.`1 /\ s.`mb_q = p.`2 /\ s.`mb_ws = ws /\
+  s.`mb_nn = nn /\ s.`mb_ww = ww /\ s.`mb_vk = vk /\
+  s.`mb_hon = hon /\ s.`mb_cor = cor /\ s.`mb_sgnd = sgnd.
+
+module SigningRowRun (MSc : MS.Scheme) (O : MS.Oracle) (UO : UGOracles) = {
+  module S = BlotScheduler(OmR(O), MSc(O))
+
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var r, z;
+    r <- None;
+    if (i \in S.s.`mb_hon /\ STMS.nth1 vks i = S.s.`mb_vk.[i] /\ app_msp m) {
+      S.sign_row_begin(i, m, vks);
+      while (S.s.`mb_j <= n) {
+        z <@ SigningRun(MSc, O, UO).sig((S.s.`mb_p, S.s.`mb_q), vks, S.s.`mb_ws,
+                                       i, S.s.`mb_j, m);
+      }
+      r <@ S.sign_row_finish();
+    }
+    return r;
+  }
+}.
+
+op signing_outer_frame (s : blot_state) =
+  sign_frame {| s with mb_i = 0; mb_m = witness; mb_vks = []; mb_sgnd = empty |}.
+
+section SigningRow.
+declare module MSc <: MS.Scheme {-PS.Traced, -BlotScheduler, -STMS.STMSO}.
+declare module UO <: UGOracles {-PS.Traced, -BlotScheduler, -STMS.STMSO}.
+declare module O <: MS.Oracle {-PS.Traced, -BlotScheduler, -STMS.STMSO, -UO}.
+declare axiom lottery_not_ps (a : hin) : ! ps_dom (HQ a).
+
+lemma signing_row :
+  equiv [FwdU(MachineHash, O, UO).sign ~ SigningRowRun(MSc, O, UO).sign :
+    ={arg, glob O, glob UO, PS.Traced.tr} /\
+    BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{2} /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1}
+    ==> ={res, glob O, glob UO, PS.Traced.tr} /\
+    BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{2} /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1}].
+proof.
+proc; sp; if; first by auto => />; rewrite /signing_registry; smt().
+- inline BlotScheduler(OmR(O), MSc(O)).sign_row_begin
+         BlotScheduler(OmR(O), MSc(O)).sign_row_finish.
+  wp; while (={i, m, vks, glob O, glob UO, PS.Traced.tr} /\
+    BlotScheduler.s{2}.`mb_trace = PS.Traced.tr{2} /\
+    j{1} = BlotScheduler.s{2}.`mb_j /\ rw{1} = BlotScheduler.s{2}.`mb_row /\
+    BlotScheduler.s{2}.`mb_i = i{1} /\ BlotScheduler.s{2}.`mb_m = m{1} /\
+    BlotScheduler.s{2}.`mb_vks = vks{1} /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1}).
+  + exlim BlotScheduler.s{2} => base.
+    wp; call (signing_slot_full MSc UO O lottery_not_ps base).
+    auto => />; rewrite /signing_registry /slot_done /sign_frame /=; smt().
+  by auto => />; rewrite /signing_registry /=; smt().
+by auto.
+qed.
+lemma signing_row_frame (base : blot_state) :
+  hoare [SigningRowRun(MSc,O,UO).sign :
+    BlotScheduler.s = base /\ PS.Traced.tr = base.`mb_trace ==>
+    signing_outer_frame BlotScheduler.s = signing_outer_frame base /\
+    BlotScheduler.s.`mb_trace = PS.Traced.tr].
+proof.
+proc; sp; if; last by auto => />.
+inline BlotScheduler(OmR(O),MSc(O)).sign_row_begin
+  BlotScheduler(OmR(O),MSc(O)).sign_row_finish.
+wp; while (signing_outer_frame BlotScheduler.s = signing_outer_frame base /\
+  BlotScheduler.s.`mb_trace = PS.Traced.tr /\
+  BlotScheduler.s.`mb_i = i /\ BlotScheduler.s.`mb_m = m /\
+  BlotScheduler.s.`mb_vks = vks).
++ exists* BlotScheduler.s; elim* => current.
+  call (signing_slot_state MSc UO O lottery_not_ps current).
+  auto => />; rewrite /slot_done /sign_frame /signing_outer_frame /=; smt().
+auto => />; rewrite /signing_outer_frame /sign_frame /=; smt().
+qed.
+end section SigningRow.

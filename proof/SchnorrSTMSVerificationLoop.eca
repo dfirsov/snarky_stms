@@ -1,0 +1,248 @@
+(* Flatten the verifier phase using exact transition-budget decrements. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSVerificationRequestLoop.
+clone include SchnorrSTMSVerificationRequestLoop.
+
+op verification_request_status (base s:T.blot_state) =
+  (s.`mb_pc=4 /\ s.`mb_pm.`3=base.`mb_pm.`3-1) \/
+  ((s.`mb_pc=14 \/ s.`mb_pc=40 \/ s.`mb_pc=41 \/ s.`mb_pc=42 \/ s.`mb_pc=43) /\
+   s.`mb_pm.`3=base.`mb_pm.`3 /\
+   ((s.`mb_pc=14 \/ s.`mb_pc=42) => T.is_uask (pending_output s))).
+lemma verification_advance_status (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    res=None /\ verification_request_status base T.BlotScheduler.s].
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+rcondt 1; first by auto => />.
+sp; match.
++ call (verification_raw_full base).
+  auto => />; rewrite /verification_request_status /verification_raw_status; smt().
++ inline Schnorr(T.FO).setup T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  auto => />; rewrite /verification_request_status; smt().
++ auto => />; rewrite /verification_request_status; smt().
+qed.
+lemma micro_verification_start_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    verification_request_status base T.BlotScheduler.s].
+proof.
+proc; rcondf 2; first by call (verification_advance_status base); auto.
+call (verification_advance_status base); auto.
+qed.
+lemma relation_prepare_status (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).relation_prepare :
+    T.BlotScheduler.s=base /\ base.`mb_pc=41 ==>
+    (T.BlotScheduler.s.`mb_pc=41 \/ T.BlotScheduler.s.`mb_pc=42 \/ T.BlotScheduler.s.`mb_pc=43) /\
+    T.BlotScheduler.s.`mb_pm=base.`mb_pm /\
+    (T.BlotScheduler.s.`mb_pc=42 => T.is_uask (pending_output T.BlotScheduler.s))].
+proof.
+proc; auto => />; rewrite /pending_output /hash_pending_output /=; smt().
+qed.
+lemma micro_relation_prepare_full_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=41 ==>
+    (T.BlotScheduler.s.`mb_pc=41 \/ T.BlotScheduler.s.`mb_pc=42 \/ T.BlotScheduler.s.`mb_pc=43) /\
+    T.BlotScheduler.s.`mb_pm=base.`mb_pm /\
+    (T.BlotScheduler.s.`mb_pc=42 => T.is_uask (pending_output T.BlotScheduler.s))].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).relation_prepare :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq relation_prepare_micro => />; smt().
+conseq he (relation_prepare_status base) => />; smt().
+qed.
+lemma relation_step_frame_pm (a b:T.blot_state) :
+  T.relation_step_frame a=T.relation_step_frame b => a.`mb_pm=b.`mb_pm.
+proof. rewrite /T.relation_step_frame; smt(). qed.
+lemma micro_verification_pending_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : verification_request_status base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc<>4 ==>
+    verification_request_status base T.BlotScheduler.s].
+proof.
+proc*; exlim T.BlotScheduler.s => current.
+case (current.`mb_pc=14).
++ call (micro_verification_pending_progress current).
+  auto => />; rewrite /verification_request_status; smt().
+case (current.`mb_pc=40).
++ call (micro_relation_start_progress current).
+  auto => />; rewrite /verification_request_status; smt().
+case (current.`mb_pc=41).
++ call (micro_relation_prepare_full_status current).
+  auto => />; rewrite /verification_request_status; smt().
+case (current.`mb_pc=42).
++ call (micro_relation_hash_status current).
+  auto => />; rewrite /verification_request_status; smt(relation_step_frame_pm).
+call (micro_evaluation_finish_progress current).
+auto => />; rewrite /verification_request_status; smt().
+qed.
+lemma verification_request_status_shape (base s:T.blot_state) :
+  verification_request_status base s =>
+  (s.`mb_pc=4 /\ s.`mb_pm.`3=base.`mb_pm.`3-1) \/
+  (s.`mb_pc<>4 /\ s.`mb_pm.`3=base.`mb_pm.`3 /\ !scheduler_stopped s).
+proof.
+rewrite /verification_request_status /scheduler_stopped /T.scheduler_phase /pending_output; smt().
+qed.
+lemma micro_verification_start_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ verification_request_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_verification_start_status base) _.
+by sim.
+qed.
+lemma micro_verification_pending_status_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ verification_request_status base T.BlotScheduler.s{1} /\
+    T.BlotScheduler.s{1}.`mb_pc<>4 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ verification_request_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_verification_pending_status base) _.
+by sim.
+qed.
+
+module VerificationRequestIndexLoop = {
+  proc run() : unit = {
+    var f0;
+    f0 <- T.BlotScheduler.s.`mb_pm.`3;
+    SchedulerMicro.run();
+    while (T.BlotScheduler.s.`mb_pm.`3=f0) { SchedulerMicro.run(); }
+  }
+}.
+lemma verification_request_index_loop (base:T.blot_state) :
+  equiv [VerificationRequestLoop.run ~ VerificationRequestIndexLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 2 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  verification_request_status base T.BlotScheduler.s{1} /\ f0{2}=base.`mb_pm.`3).
++ call (micro_verification_start_coupled base); auto.
+while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  verification_request_status base T.BlotScheduler.s{1} /\ f0{2}=base.`mb_pm.`3).
++ call (micro_verification_pending_status_coupled base); auto => />; smt(verification_request_status_shape).
+auto => />; smt(verification_request_status_shape).
+qed.
+lemma verification_request_index_done (base:T.blot_state) :
+  hoare [VerificationRequestIndexLoop.run : T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    T.BlotScheduler.s.`mb_pc=4 /\ T.BlotScheduler.s.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+proc; seq 2 : (verification_request_status base T.BlotScheduler.s /\ f0=base.`mb_pm.`3).
++ call (micro_verification_start_status base); auto.
+while (verification_request_status base T.BlotScheduler.s /\ f0=base.`mb_pm.`3).
++ call (micro_verification_pending_status base); auto => />; smt(verification_request_status_shape).
+auto => />; smt(verification_request_status_shape).
+qed.
+lemma verification_step_index_loop (base:T.blot_state) :
+  equiv [VerificationStep.run ~ VerificationRequestIndexLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    T.BlotScheduler.s{1}.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+transitivity VerificationRequestLoop.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    T.BlotScheduler.s{1}.`mb_pm.`3=base.`mb_pm.`3-1)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (verification_request_loop base).
+exact (verification_request_index_loop base).
+qed.
+module VerificationIndexPhase = {
+  proc loop() : T.PM.snapshot = {
+    while (T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3) {
+      VerificationRequestIndexLoop.run();
+    }
+    return T.BlotScheduler.s.`mb_pm;
+  }
+}.
+lemma verification_phase_index :
+  equiv [VerificationPhase.loop ~ VerificationIndexPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3)].
+proof.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
++ exists* T.BlotScheduler.s{1}; elim* => base.
+  call (verification_step_index_loop base); auto => />; smt().
+auto => />.
+qed.
+
+op verification_phase_running (s:T.blot_state) =
+  !scheduler_stopped s /\ (s.`mb_pc<>4 \/ (T.PM.asking s.`mb_pm.`2 /\ 0<s.`mb_pm.`3)).
+lemma verification_running_boundary (s:T.blot_state) :
+  s.`mb_pc=4 => (verification_phase_running s <=> (T.PM.asking s.`mb_pm.`2 /\ 0<s.`mb_pm.`3)).
+proof. rewrite /verification_phase_running /scheduler_stopped /T.scheduler_phase; smt(). qed.
+lemma verification_request_status_running (base s:T.blot_state) :
+  verification_request_status base s => s.`mb_pc<>4 => verification_phase_running s.
+proof. rewrite /verification_phase_running; smt(verification_request_status_shape). qed.
+module VerificationFlatPhase = {
+  proc loop() : T.PM.snapshot = {
+    while (verification_phase_running T.BlotScheduler.s) { SchedulerMicro.run(); }
+    return T.BlotScheduler.s.`mb_pm;
+  }
+}.
+lemma verification_index_flat :
+  equiv [VerificationIndexPhase.loop ~ VerificationFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4].
+proof.
+proc.
+async while [(fun c => c<T.BlotScheduler.s.`mb_pm.`3),T.BlotScheduler.s{1}.`mb_pm.`3-1]
+            [(fun c => c<T.BlotScheduler.s.`mb_pm.`3),T.BlotScheduler.s{2}.`mb_pm.`3-1]
+  (!(T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3){1})
+  (!(verification_phase_running T.BlotScheduler.s){2}) :
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
++ smt().
++ move=> v1 v2.
+  exists* T.BlotScheduler.s{1}; elim* => base.
+  unroll{1} 1; unroll{2} 1.
+  rcondt{1} 1; first by auto => />; smt().
+  rcondt{2} 1; first by auto => />; smt(verification_running_boundary).
+  rcondf{1} 2; first by move=> &m; call (verification_request_index_done base);
+    auto => />; smt().
+  inline{1} VerificationRequestIndexLoop.run.
+  seq 2 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    verification_request_status base T.BlotScheduler.s{1} /\ f0{1}=base.`mb_pm.`3 /\
+    v1=base.`mb_pm.`3-1 /\ v2=base.`mb_pm.`3-1).
+  - call (micro_verification_start_coupled base); auto => />; smt().
+  while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    verification_request_status base T.BlotScheduler.s{1} /\ f0{1}=base.`mb_pm.`3 /\
+    v1=base.`mb_pm.`3-1 /\ v2=base.`mb_pm.`3-1).
+  - call (micro_verification_pending_status_coupled base).
+    auto => />; smt(verification_request_status_shape verification_request_status_running).
+  auto => />; smt(verification_request_status_shape verification_request_status_running).
++ move=> &m2; exfalso => />; smt(verification_running_boundary).
++ move=> &m1; exfalso => />; smt(verification_running_boundary).
++ rcondf 1; auto => />; smt().
++ rcondf 1; auto => />; smt().
+auto => />.
+qed.
+lemma verification_phase_flat :
+  equiv [VerificationPhase.loop ~ VerificationFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3)].
+proof.
+transitivity VerificationIndexPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact verification_phase_index.
+exact verification_index_flat.
+qed.

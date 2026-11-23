@@ -1,0 +1,74 @@
+(* The driver's setup loop executes the same hash-only scheduler batches. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSDriveRotation.
+clone include SchnorrSTMSDriveRotation.
+
+lemma setup_resume_coupled :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ setup_state T.BlotScheduler.s{1} /\
+    (T.BlotScheduler.s{1}.`mb_pc=10 \/ T.BlotScheduler.s{1}.`mb_pc=11) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ setup_state T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) setup_resume_state _.
+by sim.
+qed.
+lemma drive_setup_next :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step0 ~ SchedulerNext.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=pending_output T.BlotScheduler.s{1} /\
+    setup_state T.BlotScheduler.s{1} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\
+    T.is_uask T.Drive.s{1} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.s{1}=res{2} /\
+    setup_state T.BlotScheduler.s{1} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\
+    res{2}=pending_output T.BlotScheduler.s{2}].
+proof.
+proc; inline SchedulerNext.run SchedulerService.run T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).next.
+wp; call setup_advance_coupled.
+wp; call setup_resume_coupled.
+sp; match.
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ move=> a1 a2; wp; call (_ : ={T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt(setup_pending_hash).
++ move=> i1 i2; exfalso; auto => />; smt(setup_pending_hash).
++ move=> i1 i2; exfalso; auto => />; smt(setup_pending_hash).
++ move=> p1 p2; exfalso; auto => />; smt(setup_pending_hash).
+qed.
+module DriveDelayedSetup = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    D.s <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init(pms,pvc,k);
+    D.w <- []; D.ph <- 0; D.qs <- fset0;
+    DriveDelayedTail.run();
+    return D.w;
+  }
+}.
+module DriveOriginalSetup = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    D.s <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init(pms,pvc,k);
+    D.w <- []; D.ph <- 0; D.qs <- fset0;
+    DriveOriginalTail.run();
+    return D.w;
+  }
+}.
+lemma drive_setw_delayed :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw ~ DriveDelayedSetup.run :
+    ={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity DriveOriginalSetup.run
+  (={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ proc; inline DriveOriginalTail.run; sim.
+proc; call drive_original_delayed.
+wp; call (_ : ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.

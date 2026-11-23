@@ -1,0 +1,359 @@
+(* Typed explicit-state models for the modules used by Blot.
+   Their ordinary runners satisfy the existing interfaces.  This is not
+   yet a proof that Blot with these runners is a Drive adversary: the
+   signing and relation handlers must also be made resumable. *)
+require import AllCore List FSet FMap Distr.
+require STMSUF Resumable.
+clone include STMSUF.
+
+type astate, pstate, xstate.
+
+type aq = [
+  | AQOracle of in_t
+  | AQGen of int
+  | AQCorrupt of int
+  | AQSign of int & msg & vk option list
+].
+type ar = [
+  | AROracle of out_t
+  | ARGen of vk option
+  | ARCorrupt of sk option
+  | ARSign of STMS.row option
+].
+type ain = [ ASetW of (rpp * ps_pp) | AForge of astate ].
+type aout = [ AWeights of int list | AForgery of (vk option list * avk * msg * prf) ].
+
+clone Resumable as AM with
+  type input <- ain,
+  type query <- aq,
+  type answer <- ar,
+  type output <- astate * aout,
+  type state <- astate.
+op abudget : ain -> int.
+
+module ASetWOracle (O : MS.Oracle) : AM.Oracle = {
+  proc get(q : aq) : ar = {
+    var r, y;
+    r <- ARGen None;
+    match q with
+    | AQOracle x => { y <@ O.get(x); r <- AROracle y; }
+    | AQGen _ => { r <- ARGen None; }
+    | AQCorrupt _ => { r <- ARCorrupt None; }
+    | AQSign _ _ _ => { r <- ARSign None; }
+    end;
+    return r;
+  }
+}.
+
+module AForgeOracle (O : MS.Oracle) (G : STMS.GOracles) : AM.Oracle = {
+  proc get(q : aq) : ar = {
+    var r, y, v, s, rw;
+    r <- ARGen None;
+    match q with
+    | AQOracle x => { y <@ O.get(x); r <- AROracle y; }
+    | AQGen i => { v <@ G.gen(i); r <- ARGen v; }
+    | AQCorrupt i => { s <@ G.corrupt(i); r <- ARCorrupt s; }
+    | AQSign i m vks => { rw <@ G.sign(i, m, vks); r <- ARSign rw; }
+    end;
+    return r;
+  }
+}.
+
+module Adversary (O : MS.Oracle) (G : STMS.GOracles) = {
+  var st : astate
+
+  proc setw(p : rpp * ps_pp) : int list = {
+    var r, w;
+    r <@ AM.Direct(ASetWOracle(O)).main(ASetW p, abudget (ASetW p));
+    st <- (oget r).`1;
+    w <- [];
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights ws => { w <- ws; }
+      | AForgery _ => { }
+      end;
+    }
+    return w;
+  }
+
+  proc forge() : vk option list * avk * msg * prf = {
+    var r, out;
+    r <@ AM.Direct(AForgeOracle(O, G)).main(AForge st, abudget (AForge st));
+    st <- (oget r).`1;
+    out <- ([], witness, witness, witness);
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights _ => { }
+      | AForgery f => { out <- f; }
+      end;
+    }
+    return out;
+  }
+}.
+
+type pq = [
+  | PQOracle of in_t
+  | PQSetup
+  | PQEval of rpp & (avk * msg) & share list
+].
+type pr = [ PROracle of out_t | PRSetup of rpp | PREval of bool ].
+type pin = [
+  | PSetup of rpp
+  | PProve of ps_pp & (avk * msg) & share list
+  | PVerify of ps_pp & (avk * msg) & prf
+].
+type pout = [ PParameters of ps_pp | PProof of prf | PAccept of bool ].
+
+clone Resumable as PM with
+  type input <- pin,
+  type query <- pq,
+  type answer <- pr,
+  type output <- pout,
+  type state <- pstate.
+op pbudget : pin -> int.
+
+module POracle (R : PS.Relation) (O : PS.Oracle) : PM.Oracle = {
+  proc get(q : pq) : pr = {
+    var r, y, p, b;
+    r <- PREval false;
+    match q with
+    | PQOracle x => { y <@ O.get(x); r <- PROracle y; }
+    | PQSetup => { p <@ R.setup(); r <- PRSetup p; }
+    | PQEval p0 x z => { b <@ R.eval(p0, x, z); r <- PREval b; }
+    end;
+    return r;
+  }
+}.
+
+(* No persistent PS state: each invocation starts from its explicit
+   public inputs.  Wrong result tags and timeouts reject verification. *)
+module MachinePS (R : PS.Relation) (O : PS.Oracle) = {
+  proc setup(p : rpp) : ps_pp = {
+    var r, out;
+    r <@ PM.Direct(POracle(R, O)).main(PSetup p, pbudget (PSetup p));
+    out <- witness;
+    if (r <> None) {
+      match oget r with
+      | PParameters v => { out <- v; }
+      | PProof _ => { }
+      | PAccept _ => { }
+      end;
+    }
+    return out;
+  }
+
+  proc prove(p : ps_pp, x : avk * msg, z : share list) : prf = {
+    var r, out;
+    r <@ PM.Direct(POracle(R, O)).main(PProve p x z, pbudget (PProve p x z));
+    out <- witness;
+    if (r <> None) {
+      match oget r with
+      | PParameters _ => { }
+      | PProof v => { out <- v; }
+      | PAccept _ => { }
+      end;
+    }
+    return out;
+  }
+
+  proc verify(p : ps_pp, x : avk * msg, pi : prf) : bool = {
+    var r, out;
+    r <@ PM.Direct(POracle(R, O)).main(PVerify p x pi, pbudget (PVerify p x pi));
+    out <- false;
+    if (r <> None) {
+      match oget r with
+      | PParameters _ => { }
+      | PProof _ => { }
+      | PAccept v => { out <- v; }
+      end;
+    }
+    return out;
+  }
+}.
+
+type xin = [
+  | XSetup of rpp
+  | XExtract of td & ps_pp & (avk * msg) & prf & (in_t * out_t) list
+].
+type xout = [ XParameters of (ps_pp * td) | XWitness of share list option ].
+
+clone Resumable as XM with
+  type input <- xin,
+  type query <- in_t,
+  type answer <- out_t,
+  type output <- xout,
+  type state <- xstate.
+op xbudget : xin -> int.
+
+module Extractor (O : PS.Oracle) = {
+  proc setup_plus(p : rpp) : ps_pp * td = {
+    var r, out;
+    r <@ XM.Direct(O).main(XSetup p, xbudget (XSetup p));
+    out <- witness;
+    if (r <> None) {
+      match oget r with
+      | XParameters v => { out <- v; }
+      | XWitness _ => { }
+      end;
+    }
+    return out;
+  }
+
+  proc extract(t : td, p : ps_pp, x : avk * msg, pi : prf,
+               tr : (in_t * out_t) list) : share list option = {
+    var r, out;
+    r <@ XM.Direct(O).main(XExtract t p x pi tr, xbudget (XExtract t p x pi tr));
+    out <- None;
+    if (r <> None) {
+      match oget r with
+      | XParameters _ => { }
+      | XWitness v => { out <- v; }
+      end;
+    }
+    return out;
+  }
+}.
+
+(* The actual modular reduction instantiated with these ordinary runners.
+   In particular, no equality with Drive is postulated here. *)
+module MachineBlot (MSc : MS.Scheme) (H : LH.Scheme) =
+  Blot(MSc, H, MachinePS, Extractor, Adversary).
+
+section Termination.
+declare module O <: MS.Oracle {-AM.Machine, -PM.Machine, -XM.Machine}.
+declare module G <: STMS.GOracles {-AM.Machine}.
+declare module R <: PS.Relation {-PM.Machine}.
+declare axiom oracle_ll : islossless O.get.
+declare axiom gen_ll : islossless G.gen.
+declare axiom corrupt_ll : islossless G.corrupt.
+declare axiom sign_ll : islossless G.sign.
+declare axiom rsetup_ll : islossless R.setup.
+declare axiom reval_ll : islossless R.eval.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll s r : is_lossless (AM.step s r).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll s r : is_lossless (PM.step s r).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll s r : is_lossless (XM.step s r).
+
+lemma aset_handler_ll : islossless ASetWOracle(O).get.
+proof. proc; sp; match; auto; call oracle_ll; auto. qed.
+
+lemma aforge_handler_ll : islossless AForgeOracle(O, G).get.
+proof.
+proc; sp; match; wp.
+- by call oracle_ll; auto.
+- by call gen_ll; auto.
+- by call corrupt_ll; auto.
+by call sign_ll; auto.
+qed.
+
+lemma ps_handler_ll : islossless POracle(R, O).get.
+proof.
+proc; sp; match; wp.
+- by call oracle_ll; auto.
+- by call rsetup_ll; auto.
+by call reval_ll; auto.
+qed.
+
+lemma adversary_setw_ll : islossless Adversary(O, G).setw.
+proof.
+have hl := AM.direct_ll (ASetWOracle(O)) astart_ll astep_ll aset_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma adversary_forge_ll : islossless Adversary(O, G).forge.
+proof.
+have hl := AM.direct_ll (AForgeOracle(O, G)) astart_ll astep_ll aforge_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma ps_setup_ll : islossless MachinePS(R, O).setup.
+proof.
+have hl := PM.direct_ll (POracle(R, O)) pstart_ll pstep_ll ps_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma ps_prove_ll : islossless MachinePS(R, O).prove.
+proof.
+have hl := PM.direct_ll (POracle(R, O)) pstart_ll pstep_ll ps_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma ps_verify_ll : islossless MachinePS(R, O).verify.
+proof.
+have hl := PM.direct_ll (POracle(R, O)) pstart_ll pstep_ll ps_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma extractor_setup_ll : islossless Extractor(O).setup_plus.
+proof.
+have hl := XM.direct_ll O xstart_ll xstep_ll oracle_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma extractor_extract_ll : islossless Extractor(O).extract.
+proof.
+have hl := XM.direct_ll O xstart_ll xstep_ll oracle_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; 1: by call hl.
+by sp; if; [match; auto | auto].
+qed.
+end section Termination.
+
+(* Local continuations and frames of the stoppable Blot scheduler. *)
+type blot_state = {
+  mb_pc : int;
+  mb_p : rpp;
+  mb_q : ps_pp;
+  mb_td : td;
+  mb_as : astate;
+  mb_am : AM.snapshot;
+  mb_pm : PM.snapshot;
+  mb_xm : XM.snapshot;
+  mb_ws : int list;
+  mb_nn : int;
+  mb_ww : int;
+  mb_vk : (int, vk) fmap;
+  mb_hon : int fset;
+  mb_cor : int fset;
+  mb_sgnd : (topic * vk option list, int fset) fmap;
+  mb_trace : (in_t * out_t) list;
+  mb_output : vk option list * avk * msg * prf;
+  mb_z : share list option;
+  mb_query : in_t;
+  mb_i : int;
+  mb_j : int;
+  mb_m : msg;
+  mb_vks : vk option list;
+  mb_row : STMS.row;
+  mb_ca : (com * aux) option;
+  mb_th : int;
+  mb_stop : sig;
+  mb_open : opening;
+  mb_rp : rpp;
+  mb_rx : avk * msg;
+  mb_rz : share list;
+  mb_ri : int;
+  mb_rb : bool;
+  mb_rak : ms_apk option;
+  mb_slot : share;
+}.
+
+op blot_initial (p : rpp) : blot_state = {|
+  mb_pc = 0; mb_p = p; mb_q = witness; mb_td = witness;
+  mb_as = witness; mb_am = witness; mb_pm = witness; mb_xm = witness;
+  mb_ws = []; mb_nn = 0; mb_ww = 0; mb_vk = empty;
+  mb_hon = fset0; mb_cor = fset0; mb_sgnd = empty; mb_trace = [];
+  mb_output = ([], witness, witness, witness); mb_z = None;
+  mb_query = witness; mb_i = 0; mb_j = 0; mb_m = witness;
+  mb_vks = []; mb_row = []; mb_ca = None; mb_th = 0;
+  mb_stop = witness; mb_open = witness;
+  mb_rp = witness; mb_rx = witness; mb_rz = []; mb_ri = 0;
+  mb_rb = false; mb_rak = None; mb_slot = witness
+|}.

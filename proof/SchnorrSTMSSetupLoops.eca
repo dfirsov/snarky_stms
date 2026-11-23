@@ -1,0 +1,142 @@
+(* Flatten setup extraction and weight selection. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSStateForge.
+clone include SchnorrSTMSStateForge.
+
+op setup_extraction_phase_running (s:T.blot_state) =
+  !scheduler_stopped s /\ (s.`mb_pc<>0 \/ (T.XM.asking s.`mb_xm.`2 /\ 0<s.`mb_xm.`3)).
+lemma setup_extraction_running_boundary (s:T.blot_state) :
+  s.`mb_pc=0 => (setup_extraction_phase_running s <=> (T.XM.asking s.`mb_xm.`2 /\ 0<s.`mb_xm.`3)).
+proof. rewrite /setup_extraction_phase_running /scheduler_stopped /T.scheduler_phase; smt(). qed.
+lemma setup_extraction_pending_running (base s:T.blot_state) :
+  base.`mb_pc=0 => extraction_progress base s => s.`mb_pc=10 => setup_extraction_phase_running s.
+proof. rewrite /setup_extraction_phase_running /extraction_progress /scheduler_stopped /T.scheduler_phase; smt(). qed.
+module SetupExtractionFlatPhase = {
+  proc loop() : T.XM.snapshot = {
+    while (setup_extraction_phase_running T.BlotScheduler.s) { SchedulerMicro.run(); }
+    return T.BlotScheduler.s.`mb_xm;
+  }
+}.
+lemma setup_extraction_micro_flat :
+  equiv [ExtractorMicroPhase.loop ~ SetupExtractionFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0].
+proof.
+proc.
+async while [(fun c => c<T.BlotScheduler.s.`mb_xm.`3),T.BlotScheduler.s{1}.`mb_xm.`3-1]
+            [(fun c => c<T.BlotScheduler.s.`mb_xm.`3),T.BlotScheduler.s{2}.`mb_xm.`3-1]
+  (!(T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3){1})
+  (!(setup_extraction_phase_running T.BlotScheduler.s){2}) :
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0).
++ smt().
++ move=> v1 v2.
+  exists* T.BlotScheduler.s{1}; elim* => base.
+  unroll{1} 1; unroll{2} 1.
+  rcondt{1} 1; first by auto => />; smt().
+  rcondt{2} 1; first by auto => />; smt(setup_extraction_running_boundary).
+  rcondf{1} 2; first by move=> &m; call (extractor_micro_done base); auto => />; smt().
+  inline{1} ExtractorMicroStep.run.
+  seq 2 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    extraction_progress base T.BlotScheduler.s{1} /\ c{1}=0 /\ base.`mb_pc=0 /\
+    v1=base.`mb_xm.`3-1 /\ v2=base.`mb_xm.`3-1).
+  - call (micro_extractor_start_coupled base); auto => />; smt().
+  if{1}.
+  - unroll{2} 1; rcondt{2} 1; first by auto => />;
+      rewrite /extraction_progress; smt(setup_extraction_pending_running).
+    exists* T.BlotScheduler.s{1}; elim* => current.
+    seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 /\
+      T.BlotScheduler.s{1}.`mb_xm.`3=base.`mb_xm.`3-1 /\ v2=base.`mb_xm.`3-1).
+    + call (micro_extractor_pending_coupled current).
+      auto => />; rewrite /extraction_progress; smt().
+    rcondf{2} 1; auto => />; smt().
+  - rcondf{2} 1; auto => />; rewrite /extraction_progress; smt().
++ move=> &m2; exfalso => />; smt(setup_extraction_running_boundary).
++ move=> &m1; exfalso => />; smt(setup_extraction_running_boundary).
++ rcondf 1; auto => />; smt().
++ rcondf 1; auto => />; smt().
+auto => />.
+qed.
+lemma setup_extraction_phase_flat :
+  equiv [T.XPhase(Schnorr(T.FO)).loop ~ SetupExtractionFlatPhase.loop :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3)].
+proof.
+transitivity ExtractorMicroPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (extractor_phase_micro 0).
+exact setup_extraction_micro_flat.
+qed.
+
+op weights_progress (base s:T.blot_state) =
+  (s.`mb_pc=1 /\ s.`mb_am.`3=base.`mb_am.`3-1) \/
+  (s.`mb_pc=11 /\ s.`mb_am.`3=base.`mb_am.`3 /\ T.is_uask (pending_output s)).
+lemma weights_advance_progress (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s=base /\ base.`mb_pc=1 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    weights_progress base T.BlotScheduler.s].
+proof.
+proc; sp; rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+rcondt 1; first by auto.
+sp; match.
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).raw
+    T.OmR(T.FO).get T.FO.get T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).xstep
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  sp; match.
+  - auto => />; rewrite /weights_progress /pending_output /hash_pending_output /=; smt().
+  - sp; rcondf 1; first by auto => />; smt().
+    rcondt 1; first by auto => />; smt().
+    rcondf 4; first by auto => />; smt().
+    auto => />; rewrite /weights_progress; smt().
++ rcondf 1; first by auto => />; smt().
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  auto => />; rewrite /weights_progress; smt().
++ rcondf 1; first by auto => />; smt().
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  auto => />; rewrite /weights_progress; smt().
++ rcondf 1; first by auto => />; smt().
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+  auto => />; rewrite /weights_progress; smt().
+qed.
+lemma micro_weights_start_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=1 /\
+    T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3 ==>
+    weights_progress base T.BlotScheduler.s].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq internal_step_micro => />; smt().
+conseq he (weights_advance_progress base) => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma weights_resume_progress (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    T.BlotScheduler.s=base /\ base.`mb_pc=11 ==>
+    T.BlotScheduler.s.`mb_pc=1 /\ T.BlotScheduler.s.`mb_am.`3=base.`mb_am.`3-1].
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace; sp.
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).astep.
+auto => />; smt().
+qed.
+lemma pending_query_weights (s:T.blot_state) :
+  s.`mb_pc=11 => T.is_uask (pending_output s) =>
+  exists a, s.`mb_query=T.HQ a /\ T.uask_of (pending_output s)=T.UQH a.
+proof.
+move=> hp; rewrite /pending_output hp /=.
+case: s.`mb_query => a; rewrite /hash_pending_output /=; smt().
+qed.

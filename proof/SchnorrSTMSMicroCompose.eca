@@ -1,0 +1,124 @@
+(* All forging phases composed from individual scheduler steps. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSMicroExtract.
+clone include SchnorrSTMSMicroExtract.
+
+module MicroForgeExit = {
+  proc run() : T.PM.snapshot option = {
+    SchedulerMicro.run();
+    return if T.BlotScheduler.s.`mb_pc=4 then Some T.BlotScheduler.s.`mb_pm else None;
+  }
+}.
+module MicroVerifyExit = {
+  proc run() : T.XM.snapshot option = {
+    SchedulerMicro.run();
+    return if T.BlotScheduler.s.`mb_pc=5 then Some T.BlotScheduler.s.`mb_xm else None;
+  }
+}.
+lemma forge_exit_micro :
+  equiv [T.ForgeExit(Schnorr).run ~ MicroForgeExit.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (res{1}<>None <=> T.BlotScheduler.s{1}.`mb_pc=4)].
+proof. proc; call internal_step_micro; auto => />; rewrite /T.scheduler_phase; smt(). qed.
+lemma verify_exit_micro :
+  equiv [T.VerifyExit(Schnorr).run ~ MicroVerifyExit.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (res{1}<>None <=> T.BlotScheduler.s{1}.`mb_pc=5)].
+proof. proc; call internal_step_micro; auto => />; rewrite /T.scheduler_phase; smt(). qed.
+
+module MicroVerificationTail = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var snap,xr,z;
+    snap <@ VerificationMicroPhase.loop();
+    xr <@ MicroVerifyExit.run();
+    if (xr<>None) { z <@ ExtractMicroContinue.run(); }
+    return (T.BlotScheduler.s.`mb_output.`3.`1.`2,T.BlotScheduler.s.`mb_output.`1,
+      T.slots (odflt [] T.BlotScheduler.s.`mb_z));
+  }
+}.
+lemma verification_tail_micro :
+  equiv [VerificationTail.run ~ MicroVerificationTail.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 2 2 : (={xr,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  (xr{1}<>None <=> T.BlotScheduler.s{1}.`mb_pc=5)).
++ call verify_exit_micro; call verification_phase_micro; auto.
+if; first by auto.
++ call extraction_continue_micro; auto => />; smt().
++ auto.
+qed.
+
+module MicroForgePrefix = {
+  proc run() : T.PM.snapshot option = {
+    var snap,out;
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume(T.URGo);
+    snap <@ ForgeMicroPhase.loop();
+    out <@ MicroForgeExit.run();
+    return out;
+  }
+}.
+lemma forge_prefix_micro :
+  equiv [ScheduledForgePrefix.run ~ MicroForgePrefix.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (res{1}<>None <=> T.BlotScheduler.s{1}.`mb_pc=4)].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3).
++ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume; sp.
+  rcondt{1} 1; first by auto => />.
+  rcondt{2} 1; first by auto => />.
+  auto => />.
+call forge_exit_micro; call forge_phase_micro; auto.
+qed.
+module MicroForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var vr,out;
+    vr <@ MicroForgePrefix.run();
+    out <- (T.BlotScheduler.s.`mb_output.`3.`1.`2,T.BlotScheduler.s.`mb_output.`1,[]);
+    if (vr<>None) { out <@ MicroVerificationTail.run(); }
+    return out;
+  }
+}.
+lemma scheduled_forge_micro :
+  equiv [ScheduledForge.run ~ MicroForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={vr,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  (vr{1}<>None <=> T.BlotScheduler.s{1}.`mb_pc=4)).
++ call forge_prefix_micro; auto.
+sp; if; first by auto.
++ call verification_tail_micro; auto => />; smt().
++ auto.
+qed.
+
+lemma machine_forge_micro (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).forge ~ MicroForge.run :
+    !T.GV.win{1} /\ T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+transitivity ScheduledForge.run
+  (!T.GV.win{1} /\ T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+   ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (machine_forge_execution base h).
+exact scheduled_forge_micro.
+qed.

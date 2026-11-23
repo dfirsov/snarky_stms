@@ -1,0 +1,29 @@
+(* Direct registry-commitment binding reduction, allowing the adversary's
+   existing oracle state to be shared with the scheduler. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSEndToEnd.
+clone include SchnorrSTMSEndToEnd.
+module RegistryBindingVC (B:T.Adv_ComBinding) = {
+ proc find(pvc:T.vc_pp) = {
+  var vks,ws,vks',ws';
+  (vks,ws,vks',ws') <@ B.find(pvc);
+  return T.bind_wit pvc vks ws vks' ws';
+ }
+}.
+section RegistryBinding.
+declare module B <: T.Adv_ComBinding.
+lemma registry_binding_vc &m :
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.ComBinding(B).main() @ &m : res]
+ <= Pr[T.VC.Binding(RegistryBindingVC(B)).main() @ &m : res].
+proof.
+move=> hphi hwm hpc.
+byequiv (: ={glob B} ==> res{1} => res{2}) => //.
+proc; inline RegistryBindingVC(B).find.
+wp; call (: true); wp; rnd; skip => /> pvc hpvc [vks ws vks' ws'] /= hc heq hne.
+have ha : T.acheck pvc vks ws (oget (T.akey pvc vks ws)) by rewrite /T.acheck; smt().
+have ha' : T.acheck pvc vks' ws' (oget (T.akey pvc vks ws)) by rewrite /T.acheck; smt().
+have := T.bind_wit_ok pvc vks ws vks' ws' (oget (T.akey pvc vks ws)) hphi hwm hpc hpvc ha ha' hne.
+by case: (T.bind_wit pvc vks ws vks' ws').
+qed.
+end section RegistryBinding.

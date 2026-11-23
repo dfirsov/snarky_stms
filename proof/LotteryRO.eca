@@ -63,7 +63,7 @@ op done_of (s : fstep) : int * fopen =
 (* output.  The non-lottery oracle Omega and the public algorithms are    *)
 (* oracles of the adversary, used within a step.                         *)
 (* -------------------------------------------------------------------- *)
-type ustate.                                 (* saved adversary state    *)
+type ustate = blot_state.                    (* explicit saved state     *)
 
 type uq = [
   | UQH   of hin                             (* lottery oracle H         *)

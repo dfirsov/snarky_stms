@@ -1,0 +1,109 @@
+(* Move the driver's weight transition to the end of its setup loop. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSetupSafety.
+clone include SchnorrSTMSSetupSafety.
+
+module DriveRotation = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc before() : unit = {
+    D.tr();
+    while (D.ph=0 /\ T.is_uask D.s) { D.step0(); D.tr(); }
+  }
+  proc after() : unit = {
+    while (D.ph=0 /\ T.is_uask D.s) { D.tr(); D.step0(); }
+    D.tr();
+  }
+}.
+lemma drive_rotation :
+  equiv [DriveRotation.before ~ DriveRotation.after :
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; eager while (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ auto => />.
++ sim.
++ move=> &m b; inline T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr.
+  if; [if; [call (_ : true) | ] | ]; auto => />; smt().
++ sim.
++ sim.
++ sim.
+qed.
+
+lemma drive_tr_status :
+  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr : true ==>
+    T.Drive.ph=0 => T.is_uask T.Drive.s].
+proof.
+proc; if; [if; [call (_ : true) | ] | ]; auto => />; smt().
+qed.
+lemma drive_tr_coupled :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr ~
+         T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr :
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.Drive.ph{1}=0 => T.is_uask T.Drive.s{1})].
+proof.
+conseq (_ : ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}) drive_tr_status _.
+by sim.
+qed.
+module DriveOriginalTail = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run() : unit = {
+    D.tr();
+    while (D.ph=0) { D.step0(); D.tr(); }
+  }
+}.
+module DriveDelayedTail = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run() : unit = {
+    while (T.is_uask D.s) { D.step0(); }
+    D.tr();
+  }
+}.
+lemma drive_original_before :
+  equiv [DriveOriginalTail.run ~ DriveRotation.before :
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; while (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+  (T.Drive.ph{1}=0 => T.is_uask T.Drive.s{1})).
++ call drive_tr_coupled.
+  call (_ : ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt().
+call drive_tr_coupled; auto => />; smt().
+qed.
+lemma drive_after_delayed :
+  equiv [DriveRotation.after ~ DriveDelayedTail.run :
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; call (_ : ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+while (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0).
++ inline{1} T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr.
+  rcondf{1} 1; first by auto.
+  call (_ : ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; smt().
+auto => />; smt().
+qed.
+lemma drive_original_delayed :
+  equiv [DriveOriginalTail.run ~ DriveDelayedTail.run :
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity DriveRotation.before
+  (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact drive_original_before.
+transitivity DriveRotation.after
+  (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.Drive.ph{1}=0 ==>
+    ={glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact drive_rotation.
+exact drive_after_delayed.
+qed.

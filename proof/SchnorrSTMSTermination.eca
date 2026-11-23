@@ -1,0 +1,31 @@
+(* Concrete termination premise for the lottery fixing reduction. *)
+require import AllCore Distr.
+require SchnorrSTMSGames.
+clone include SchnorrSTMSGames.
+
+lemma fixing_schnorr_oracle_ll : islossless T.OmW(T.OmO).get.
+proof. by proc; inline T.OmO.get; sp; match; auto. qed.
+
+section KernelTermination.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll s r : is_lossless (T.AM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+
+lemma schnorr_machine_As_ll :
+  islossless T.FRun(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)).loop.
+proof.
+exact (T.machine_As_ll Schnorr Hash
+  (schnorr_setup_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_akey_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_asig_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_aver_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_ver_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_gen_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  (schnorr_sig_ll (T.OmW(T.OmO)) fixing_schnorr_oracle_ll)
+  keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+end section KernelTermination.

@@ -1,0 +1,51 @@
+(* Whole fixed-oracle game refinement to the composed execution phases.
+   PhaseBlot is a proof-only adapter, specialized to FO and UGO(Schnorr,FO). *)
+require import AllCore List FMap FSet Distr.
+require SchnorrSTMSCompose.
+clone include SchnorrSTMSCompose.
+
+module PhaseBlot (RO:T.MS.Oracle) (O:T.UGOracles) = {
+  proc setw(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var w;
+    w <@ T.ScheduledSetup(Schnorr).setw(pms,pvc,k);
+    return w;
+  }
+  proc forge() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ ScheduledForge.run();
+    return out;
+  }
+}.
+
+lemma machine_ungrind_phases :
+  equiv [T.UnGrind(Schnorr,Hash,T.FO,T.MachineBlot(Schnorr,Hash)).main ~
+         T.UnGrind(Schnorr,Hash,T.FO,PhaseBlot).main : true ==> ={res}].
+proof.
+proc; inline PhaseBlot(T.FO,T.UGO(Schnorr,T.FO)).setw PhaseBlot(T.FO,T.UGO(Schnorr,T.FO)).forge.
+seq 13 13 : (={b,glob T.UGO,T.FO.h} /\ T.typed_oracle T.FO.h{1}).
++ inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen.
+  auto => />; smt(T.typed_oracle_dh).
+seq 1 5 : (={w,b,glob T.UGO,T.FO.h} /\ T.typed_oracle T.FO.h{1} /\
+  !T.GV.win{1} /\ T.BlotScheduler.s{2}.`mb_pc=2 /\
+  T.Adversary.st{1}=T.BlotScheduler.s{2}.`mb_as /\
+  T.GV.p{1}=T.BlotScheduler.s{2}.`mb_p /\
+  T.GV2.q{1}=T.BlotScheduler.s{2}.`mb_q /\ T.GV.td{1}=T.BlotScheduler.s{2}.`mb_td /\
+  T.signing_registry T.BlotScheduler.s{2} T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+    T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+    T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace).
++ exists* (T.UGO.pms,T.UGO.hk,T.UGO.pvc){1},T.FO.h{1}; elim* => p h.
+  wp; call (schnorr_machine_setup (T.UGO(Schnorr,T.FO)) p h).
+  auto => />; rewrite /T.signing_registry /T.setup_weights_frame /T.blot_initial /=; smt().
+if; first by auto => />.
++ seq 4 5 : (={u,vks,sl,b,glob T.UGO,T.FO.h}).
+  - exists* T.BlotScheduler.s{2},T.FO.h{1}; elim* => base h.
+    wp; call (machine_forge_execution base h); auto => />.
+  sim.
++ auto.
+qed.
+
+lemma machine_ungrind_phases_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,T.MachineBlot(Schnorr,Hash)).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,PhaseBlot).main() @ &m : res].
+proof. by byequiv machine_ungrind_phases. qed.

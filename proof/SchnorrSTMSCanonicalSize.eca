@@ -1,0 +1,76 @@
+(* The lottery canonicity reduction submits at most t signatures. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSComposed.
+clone include SchnorrSTMSComposed.
+
+module CanonCore (O:T.MS.Oracle) =
+ T.UCore(T.BlotScheduler,T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O)),T.HE,
+   T.UOL(T.ALI(Schnorr,Hash,T.OmR(O)))).
+
+section CanonicalOutputSize.
+declare module O <: T.MS.Oracle {-T.UCore,-T.UOL,-T.HE,-T.BlotScheduler}.
+declare module Go <: T.MS.GOracles {-T.UCore,-T.UOL,-T.HE,-T.BlotScheduler}.
+
+lemma canon_fin_size :
+ hoare [CanonCore(O).fin : true ==> T.UCore.wn => size T.UCore.fo.`3=T.t].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+wp; while (size T.UCore.fo.`3=T.t).
++ conseq (_ : true ==> true); auto.
+auto => />; smt().
+qed.
+lemma canon_peek_size :
+ hoare [CanonCore(O).peek :
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t) ==>
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t)].
+proof.
+proc; case T.UCore.wn.
++ rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  sp; rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  auto => />; smt().
+seq 2 : (!T.UCore.wn).
++ conseq (_ : true ==> true); auto.
+sp; if.
++ conseq (_ : true ==> true); auto.
+wp; if; last by auto.
+seq 3 : (!T.UCore.wn).
++ conseq (_ : true ==> true); auto.
+if; first by auto.
+wp; call canon_fin_size; auto.
+qed.
+lemma canon_complete_size :
+ hoare [CanonCore(O).complete :
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t) ==>
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t)].
+proof.
+proc; if.
++ conseq (_ : true ==> true); auto => />; smt().
+if; last by auto => />; smt().
+wp; call canon_fin_size; auto.
+qed.
+lemma canon_next_size :
+ hoare [CanonCore(O).next :
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t) ==>
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t)].
+proof. proc; call canon_peek_size; call canon_complete_size; auto. qed.
+lemma canon_init_size :
+ hoare [CanonCore(O).init2 : true ==>
+  (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t)].
+proof.
+proc; call canon_peek_size.
+seq 15 : (!T.UCore.wn).
++ wp; conseq (_ : true ==> true); auto.
+conseq (_ : true ==> true); auto.
+
+qed.
+lemma canonical_reduction_output_size :
+ hoare [T.BCanOracle(Schnorr,Hash,T.BlotScheduler,O,Go).run : true ==> size res<=max 0 T.t].
+proof.
+proc; wp; while (T.UCore.wn => T.UCore.ph=3 /\ size T.UCore.fo.`3=T.t).
++ call canon_next_size; auto.
+call canon_init_size; auto => />; smt(size_map).
+qed.
+end section CanonicalOutputSize.

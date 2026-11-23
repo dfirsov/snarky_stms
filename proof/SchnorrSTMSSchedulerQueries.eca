@@ -1,0 +1,92 @@
+(* Per-step challenge-query costs, including relation verification calls. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSStrictSteps.
+clone include SchnorrSTMSStrictSteps.
+op query_step_cost = 2*max 0 T.t+2.
+lemma query_step_cost_bound : 2<=query_step_cost /\ 2*max 0 T.t<=query_step_cost.
+proof. rewrite /query_step_cost; smt(). qed.
+module QueryScheduler (O:S.MS.Oracle) =
+ T.BlotScheduler(CountedComponent(O),T.ALI(Schnorr,Hash,CountedComponent(O))).
+section SchedulerQueries.
+declare module O <: S.MS.Oracle {-S.Cnt,-WithLottery,-S.WithAux,-T.BlotScheduler}.
+lemma scheduler_raw_queries (c:int) :
+ hoare [QueryScheduler(O).raw : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof.
+proc; sp; match; first by auto => />; smt().
+seq 1 : (S.Cnt.c<=c+1).
++ call (component_challenge_oracle_count O c); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma scheduler_relation_start_queries (c:int) :
+ hoare [QueryScheduler(O).relation_start : S.Cnt.c<=c ==> S.Cnt.c<=c+2*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline T.ALI(Schnorr,Hash,CountedComponent(O)).akey T.ALI(Schnorr,Hash,CountedComponent(O)).asig.
+sp; if; last by auto => />; smt().
+wp; call (core_schnorr_aver_query_count O c (max 0 T.t)); auto => />; smt(size_map).
+qed.
+lemma scheduler_relation_finish_queries (c:int) :
+ hoare [QueryScheduler(O).relation_finish : S.Cnt.c<=c /\ relation_size_state T.BlotScheduler.s /\
+ T.BlotScheduler.s.`mb_pc=43 ==> S.Cnt.c<=c+2*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline T.ALI(Schnorr,Hash,CountedComponent(O)).asig.
+sp; if; last by auto => />; smt().
+wp; call (core_schnorr_aver_query_count O c (max 0 T.t)); auto => />; rewrite /relation_size_state; smt().
+qed.
+lemma scheduler_step_queries (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).advance_step : T.BlotScheduler.s=base /\ relation_size_state base /\ S.Cnt.c<=c ==>
+ S.Cnt.c<=c+query_step_cost].
+proof.
+proc; sp; if.
+- if.
+  + call (scheduler_raw_queries c); auto => />; smt(query_step_cost_bound).
+  + sp; if.
+    - sp; if; last by auto => />; smt(query_step_cost_bound).
+      match; auto => />; smt(query_step_cost_bound).
+    - if; last by auto => />; smt(query_step_cost_bound).
+      match; auto => />; smt(query_step_cost_bound).
+if.
+- if.
+  + sp; match.
+    - call (scheduler_raw_queries c); auto => />; smt(query_step_cost_bound).
+    - inline QueryScheduler(O).astep.
+      if; [if | ]; auto => />; smt(query_step_cost_bound).
+    - inline QueryScheduler(O).astep.
+      if; auto => />; smt(query_step_cost_bound).
+    - inline QueryScheduler(O).astep QueryScheduler(O).sign_row_begin.
+      if; auto => />; smt(query_step_cost_bound).
+  + sp; if.
+    - sp; if; last by auto => />; smt(query_step_cost_bound).
+      match; auto => />; smt(query_step_cost_bound).
+    - sp; if.
+      + match; sp; if; auto => />; smt(query_step_cost_bound).
+      + sp; if; auto => />; smt(query_step_cost_bound).
+if.
+- if.
+  + sp; match.
+    - call (scheduler_raw_queries c); auto => />; smt(query_step_cost_bound).
+    - inline QueryScheduler(O).pstep.
+      conseq (_ : true ==> true); auto => />; smt(query_step_cost_bound).
+    - by auto => />; smt(query_step_cost_bound).
+  + sp; if.
+    - match; sp; if; auto => />; smt(query_step_cost_bound).
+    - sp; if; auto => />; smt(query_step_cost_bound).
+if.
+- if.
+  + conseq (_ : true ==> true); auto => />; smt(query_step_cost_bound).
+  + inline QueryScheduler(O).sign_row_finish QueryScheduler(O).astep.
+    auto => />; smt(query_step_cost_bound).
+if.
+- call (scheduler_relation_start_queries c); auto => />; smt(query_step_cost_bound).
+if.
+- conseq (_ : true ==> true); auto => />; smt(query_step_cost_bound).
+if.
+- inline QueryScheduler(O).pstep.
+  auto; call (scheduler_relation_finish_queries c).
+  auto => />; smt(query_step_cost_bound).
+sp; if; auto => />; smt(query_step_cost_bound).
+qed.
+
+
+end section SchedulerQueries.

@@ -1,0 +1,71 @@
+(* The lottery prediction reduction uses only one game-oracle key index. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSCanonicalSize.
+clone include SchnorrSTMSCanonicalSize.
+
+op one_key_credit (ng:int) (seen:int fset) = ng <= b2i (T.h0 \in seen).
+module PredCore (O:T.MS.Oracle) (Go:S.MS.GOracles) =
+ T.UCore(T.BlotScheduler,T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O)),T.HPP,
+   T.UOP(T.ALI(Schnorr,Hash,T.OmR(O)),S.CntG(Go))).
+section PredictionKeys.
+declare module O <: T.MS.Oracle {-T.UCore,-T.UOL,-T.UOP,-T.HPP,-T.BlotScheduler,-S.CntG}.
+declare module Go <: S.MS.GOracles {-T.UCore,-T.UOL,-T.UOP,-T.HPP,-T.BlotScheduler,-S.CntG}.
+lemma pred_gen_credit :
+ hoare [T.UOP(T.ALI(Schnorr,Hash,T.OmR(O)),S.CntG(Go)).gen :
+  one_key_credit S.CntG.ng S.CntG.seen ==> one_key_credit S.CntG.ng S.CntG.seen].
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+if.
++ inline S.CntG(Go).gen; wp; call (_ : true); auto => />;
+  rewrite /one_key_credit; smt(in_fsetU1).
++ wp; call (_ : true); auto.
+qed.
+lemma pred_corrupt_credit :
+ hoare [T.UOP(T.ALI(Schnorr,Hash,T.OmR(O)),S.CntG(Go)).corrupt :
+  one_key_credit S.CntG.ng S.CntG.seen ==> one_key_credit S.CntG.ng S.CntG.seen].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+inline S.CntG(Go).corrupt; wp; call (_ : true); auto => />;
+ rewrite /one_key_credit; smt(in_fsetU1).
+qed.
+lemma pred_reveal_credit :
+ hoare [T.UOP(T.ALI(Schnorr,Hash,T.OmR(O)),S.CntG(Go)).reveal :
+  one_key_credit S.CntG.ng S.CntG.seen ==> one_key_credit S.CntG.ng S.CntG.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma pred_complete_credit :
+ hoare [PredCore(O,Go).complete : one_key_credit S.CntG.ng S.CntG.seen ==>
+  one_key_credit S.CntG.ng S.CntG.seen].
+proof.
+proc; if; last by conseq (_ : true ==> true); auto.
+seq 3 : (one_key_credit S.CntG.ng S.CntG.seen).
++ sp; match.
+  - conseq (_ : true ==> true); auto.
+  - wp; sp; if; [call pred_gen_credit | ]; auto.
+  - wp; sp; if; [call pred_corrupt_credit | ]; auto.
+  - wp; sp; if; [call pred_reveal_credit | ]; auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma pred_peek_credit :
+ hoare [PredCore(O,Go).peek : one_key_credit S.CntG.ng S.CntG.seen ==>
+  one_key_credit S.CntG.ng S.CntG.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma pred_next_credit :
+ hoare [PredCore(O,Go).next : one_key_credit S.CntG.ng S.CntG.seen ==>
+  one_key_credit S.CntG.ng S.CntG.seen].
+proof. proc; call pred_peek_credit; call pred_complete_credit; auto. qed.
+lemma pred_init_credit :
+ hoare [PredCore(O,Go).init2 : one_key_credit S.CntG.ng S.CntG.seen ==>
+  one_key_credit S.CntG.ng S.CntG.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma prediction_reduction_one_key :
+ hoare [T.BPPOracle(Schnorr,Hash,T.BlotScheduler,O,S.CntG(Go)).run :
+  S.CntG.ng=0 /\ S.CntG.seen=fset0 ==> S.CntG.ng<=1].
+proof.
+proc; inline T.BPFOracle(Schnorr,Hash,T.BlotScheduler,O,S.CntG(Go)).run.
+wp; while (one_key_credit S.CntG.ng S.CntG.seen).
++ call pred_next_credit; auto.
+call pred_init_credit; auto => />; rewrite /one_key_credit; smt().
+qed.
+end section PredictionKeys.

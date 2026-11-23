@@ -1,0 +1,316 @@
+(* A read-only eager/lazy oracle bridge for whole Schnorr experiments.
+   The finite input domain is the paper's bounded-input convention.
+   This bridge does not assume an equality of experiment probabilities.
+   An experiment may contain arbitrary additional independent randomness,
+   including other component oracles, but may access these Schnorr oracles
+   only through their public get procedure. *)
+require import AllCore List FSet FMap Distr.
+require PROM FinType SchnorrCanon.
+
+clone include SchnorrCanon.
+import G GP FD GP.ZModE.
+
+clone FinType.FinType as InputFin with type t = in_t.
+clone PROM.FullRO as CR with
+  type in_t <- in_t,
+  type out_t <- out_t,
+  op dout <- dout,
+  type d_in_t <- unit,
+  type d_out_t <- bool.
+clone CR.FinEager as CE with theory FinFrom <- InputFin.
+
+op dS = CE.MUniFinFun.dfun dout.
+
+lemma dS_ll : is_lossless dS.
+proof. by apply CE.MUniFinFun.dfun_ll; exact dout_ll. qed.
+
+module Fixed : MS.Oracle_i = {
+  proc init = CE.FunRO.init
+  proc get = CE.FunRO.get
+}.
+
+module type Experiment (O : MS.Oracle) = {
+  proc run() : bool
+}.
+
+module Run (O : MS.Oracle_i) (D : Experiment) = {
+  proc main() : bool = {
+    var b;
+    O.init();
+    b <@ D(O).run();
+    return b;
+  }
+}.
+
+module Wrap (D : Experiment) (O : CR.RO) = {
+  proc distinguish(u : unit) : bool = {
+    var b;
+    b <@ D(O).run();
+    return b;
+  }
+}.
+
+section Bridge.
+declare module D <: Experiment {-SRO, -CR.RO, -CR.FRO, -CE.FunRO}.
+
+local lemma fixed_prom :
+  equiv [Run(Fixed, D).main ~ CR.MainD(Wrap(D), CE.FunRO).distinguish :
+    ={glob D} ==> ={res}].
+proof. by proc; inline Wrap(D, CE.FunRO).distinguish; sim. qed.
+
+local lemma lazy_prom :
+  equiv [Run(SRO, D).main ~ CR.MainD(Wrap(D), CR.LRO).distinguish :
+    ={glob D} ==> ={res}].
+proof.
+proc; inline Wrap(D, CR.LRO).distinguish.
+wp.
+call (_ : SRO.m{1} = CR.RO.m{2}).
+- proc; if{1}.
+  + rcondt{2} 2; 1: by auto.
+    by auto.
+  rcondf{2} 2; 1: by auto.
+  by auto => />; smt(dout_ll).
+by inline *; auto.
+qed.
+
+lemma schnorr_eager_lazy &m :
+  Pr[Run(Fixed, D).main() @ &m : res] =
+  Pr[Run(SRO, D).main() @ &m : res].
+proof.
+have -> : Pr[Run(Fixed, D).main() @ &m : res]
+  = Pr[CR.MainD(Wrap(D), CE.FunRO).distinguish() @ &m : res].
+- by byequiv fixed_prom.
+rewrite -(CE.pr_FinRO_FunRO_D dout_ll (Wrap(D)) &m tt (fun b => b)).
+rewrite -(CE.pr_RO_FinRO_D dout_ll (Wrap(D)) &m tt (fun b => b)).
+have -> : Pr[CR.MainD(Wrap(D), CR.RO).distinguish() @ &m : res]
+  = Pr[CR.MainD(Wrap(D), CR.LRO).distinguish() @ &m : res].
+- by byequiv (CE.RO_LRO (Wrap(D)) dout_ll).
+have h : Pr[Run(SRO, D).main() @ &m : res]
+  = Pr[CR.MainD(Wrap(D), CR.LRO).distinguish() @ &m : res].
+- by byequiv lazy_prom.
+exact: eq_sym h.
+qed.
+end section Bridge.
+
+(* Lift entire security games to experiments initialized by Run. *)
+module Read (O : MS.Oracle) : MS.Oracle_i = {
+  proc init() : unit = { }
+  proc get = O.get
+}.
+
+module AggExperiment (A : MS.Adv_AggUF) (O : MS.Oracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ MS.AggUF(Schnorr, Read(O), A).main();
+    return b;
+  }
+}.
+
+module PredExperiment (A : MS.Adv_HMP) (O : MS.Oracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ MS.ProjPred(Schnorr, Read(O), A).main();
+    return b;
+  }
+}.
+
+module CanonExperiment (A : Adv_Canon) (O : MS.Oracle) = {
+  proc run() : bool = {
+    var b;
+    b <@ CanonOracle(Read(O), A).main();
+    return b;
+  }
+}.
+
+section AggregateBridge.
+declare module A <: MS.Adv_AggUF {-SRO, -CR.RO, -CR.FRO, -CE.FunRO, -MS.MSO}.
+
+local lemma agg_fixed_run :
+  equiv [MS.AggUF(Schnorr, Fixed, A).main ~ Run(Fixed, AggExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline AggExperiment(A, Fixed).run MS.AggUF(Schnorr, Read(Fixed), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob CE.FunRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+local lemma agg_lazy_run :
+  equiv [MS.AggUF(Schnorr, SRO, A).main ~ Run(SRO, AggExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline AggExperiment(A, SRO).run MS.AggUF(Schnorr, Read(SRO), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob SRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+lemma schnorr_agg_eager_lazy &m :
+  Pr[MS.AggUF(Schnorr, Fixed, A).main() @ &m : res]
+  = Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res].
+proof.
+have h1 : Pr[MS.AggUF(Schnorr, Fixed, A).main() @ &m : res]
+  = Pr[Run(Fixed, AggExperiment(A)).main() @ &m : res] by byequiv agg_fixed_run.
+have h2 : Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res]
+  = Pr[Run(SRO, AggExperiment(A)).main() @ &m : res] by byequiv agg_lazy_run.
+by rewrite h1 h2 (schnorr_eager_lazy (AggExperiment(A))).
+qed.
+end section AggregateBridge.
+
+section PredictionBridge.
+declare module A <: MS.Adv_HMP {-SRO, -CR.RO, -CR.FRO, -CE.FunRO, -MS.MSO}.
+
+local lemma pred_fixed_run :
+  equiv [MS.ProjPred(Schnorr, Fixed, A).main ~ Run(Fixed, PredExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline PredExperiment(A, Fixed).run MS.ProjPred(Schnorr, Read(Fixed), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob CE.FunRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+local lemma pred_lazy_run :
+  equiv [MS.ProjPred(Schnorr, SRO, A).main ~ Run(SRO, PredExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline PredExperiment(A, SRO).run MS.ProjPred(Schnorr, Read(SRO), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob SRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+lemma schnorr_pred_eager_lazy &m :
+  Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]
+  = Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res].
+proof.
+have h1 : Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]
+  = Pr[Run(Fixed, PredExperiment(A)).main() @ &m : res] by byequiv pred_fixed_run.
+have h2 : Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
+  = Pr[Run(SRO, PredExperiment(A)).main() @ &m : res] by byequiv pred_lazy_run.
+by rewrite h1 h2 (schnorr_eager_lazy (PredExperiment(A))).
+qed.
+end section PredictionBridge.
+
+section CanonicityBridge.
+declare module A <: Adv_Canon {-SRO, -CR.RO, -CR.FRO, -CE.FunRO, -MS.MSO}.
+
+local lemma canon_fixed_run :
+  equiv [CanonOracle(Fixed, A).main ~ Run(Fixed, CanonExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline CanonExperiment(A, Fixed).run CanonOracle(Read(Fixed), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob CE.FunRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+local lemma canon_lazy_run :
+  equiv [CanonOracle(SRO, A).main ~ Run(SRO, CanonExperiment(A)).main :
+    ={glob A} ==> ={res}].
+proof.
+proc; inline CanonExperiment(A, SRO).run CanonOracle(Read(SRO), A).main.
+seq 3 4 : (={glob A, glob MS.MSO, glob SRO} /\ b{1} = b1{2}).
+- by inline *; auto.
+by sim.
+qed.
+
+lemma schnorr_canon_eager_lazy &m :
+  Pr[CanonOracle(Fixed, A).main() @ &m : res]
+  = Pr[CanonOracle(SRO, A).main() @ &m : res].
+proof.
+have h1 : Pr[CanonOracle(Fixed, A).main() @ &m : res]
+  = Pr[Run(Fixed, CanonExperiment(A)).main() @ &m : res] by byequiv canon_fixed_run.
+have h2 : Pr[CanonOracle(SRO, A).main() @ &m : res]
+  = Pr[Run(SRO, CanonExperiment(A)).main() @ &m : res] by byequiv canon_lazy_run.
+by rewrite h1 h2 (schnorr_eager_lazy (CanonExperiment(A))).
+qed.
+end section CanonicityBridge.
+
+section EagerAggregate.
+
+
+declare module A <: MS.Adv_AggUF {-CR.RO, -CR.FRO, -CE.FunRO, -SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO, -CAL, -HRO.RO, -HRO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
+
+lemma schnorr_agg_uf_fixed &m :
+  Pr[MS.AggUF(Schnorr, Fixed, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(CA(A))).main() @ &m : res] - Pr[DDH0(B(CA(A))).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+rewrite (schnorr_agg_eager_lazy A &m).
+exact: (schnorr_agg_uf A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section EagerAggregate.
+
+section EagerPrediction.
+
+
+declare module A <: MS.Adv_HMP {-CR.RO, -CR.FRO, -CE.FunRO, -SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -RS, -UF2, -PP2, -XRO.RO, -XRO.FRO, -ES, -ARO.RO, -ARO.FRO}.
+
+declare axiom ge0_qchal : 0 <= qchal.
+
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+declare axiom ge0_qsign : 0 <= qsign.
+
+declare axiom A_qsign (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+
+declare axiom ge1_qgen : 1 <= qgen.
+
+declare axiom A_qgen (P <: POr {-A, -CntG}) :
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+
+declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
+  islossless A(O, Go).run.
+
+lemma schnorr_proj_pred_fixed &m :
+  Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]
+  <= (qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+                 + 3%r / order%r).
+proof.
+rewrite (schnorr_pred_eager_lazy A &m).
+exact: (schnorr_proj_pred A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+end section EagerPrediction.
+
+section EagerCanonicity.
+
+declare module A <: Adv_Canon {-CR.RO, -CR.FRO, -CE.FunRO, -SRO, -BadRO, -Cnt, -MS.MSO}.
+declare axiom ge0_qchal : 0 <= qchal.
+declare axiom ge0_kout : 0 <= kout.
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+declare axiom A_kout (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
+  hoare [A(O, Go).run : true ==> size res <= kout].
+
+lemma schnorr_proj_canon_fixed &m :
+  Pr[CanonOracle(Fixed, A).main() @ &m : res] <= (qchal + kout)%r / G.order%r.
+proof.
+rewrite (schnorr_canon_eager_lazy A &m).
+exact: (schnorr_proj_canon_oracle A ge0_qchal ge0_kout A_qchal A_kout &m).
+qed.
+end section EagerCanonicity.

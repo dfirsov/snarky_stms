@@ -1,0 +1,261 @@
+(* All-memory termination of the concrete fixing-game loop. *)
+require import AllCore List Distr DInterval.
+require STMSMachineDriver.
+clone include STMSMachineDriver.
+
+module FixingLoop (AL : FAlg) = {
+  module R = FRun(AL, BFix(BlotScheduler))
+  proc step() : unit = {
+    R.s <@ BFix(BlotScheduler, OmO, AL(OmO)).next(R.r);
+    if (is_ask R.s) {
+      R.r <@ Fix(AL, BFix(BlotScheduler)).answer(ask_of R.s);
+    }
+  }
+  proc loop() : unit = {
+    while (is_ask R.s /\ !Fix.fl) { step(); }
+  }
+}.
+
+lemma run_phase_bounds pc : 0 <= run_phase pc <= 6.
+proof. rewrite /run_phase; smt(). qed.
+
+section FixingTermination.
+declare module AL <: FAlg {-BlotScheduler, -UCore, -Fix, -FRun, -UOL}.
+
+lemma fixing_loop_eq :
+  equiv [FRun(AL, BFix(BlotScheduler)).loop ~ FixingLoop(AL).loop :
+    ={glob FRun(AL, BFix(BlotScheduler))} ==>
+    ={glob FRun(AL, BFix(BlotScheduler))}].
+proof.
+proc; inline FixingLoop(AL).step.
+sim (: ={glob AL, FO.h}); auto => />.
+qed.
+
+lemma answer_frame (base : blot_state) (p : int) (z : fstep) :
+  hoare [Fix(AL, BFix(BlotScheduler)).answer :
+    BlotScheduler.s = base /\ UCore.ph = p /\ FRun.s = z ==>
+    BlotScheduler.s = base /\ UCore.ph = p /\ FRun.s = z].
+proof. by proc*; call (_ : true); auto. qed.
+
+lemma fixing_step_run (base : blot_state) (p : int) :
+  hoare [FixingLoop(AL).step : BlotScheduler.s = base /\ UCore.ph = p ==>
+    run_le base BlotScheduler.s /\
+    (is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+    (driver_ready p base /\ is_ask FRun.s => run_lt base BlotScheduler.s)].
+proof.
+proc.
+seq 1 : (run_le base BlotScheduler.s /\
+    (is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+    (driver_ready p base /\ is_ask FRun.s => run_lt base BlotScheduler.s)).
+- call (core_next_run (AL(OmO)) OmO HL (UOL(AL(OmO))) base p); auto.
+if; last by auto.
+exlim BlotScheduler.s, UCore.ph, FRun.s => before ph z.
+wp; call (answer_frame before ph z); auto.
+qed.
+
+declare axiom setup_ll : islossless AL(OmO).setup.
+declare axiom akey_ll : islossless AL(OmO).akey.
+declare axiom asig_ll : islossless AL(OmO).asig.
+declare axiom aver_ll : islossless AL(OmO).aver.
+declare axiom ver_ll : islossless AL(OmO).ver.
+declare axiom gen_ll : islossless AL(OmO).gen.
+declare axiom sig_ll : islossless AL(OmO).sig.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll s r : is_lossless (AM.step s r).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll s r : is_lossless (PM.step s r).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll s r : is_lossless (XM.step s r).
+
+local lemma omega_ll : islossless OmO.get.
+proof. by proc; auto. qed.
+local lemma lottery_ll : islossless HL.h.
+proof. by proc; auto => />; smt(dinter_ll M_ge2). qed.
+local lemma uol_gen_ll : islossless UOL(AL(OmO)).gen.
+proof. by proc; sp; if; [sp; if; [wp; call gen_ll | ] | ]; auto. qed.
+local lemma uol_corrupt_ll : islossless UOL(AL(OmO)).corrupt.
+proof. by proc; auto. qed.
+local lemma uol_reveal_ll : islossless UOL(AL(OmO)).reveal.
+proof. by proc; sp; if; [wp; call sig_ll | ]; auto. qed.
+
+lemma fixing_core_next_ll :
+  islossless UCore(BlotScheduler, OmO, AL(OmO), HL, UOL(AL(OmO))).next.
+proof.
+exact (core_next_ll (AL(OmO)) OmO HL (UOL(AL(OmO)))
+  omega_ll setup_ll akey_ll asig_ll aver_ll ver_ll lottery_ll
+  uol_gen_ll uol_corrupt_ll uol_reveal_ll keys_ll
+  astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+
+lemma answer_ll : islossless Fix(AL, BFix(BlotScheduler)).answer.
+proof.
+proc; inline BFix(BlotScheduler, OmO, AL(OmO)).getState
+             BlotScheduler(OmO, AL(OmO)).getState.
+sp; match.
+- if; auto => />; smt(dinter_ll).
+- by auto.
+qed.
+
+lemma fixing_step_ll : islossless FixingLoop(AL).step.
+proof.
+proc; seq 1 : true => //; first by call fixing_core_next_ll; auto.
+by if; [wp; call answer_ll | ]; auto.
+qed.
+
+lemma fixing_step_total (base : blot_state) (p : int) :
+  phoare [FixingLoop(AL).step : BlotScheduler.s = base /\ UCore.ph = p ==>
+    run_le base BlotScheduler.s /\
+    (is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+    (driver_ready p base /\ is_ask FRun.s => run_lt base BlotScheduler.s)] = 1%r.
+proof. by conseq fixing_step_ll (fixing_step_run base p). qed.
+lemma fixing_loop_ll : islossless FixingLoop(AL).loop.
+proof.
+proc; unroll 1; if; last by rcondf 1; auto.
+seq 1 : (is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) => //; last first.
+- hoare; exlim BlotScheduler.s, UCore.ph => base p.
+  call (fixing_step_run base p); auto.
+- exlim BlotScheduler.s, UCore.ph => base p.
+  call (fixing_step_total base p); auto.
+splitwhile 1 : (run_phase BlotScheduler.s.`mb_pc = 0).
+splitwhile 2 : (run_phase BlotScheduler.s.`mb_pc = 1).
+splitwhile 3 : (run_phase BlotScheduler.s.`mb_pc = 2).
+splitwhile 4 : (run_phase BlotScheduler.s.`mb_pc = 3).
+splitwhile 5 : (run_phase BlotScheduler.s.`mb_pc = 4).
+splitwhile 6 : (run_phase BlotScheduler.s.`mb_pc = 5).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 1 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 0 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 0 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 0
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 2 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 1 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 1 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 1
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 3 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 2 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 2 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 2
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 4 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 3 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 3 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 3
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 5 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 4 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 4 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 4
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+seq 1 : ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 6 <= run_phase BlotScheduler.s.`mb_pc)) => //; last first.
+- hoare; while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+                (is_ask FRun.s /\ !Fix.fl => 5 <= run_phase BlotScheduler.s.`mb_pc)).
+  + exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_run base p); auto => />; rewrite /run_le; smt().
+  by auto => />; smt(run_phase_bounds).
+- while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+         (is_ask FRun.s /\ !Fix.fl => 5 <= run_phase BlotScheduler.s.`mb_pc))
+        (if is_ask FRun.s /\ !Fix.fl /\ run_phase BlotScheduler.s.`mb_pc = 5
+         then run_rank BlotScheduler.s else 0).
+  + move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+    call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt; smt(run_rank_positive).
+  by auto => />; smt(run_phase_bounds).
+
+while ((is_ask FRun.s => driver_ready UCore.ph BlotScheduler.s) /\
+       (is_ask FRun.s /\ !Fix.fl => 6 <= run_phase BlotScheduler.s.`mb_pc))
+      (if is_ask FRun.s /\ !Fix.fl then run_rank BlotScheduler.s else 0).
+- move=> z; exlim BlotScheduler.s, UCore.ph => base p.
+  call (fixing_step_total base p); auto => />; rewrite /run_le /run_lt;
+    smt(run_rank_positive run_phase_bounds).
+by auto => />; smt().
+qed.
+
+lemma scheduler_fixing_loop_ll : islossless FRun(AL, BFix(BlotScheduler)).loop.
+proof.
+bypr => &m _.
+have -> : Pr[FRun(AL, BFix(BlotScheduler)).loop() @ &m : true] =
+          Pr[FixingLoop(AL).loop() @ &m : true] by byequiv fixing_loop_eq.
+by byphoare fixing_loop_ll.
+qed.
+end section FixingTermination.
+
+(* The exact public-algorithm wrapper used in lottery_ro_bounds. *)
+section LotteryTermination.
+declare module MSc <: MS.Scheme {-BlotScheduler, -UCore, -Fix, -FRun, -UOL}.
+declare module H <: LH.Scheme {-BlotScheduler, -UCore, -Fix, -FRun, -UOL}.
+declare axiom setup_ll : islossless MSc(OmW(OmO)).setup.
+declare axiom akey_ll : islossless MSc(OmW(OmO)).akey.
+declare axiom asig_ll : islossless MSc(OmW(OmO)).asig.
+declare axiom aver_ll : islossless MSc(OmW(OmO)).aver.
+declare axiom ver_ll : islossless MSc(OmW(OmO)).ver.
+declare axiom gen_ll : islossless MSc(OmW(OmO)).gen.
+declare axiom sig_ll : islossless MSc(OmW(OmO)).sig.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll s r : is_lossless (AM.step s r).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll s r : is_lossless (PM.step s r).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll s r : is_lossless (XM.step s r).
+
+lemma machine_As_ll :
+  islossless FRun(ALI(MSc, H), BFix(BlotScheduler)).loop.
+proof.
+exact (scheduler_fixing_loop_ll (ALI(MSc, H))
+  setup_ll akey_ll asig_ll aver_ll ver_ll gen_ll sig_ll keys_ll
+  astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+end section LotteryTermination.

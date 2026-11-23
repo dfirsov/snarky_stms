@@ -1,0 +1,119 @@
+(* Join the flat forging phases using the scheduler stopping predicate. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPhaseExit.
+clone include SchnorrSTMSPhaseExit.
+
+module SchedulerStateBody = {
+  proc run() : unit = {
+    while (!scheduler_stopped T.BlotScheduler.s) { SchedulerMicro.run(); }
+  }
+}.
+
+module ForgeFlatBody = {
+  proc run() : unit = {
+    while (!scheduler_stopped T.BlotScheduler.s /\
+      (T.BlotScheduler.s.`mb_pc<>3 \/ (T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3))) {
+      SchedulerMicro.run();
+    }
+  }
+}.
+lemma forge_phase_body :
+  equiv [T.FPhase(Schnorr,T.UGO(Schnorr,T.FO)).loop ~ ForgeFlatBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3)].
+proof.
+transitivity ForgeFlatPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact forge_phase_flat.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; rewrite /forge_phase_running; smt().
+auto => />; rewrite /forge_phase_running; smt().
+qed.
+
+module VerificationFlatBody = {
+  proc run() : unit = {
+    while (!scheduler_stopped T.BlotScheduler.s /\
+      (T.BlotScheduler.s.`mb_pc<>4 \/ (T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3))) {
+      SchedulerMicro.run();
+    }
+  }
+}.
+lemma verification_phase_body :
+  equiv [VerificationPhase.loop ~ VerificationFlatBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3)].
+proof.
+transitivity VerificationFlatPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact verification_phase_flat.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; rewrite /verification_phase_running; smt().
+auto => />; rewrite /verification_phase_running; smt().
+qed.
+
+module ExtractionFlatBody = {
+  proc run() : unit = {
+    while (!scheduler_stopped T.BlotScheduler.s /\
+      (T.BlotScheduler.s.`mb_pc<>5 \/ (T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3))) {
+      SchedulerMicro.run();
+    }
+  }
+}.
+lemma extraction_phase_body :
+  equiv [T.XPhase(Schnorr(T.FO)).loop ~ ExtractionFlatBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3)].
+proof.
+transitivity ExtractionFlatPhase.loop
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact extraction_phase_flat.
+proc; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto => />; rewrite /extraction_phase_running; smt().
+auto => />; rewrite /extraction_phase_running; smt().
+qed.
+
+lemma extraction_exit_micro_full :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6].
+proof.
+conseq internal_step_micro extraction_advance_exit_progress _ => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma extraction_state_body :
+  equiv [T.ExtractContinue(Schnorr).run ~ SchedulerStateBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6].
+proof.
+proc.
+splitwhile{2} 1 : (T.BlotScheduler.s.`mb_pc<>5 \/ (T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3)).
+outline{2} 1 by { ExtractionFlatBody.run(); }.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 /\
+  !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3)).
++ call extraction_phase_body; auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; rewrite /scheduler_stopped /T.scheduler_phase; smt().
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6).
++ call extraction_exit_micro_full; auto.
+rcondf{2} 1; auto => />; rewrite /scheduler_stopped /T.scheduler_phase /pending_output; smt().
+qed.

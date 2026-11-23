@@ -1,0 +1,88 @@
+(* Driver setup as scheduled setup followed by its eager transition. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSetupBatches.
+clone include SchnorrSTMSSetupBatches.
+
+module DriveDrainedSetup = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var out;
+    out <@ DriveSetupDrain.run(pms,pvc,k);
+    D.tr();
+    return D.w;
+  }
+}.
+module DriveBatchedSetup = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var out;
+    out <@ SchedulerBatchedSetup.run(pms,pvc,k);
+    D.s <- out; D.w <- []; D.ph <- 0;
+    D.tr();
+    return D.w;
+  }
+}.
+module DrivePhaseSetup = {
+  module D=T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO))
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var w;
+    w <@ T.ScheduledSetup(Schnorr).setw(pms,pvc,k);
+    D.s <- T.USetW w; D.w <- []; D.ph <- 0;
+    D.tr();
+    return D.w;
+  }
+}.
+lemma drive_delayed_drained :
+  equiv [DriveDelayedSetup.run ~ DriveDrainedSetup.run :
+    ={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline DriveDelayedTail.run DriveSetupDrain.run; sim; auto.
+qed.
+lemma drive_drained_batched :
+  equiv [DriveDrainedSetup.run ~ DriveBatchedSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; call (_ : ={T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+wp; call drive_setup_drain; auto.
+qed.
+lemma drive_batched_phase :
+  equiv [DriveBatchedSetup.run ~ DrivePhaseSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; call (_ : ={T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+wp; symmetry; call scheduled_setup_batched; auto.
+qed.
+lemma drive_setw_phase :
+  equiv [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw ~ DrivePhaseSetup.run :
+    ={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity DriveDelayedSetup.run
+  (={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact drive_setw_delayed.
+transitivity DriveDrainedSetup.run
+  (={arg,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,glob T.Drive,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact drive_delayed_drained.
+transitivity DriveBatchedSetup.run
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact drive_drained_batched.
+exact drive_batched_phase.
+qed.

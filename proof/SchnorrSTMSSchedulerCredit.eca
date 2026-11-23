@@ -1,0 +1,115 @@
+(* Charge internal challenge queries to the scheduler's remaining work. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSchedulerQueries.
+clone include SchnorrSTMSSchedulerQueries.
+lemma query_credit_spend (c d p q k:int) :
+ 0<=k => q<p => d<=c+k => d+k*q<=c+k*p.
+proof. smt(). qed.
+lemma query_credit_reserve (c p q k:int) :
+ 0<=k => q<p => c+k*q<=c+k*p-k.
+proof. smt(). qed.
+lemma query_credit_monotone (c d p q k:int) :
+ 0<=k => d<=c => q<=p => d+k*q<=c+k*p.
+proof. smt(). qed.
+section SchedulerCredit.
+declare module O <: S.MS.Oracle {-S.Cnt,-WithLottery,-S.WithAux,-T.BlotScheduler}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma scheduler_stopped_queries (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).advance_step : T.BlotScheduler.s=base /\ S.Cnt.c=c /\
+ T.scheduler_phase base.`mb_pc=5 ==> T.BlotScheduler.s=base /\ S.Cnt.c=c].
+proof.
+proc; sp.
+do 7! (rcondf 1; first by auto => />; rewrite /T.scheduler_phase; smt()).
+sp; if; auto => />; smt().
+qed.
+lemma scheduler_step_credit (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).advance_step : T.BlotScheduler.s=base /\ budget_state base /\
+ relation_size_state base /\ S.Cnt.c=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*budget_potential base].
+proof.
+case (T.scheduler_phase base.`mb_pc=5) => hp.
++ proc*; call (scheduler_stopped_queries base c); auto.
+conseq (_ : T.BlotScheduler.s=base /\ budget_state base /\ relation_size_state base /\ S.Cnt.c=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_lt base T.BlotScheduler.s /\ S.Cnt.c<=c+query_step_cost).
++ smt(budget_potential_lt cap_nonnegative query_step_cost_bound query_credit_spend).
+proc*; hoare split.
++ hoare split.
+  - hoare split.
+    * call (scheduler_step_queries O base c); auto.
+    * call (scheduler_step_strict (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+  - call (advance_step_relation_size (CountedComponent(O)) base); auto.
+call (advance_step_budget (CountedComponent(O)) (T.ALI(Schnorr,Hash,CountedComponent(O)))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap base); auto.
+qed.
+lemma scheduler_step_credit_limit (limit:int) :
+ hoare [QueryScheduler(O).advance_step : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=limit].
+proof.
+proc*; exlim T.BlotScheduler.s,S.Cnt.c => base c.
+call (scheduler_step_credit base c); auto => />; smt().
+qed.
+lemma scheduler_advance_credit (limit:int) :
+ hoare [QueryScheduler(O).advance : budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=limit ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=limit].
+proof.
+proc; while (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=limit).
++ call (scheduler_step_credit_limit limit); auto.
+auto.
+qed.
+lemma scheduler_resume_counter (c:int) :
+ hoare [QueryScheduler(O).resume : S.Cnt.c=c ==> S.Cnt.c=c].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma scheduler_resume_credit (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).resume : T.BlotScheduler.s=base /\ budget_state base /\
+ relation_size_state base /\ S.Cnt.c=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*budget_potential base
+  -(if T.run_waiting base.`mb_pc then query_step_cost else 0)].
+proof.
+conseq (_ : T.BlotScheduler.s=base /\ budget_state base /\ relation_size_state base /\ S.Cnt.c=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ (T.run_le base T.BlotScheduler.s /\ (T.run_waiting base.`mb_pc => T.run_lt base T.BlotScheduler.s)) /\ S.Cnt.c=c).
++ smt(budget_potential_le budget_potential_lt cap_nonnegative query_step_cost_bound query_credit_reserve).
+proc*; hoare split.
++ hoare split.
+  - hoare split.
+    * call (scheduler_resume_counter c); auto.
+    * call (T.resume_run (T.ALI(Schnorr,Hash,CountedComponent(O))) (CountedComponent(O)) base); auto.
+  - call (resume_relation_size (CountedComponent(O)) base); auto.
+call (resume_budget (CountedComponent(O)) (T.ALI(Schnorr,Hash,CountedComponent(O)))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap base); auto.
+qed.
+lemma scheduler_next_credit (base:T.blot_state) (c:int) :
+ hoare [QueryScheduler(O).next : T.BlotScheduler.s=base /\ budget_state base /\
+ relation_size_state base /\ S.Cnt.c=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*budget_potential base
+  -(if T.run_waiting base.`mb_pc then query_step_cost else 0)].
+proof.
+proc; call (scheduler_advance_credit (c+query_step_cost*budget_potential base
+ -(if T.run_waiting base.`mb_pc then query_step_cost else 0))).
+call (scheduler_resume_credit base c); auto.
+qed.
+lemma scheduler_init_credit (c:int) :
+ hoare [QueryScheduler(O).init : S.Cnt.c<=c ==>
+ budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c+query_step_cost*budget_potential T.BlotScheduler.s<=c+query_step_cost*(7*budget_stride)].
+proof.
+proc; seq 4 : (budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ S.Cnt.c<=c /\ budget_potential T.BlotScheduler.s<=7*budget_stride).
++ conseq (_ : S.Cnt.c<=c ==> budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\ S.Cnt.c<=c).
+  - smt(budget_potential_bound cap_nonnegative).
+  auto => />; rewrite /budget_state /relation_size_state /T.blot_initial /T.run_phase /=; smt(cap_nonnegative xbudget_cap).
+call (scheduler_advance_credit (c+query_step_cost*(7*budget_stride))); auto => />; smt(query_step_cost_bound query_credit_monotone).
+qed.
+end section SchedulerCredit.

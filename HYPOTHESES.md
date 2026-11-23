@@ -60,12 +60,14 @@ satisfiable; the degenerate VC, for example, is not perfectly correct.
 
 | Axiom | File | Why |
 |---|---|---|
-| `enc_top_inj`, `enc_full_inj`, `enc_top_full` | STMSConstruction | the tagged encodings `<x>_T`, `<m>_B` are injective and the tags separate them ([app:stms-construction-conventions], "Encodings") |
+| `enc_top_inj`, `enc_full_inj`, `enc_top_full` | STMSConstruction | valid topics (`1 <= N <= Nmax`, `0 < W <= Wmax`) and their full messages have unique encoding preimages; the topic/body tags are disjoint. Malformed integer fields may share a rejection encoding |
 | `enc_lot_idx`, `enc_lot_inj` | STMSConstruction | the lottery encoding `<x, j, z>_L` (encoded topic, index, projection; no key) fails outside `j in [1..n]` and is injective where defined ([app:stms-construction-conventions], "Encodings") |
 | `app_msp_ms` | STMSConstruction | encoded application messages are admissible MS messages |
 | `enc_lex_total`, `enc_lex_anti`, `enc_lex_trans` | STMSConstruction | the lexicographic order on canonical share encodings is a total order; the canonical encoding is injective on the tuple of share fields (`share_fields`), so the order is stated on these tuples. It breaks ties among candidates at the same index ([app:stms-construction-conventions], "Enumeration in aggregation") |
 | `VC.commit_size`, `VC.verify_pos` | VectorCommitment | Commit takes vectors of length `1..Nmax`; Verify rejects positions outside `[1..Nmax]` ([app:primitive-details] (VC)) |
 | `HinFin.enum_spec` (clone of `FinType`) | HashRandRO | the domain of the lottery oracle H is finite (see "The split oracle") |
+| `InputFin.enum_spec` (clone of `FinType`) | SchnorrOracle | the complete Schnorr oracle input type is finite, corresponding to bounded messages and hash keys; `Consistency.ec` constructs an enumeration for the Schnorr model |
+| `dAux_ll` | SchnorrProduct | the independent auxiliary-oracle function sampler is lossless; no security property of the auxiliary oracle is assumed |
 
 ### Mathematical facts
 
@@ -869,6 +871,142 @@ The hypotheses are those of (iii).
 
 ## Modelling conventions
 
+### New composition building blocks
+
+`SchnorrCanon.schnorr_proj_canon` and `schnorr_proj_canon_oracle` prove
+`Pr[ProjCanon] <= (Q_chal + k)/q` for Schnorr's lazy oracle. Their section
+premises are `Q_chal >= 0`, `k >= 0`, an adversarial H2-query bound
+`A_qchal`, and an output-list-size bound `A_kout`, both against arbitrary
+oracle bundles of the specified interfaces. The adversary cannot access
+the challenger or analysis state. There is no adversary losslessness
+premise for this upper bound. The canonical value is
+`enc(H1(m)^(log vk))`; its discrete logarithm is used only in the security
+finalizer. No canonicity probability bound is assumed.
+
+`SchnorrOracle` adds the finite-input enumeration premise
+`InputFin.enum_spec`. Its `Fixed` oracle samples the independent product
+distribution `dS` specified by `dout` (H1 uniform on the nonidentity group
+elements, H2 uniform on the exponent field). The eager/lazy equivalence
+is proved using PROM. Experiments cannot read the internal oracle tables
+or function directly. The fixed-oracle aggregate-forgery and prediction
+bounds use exactly the existing query-budget and losslessness premises
+of their lazy-oracle counterparts; fixed-oracle canonicity uses the
+premises above. The finite-domain assumption has a witness in
+`Consistency.ec`, using unit messages and hash keys and the group Z_2.
+
+`SchnorrProduct` adds a lossless distribution `dAux` on auxiliary oracle
+functions. It samples this independently of `dS`, as required by the
+domain-separated oracle model. The product-oracle bounds use the same
+challenge, signing, and distinct-key budgets as the original Schnorr
+bounds, now stated on the explicit `*WithAux` reductions. Those reductions
+sample the auxiliary function themselves, including inside the final DDH
+experiments. No inequality about an average of absolute DDH advantages
+is assumed. These generic component bounds are not yet instantiated with
+the actual STMS reductions.
+
+`Resumable` has no new global axioms. `start` and `step` are abstract
+transition distributions. Their losslessness and the handler's
+losslessness are section premises for termination, not for
+`direct_run` or exact snapshot restoration. Execution bounds count
+post-initialization transitions; at most `max(0, budget)` handler
+requests are possible. `resume_ll` also covers exhausted or negative
+saved fuel.
+
+`STMSMachines` clones these models for the adversary, PS, and extractor.
+Its termination premises are lossless start/step distributions and
+terminating external handlers. The PS and extractor have no persistent
+mutable state. The adversary keeps its explicit state between SetW and
+Forge. The code instantiates `MachineBlot`. The Schnorr execution bridge
+and final composition are proved in `SchnorrSTMSExecution` and
+`SchnorrSTMSFinal`. PS setup simulation remains an explicit premise;
+Schnorr component bounds and their reduction counts are discharged.
+See `COMPOSITION.md`.
+
+`STMSMachineBridge` implements a scheduler whose sole local global is the
+complete `blot_state` record. It proves the actual rewindability interface
+and kernel-step refinements, without a serialization axiom. The lottery
+hash uses `lottery_keys`; losslessness of this distribution is an explicit
+section premise for its termination lemma. The scheduler's full execution
+equivalence and whole-game query bounds remain
+open. Its raw-oracle forwarding versions of the lottery component
+reductions are needed so challenge counters see the simulation's reads
+of the auxiliary oracle; the original `OmO` reads bypass that interface.
+
+`STMSMachineSigning` proves slot and complete-row refinements under the
+explicit section premise `lottery_not_ps`: lottery queries do not belong
+to the PS query domain. `STMSMachineRelation` proves raw-oracle relation
+evaluation equivalence; this does not discharge domain separation for
+the PS-traced execution. `STMSMachineTermination` proves inactive driver
+phases halt without losslessness assumptions. Invalid phases are now
+mapped to the stopped phase, repairing an obstruction to the existing
+all-memory termination premise.
+The local relation termination theorem assumes lossless raw-oracle reads
+and public `akey`, `asig`, and `aver` calls. Signing termination assumes
+lossless raw-oracle reads and reveal calls; the complete row additionally
+uses trace correspondence and the signing domain-separation premise.
+These are explicit section premises, not assumptions of a
+whole-scheduler bridge or final security inequality.
+
+`STMSMachineScheduler` proves all-memory losslessness of the scheduler's
+`advance`, `init`, and `next` procedures. Its section premises require
+lossless AM/PM/XM initialization and transition distributions, lottery-key
+sampling, raw-oracle reads, and public setup/aggregate operations.
+External oracle and algorithm modules must not modify `BlotScheduler.s`.
+The proof uses five monotone phases and decreasing local ranks; it adds
+no uniform upper bound on the state-dependent kernel budgets. The
+stronger premise `As_ll`, termination of the complete fixing-game loop
+across repeated scheduler calls, is proved separately in `STMSMachineFixing`.
+
+`STMSMachineRun` and `STMSMachineDriver` prove progress across responses,
+driver peeking, and finalization. `STMSMachineFixing.scheduler_fixing_loop_ll`
+establishes all-memory losslessness of `FRun(AL, BFix(BlotScheduler)).loop`.
+Besides the kernel and lottery-key distribution premises, it assumes
+lossless public setup, key generation, signing, verification, and aggregate
+operations. Public algorithms cannot directly access scheduler, driver,
+fixing-game, or registry state; oracle access is through their interface.
+The registry handler may access its own state while preserving driver
+control state. The fixing answer and finalizer loops are proved lossless;
+neither their termination nor the complete game's termination is assumed.
+`machine_As_ll` specializes this result to the exact `ALI(MSc, H)`
+wrapper used in `lottery_ro_bounds`.
+
+`STMSMachineExecution.extractor_execution` proves equality of the ordinary
+traced extractor kernel and a runner using the actual scheduler's `raw`
+and `resume` helpers, in both extractor phases. It preserves the full
+trace and all unrelated scheduler fields, including when fuel runs out.
+The oracle is the existing fixed-function `FO`; `typed_oracle_dh` derives
+both response-tag conditions from membership in `dh`. No new oracle,
+losslessness, or execution-equivalence axiom is introduced. This is a
+kernel bridge: the surrounding scheduler phase transitions and the
+complete `MachineBlot`/`Drive` game equivalence are now proved for Schnorr
+in `SchnorrSTMSExecution`.
+
+`STMSMachineExtractor` lifts this kernel bridge to repeated calls to the
+actual `advance_step` control procedure. `setup_phase` couples ordinary
+extractor setup followed by `AM.start` with the scheduler's setup exit;
+`extraction_phase` couples ordinary extraction with its scheduler exit.
+The latter requires the incoming witness field to be `None`, matching
+the reduction's initialization before verification. The proofs include
+fuel exhaustion and unexpected result constructors, preserve the trace
+and unrelated state, and add no losslessness assumptions. Separate
+lemmas check the suspended hash request and final forgery output.
+These phase runners do not yet prove equivalence of the whole `Drive`
+execution or its batching of control steps through `advance`.
+
+`STMSMachineWeights.weights_phase` connects ordinary `Adversary.setw`
+and `STMSO.setw` calls to a scheduler phase runner. It covers all four
+query constructors, kernel initialization and exhaustion, wrong result
+constructors, the saved adversary state, weight validation, and registry
+weight totals. Its initial scheduler weight vector is empty, as in
+`Blot.setw`; initial registry size and total only need to agree across
+the two executions. Oracle typing is again derived from `dh`, with no
+new axioms or losslessness premises. The setup and weight-selection
+wrappers each initialize their kernels for their respective local proofs;
+their composition must share the adversary snapshot initialized at the
+setup exit, not run adversary initialization twice.
+
+### Existing game conventions
+
 - **Failed oracle checks continue the run.** In the paper, a failed check
   makes the game return 0 ([sec:basic-conventions]). In `MSO`, `STMSO` and
   `UGO`, a failed check returns `None` and the run continues (RandExt
@@ -900,12 +1038,13 @@ The hypotheses are those of (iii).
   RandExt terms would be success probabilities of reductions that may
   change the challenger's state; for stateless instantiations nothing
   changes.
-- **The end-to-end ROM bound is not one theorem.** Part (iii) bounds UF-CMA
-  by terms that include `UnGrind(MSc, H, FO, Blot(...))`, and
-  `lottery_ro_fixing`/`lottery_ro_bounds` bound `UnGrind` for adversaries
-  `Drive(MSc, As)`. `Blot` embeds A, X and P, which are not assumed
-  stoppable, so the composition of [thm:stms-modular-security](iii) with
-  [thm:lottery-ro-bounds] (the remark after (iii)) is not mechanized.
+- **End-to-end ROM scope.** The generic part (iii) uses `Blot`, whereas
+  the lottery theorem uses the stoppable `Drive(MSc, As)` interface.
+  `SchnorrSTMSExecution` proves the complete bridge for the ordinary runners
+  of explicit resumable models. `SchnorrSTMSFinal` composes these theorems
+  with the concrete Schnorr bounds and derives the necessary whole-game
+  counts. This does not claim a representation theorem for arbitrary
+  EasyCrypt adversary, PS, or extractor modules.
 
 ## Notes on the paper
 
@@ -965,3 +1104,88 @@ The hypotheses are those of (iii).
     while 𝒴 is only said to contain pairs of a well-typed key and a
     threshold. Part (i) needs `(⊥, θ) ∈ 𝒴`; the formalization types
     entries as `vk option * int`.
+
+### Bounded encodings in the combined Schnorr instantiation
+
+The separate consistency examples did not justify combining unrestricted
+STMS topic injectivity with `SchnorrOracle.InputFin`: topics contain arbitrary
+integers, whereas `InputFin` makes the Schnorr message domain finite. Their
+unrestricted combination would be inconsistent. `enc_top_inj` and
+`enc_full_inj` now require only that the target topic has valid registry-size
+and total-weight fields. A valid encoding still has a unique preimage even
+against malformed inputs. `akey_topic_valid` derives these bounds from
+accepted vector commitments and stake vectors. `dec_top` decodes only valid
+topics. The modular unforgeability, correctness, and lottery security theorem
+statements are unchanged, and their proofs check under this weaker encoding
+assumption.
+
+`SchnorrSTMS` supplies concrete Schnorr types, operations, and an adapter to
+the STMS lottery/auxiliary split. The auxiliary distribution is the proved
+independent Schnorr/product distribution. The proof-system query domain is
+restricted to the remaining auxiliary branch, making Schnorr and lottery
+queries disjoint from it by construction. Algorithm determinism,
+statelessness, oracle separation, projection agreement, and batch soundness
+are proved, not assumed. Algorithm termination is proved for any lossless
+supplied oracle.
+
+`SchnorrSTMSGames` connects the actual STMS component security games to the
+Schnorr product experiments, including challenger registry calls and
+finalizers. The aggregate and prediction DDH reductions include independent
+lottery and auxiliary sampling. Its component bounds retain explicit
+challenge-query, signing-query, generated-key, output-size, and termination
+premises for the lifted adversaries. Applying those bounds to the complete
+STMS reductions still requires proving those premises; the final STMS
+security inequality has not been assumed.
+
+## Forge-execution composition checkpoint
+
+`STMSMachineForgeStep.forge_phase_execution` is a proved relational
+execution equivalence for the ordinary adversary forge kernel, including
+initialization and exhausted budgets. Its premises are the initial
+registry/continuation correspondence, equal fixed oracles with
+`typed_oracle`, and lottery/PS domain separation. The shared-oracle registry
+interface permits reads of that same fixed oracle, with disjoint private
+registry and scheduler state. No per-game probability equality is assumed.
+
+`SchnorrSTMS.schnorr_forge_execution` discharges domain separation for
+Schnorr and instantiates the registry with `UGO(Schnorr, FO)`. The generic
+signing lemma's stronger oracle-disjointness restriction is avoided by the
+proved fixed-oracle signing refinement. The later `SchnorrSTMSExecution`
+and count lemmas supply batched-driver equivalence and the query bounds
+required by `SchnorrSTMSFinal`.
+
+`STMSMachineFinalize`, `SchnorrSTMSVerify`, and `SchnorrSTMSCompose` now
+prove decoding, verification, extraction, and the complete original
+`MachineBlot.forge` equivalent to the composed phase runner.
+`SchnorrSTMSUnGrind.machine_ungrind_phases` composes setup and forging in
+the complete UnGrind experiment, including its original finalizer.
+These execution results add no axioms. The proof-only `PhaseBlot` adapter
+is specialized to the fixed oracle and concrete Schnorr registry; it is
+connected to batched `Drive` by the later execution lemmas.
+
+The concrete fixing-loop termination theorem in `SchnorrSTMSTermination`
+now discharges the public Schnorr algorithm losslessness premises. Its
+explicit premises are only lossless lottery-key sampling and the six local
+kernel initialization/transition distributions. The batching and loop
+rotation proofs (`SchnorrSTMSBatch`, `SchnorrSTMSFlat`, and
+`SchnorrSTMSRotation`) add no execution-equality, query-budget, or
+whole-game losslessness axiom. Their adapters are proof-only specializations
+of the fixed-oracle experiment. The phase-to-flat and weight-boundary
+correspondences are now proved and used by `SchnorrSTMSExecution`, so
+the lottery bound applies to the original reduction.
+
+
+## Completed Schnorr end-to-end instantiation
+
+`SchnorrSTMSFinal.schnorr_end_to_end_vc_ddh_security` composes the original
+STMS unforgeability game with lottery security and the concrete Schnorr bounds.
+The exact count capacities and theorem formula are in `COMPOSITION.md`.
+The additional uniform `kernel_cap` bounds all three local runner budgets;
+it is an explicit resource assumption. Whole-game lottery and challenge counts,
+signing/key/output counts, and reduction losslessness are derived, not assumed.
+The final VC-only corollary requires the existing threshold-injectivity condition
+`wmax <= f*(1-f)*M`, `phi_exp`, and perfect VC correctness. Local kernel
+losslessness, lottery encoding/topic validity, and PS setup simulation remain
+explicit premises. No execution equality or security inequality is axiomatized.
+The scope is the ordinary runners of explicit resumable kernels, with abstract
+VC and PS implementations, rather than all possible EasyCrypt modules.

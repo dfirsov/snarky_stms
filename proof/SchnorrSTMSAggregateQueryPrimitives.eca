@@ -1,0 +1,90 @@
+(* Challenge-query costs for direct execution in the aggregate reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSCanonicalQueries.
+clone include SchnorrSTMSCanonicalQueries.
+op proof_query_cost = 4*max 0 T.t+1.
+lemma proof_query_cost_positive : 1<=proof_query_cost /\ 4*max 0 T.t<=proof_query_cost.
+proof. rewrite /proof_query_cost; smt(). qed.
+section AggregateQueryPrimitives.
+declare module O <: S.MS.Oracle {-SchnorrAggregate,-WithLottery,-S.WithAux,-S.Cnt}.
+declare module Go <: S.MS.GOracles {-SchnorrAggregate,-WithLottery,-S.WithAux,-S.Cnt}.
+lemma aggregate_hash_counter (c:int) :
+ hoare [Hash(T.PS.Traced(CountedOracle(O))).eval : S.Cnt.c<=c ==> S.Cnt.c<=c].
+proof.
+proc; inline T.PS.Traced(CountedOracle(O)).get CountedOracle(O).get; sp; match.
++ auto => />; smt().
+conseq (_ : false ==> true); auto => />; smt().
+qed.
+lemma aggregate_eligible_counter (c:int) :
+ hoare [T.RS(Schnorr,Hash,T.PS.Traced(CountedOracle(O))).eligible : S.Cnt.c<=c ==> S.Cnt.c<=c].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+wp; call (aggregate_hash_counter c); auto.
+qed.
+lemma aggregate_relation_queries (c:int) :
+ hoare [T.RS(Schnorr,Hash,T.PS.Traced(CountedOracle(O))).eval : S.Cnt.c<=c ==> S.Cnt.c<=c+4*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+inline Schnorr(T.PS.Traced(CountedOracle(O))).akey Schnorr(T.PS.Traced(CountedOracle(O))).asig.
+sp; if; last by auto => />; smt().
+seq 1 : (S.Cnt.c<=c+2*max 0 T.t /\ size (oget akms)<=max 0 T.t).
++ call (traced_schnorr_aver_query_count O c (max 0 T.t)); auto => />; smt(size_map).
+seq 2 : (S.Cnt.c<=c+2*max 0 T.t /\ size (oget akms)<=max 0 T.t).
++ while (S.Cnt.c<=c+2*max 0 T.t /\ size (oget akms)<=max 0 T.t).
+  - wp; call (aggregate_eligible_counter (c+2*max 0 T.t)); auto.
+  auto.
+if; last by auto => />; smt().
+inline Schnorr(T.PS.Traced(CountedOracle(O))).asig; sp; if; last by auto => />; smt().
+wp; call (traced_schnorr_aver_query_count O (c+2*max 0 T.t) (max 0 T.t)); auto => />; smt().
+qed.
+lemma aggregate_proof_handler_queries (c:int) :
+ hoare [T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(CountedOracle(O))),T.PS.Traced(CountedOracle(O))).get :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+proof_query_cost].
+proof.
+proc; sp; match.
++ wp; call (traced_challenge_oracle_count O c); auto => />; smt(proof_query_cost_positive).
++ conseq (_ : true ==> true); auto => />; smt(proof_query_cost_positive).
++ wp; call (aggregate_relation_queries c); auto => />; smt(proof_query_cost_positive).
+qed.
+lemma aggregate_slot_counter (c:int) :
+ hoare [T.SigF(Hash,CountedOracle(O),Go).sig : S.Cnt.c<=c ==> S.Cnt.c<=c].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : (S.Cnt.c<=c).
++ conseq (_ : true ==> true); auto.
+sp; if; last by auto.
+seq 1 : (S.Cnt.c<=c).
++ call (aggregate_hash_counter c); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma aggregate_row_counter (c:int) :
+ hoare [T.FwdO(Hash,CountedOracle(O),Go).sign : S.Cnt.c<=c ==> S.Cnt.c<=c].
+proof.
+proc; sp; if; last by auto.
+wp; while (S.Cnt.c<=c).
++ wp; call (aggregate_slot_counter c); auto.
+auto.
+qed.
+lemma aggregate_adversary_handler_queries (c:int) :
+ hoare [T.AForgeOracle(T.PS.Traced(CountedOracle(O)),T.FwdO(Hash,CountedOracle(O),Go)).get :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof.
+proc; sp; match.
++ wp; call (traced_challenge_oracle_count O c); auto.
++ conseq (_ : true ==> true); auto => />; smt().
++ conseq (_ : true ==> true); auto => />; smt().
++ wp; call (aggregate_row_counter c); auto => />; smt().
+qed.
+lemma aggregate_weights_handler_queries (c:int) :
+ hoare [T.ASetWOracle(T.PS.Traced(CountedOracle(O))).get : S.Cnt.c<=c ==> S.Cnt.c<=c+1].
+proof.
+proc; sp; match.
++ wp; call (traced_challenge_oracle_count O c); auto.
++ auto => />; smt().
++ auto => />; smt().
++ auto => />; smt().
+qed.
+end section AggregateQueryPrimitives.

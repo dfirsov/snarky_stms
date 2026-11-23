@@ -1,0 +1,143 @@
+(* Modular STMS security specialized to Schnorr and the checked driver bridge. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSExecution.
+clone include SchnorrSTMSExecution.
+
+lemma concrete_fo_ll : islossless T.FO.get.
+proof. proc; auto. qed.
+lemma concrete_traced_fo_ll : islossless T.PS.Traced(T.FO).get.
+proof. proc; wp; call concrete_fo_ll; auto. qed.
+
+section ConcreteRelationTermination.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare module O <: T.MS.Oracle.
+declare axiom oracle_ll : islossless O.get.
+lemma concrete_hash_eval_ll : islossless Hash(O).eval.
+proof. proc; call oracle_ll; auto. qed.
+lemma concrete_hash_gen_ll : islossless Hash(O).gen.
+proof. proc; auto => />; exact keys_ll. qed.
+lemma concrete_relation_setup_ll : islossless T.RS(Schnorr,Hash,O).setup.
+proof.
+proc; call concrete_hash_gen_ll; rnd; call (schnorr_setup_ll O oracle_ll).
+auto => />; exact T.VC.dsetup_ll.
+qed.
+lemma concrete_eligible_ll : islossless T.RS(Schnorr,Hash,O).eligible.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+by wp; call concrete_hash_eval_ll; auto.
+qed.
+lemma concrete_relation_eval_ll : islossless T.RS(Schnorr,Hash,O).eval.
+proof.
+proc; sp; if => //; seq 2 : true => //.
++ by call (schnorr_asig_ll O oracle_ll); call (schnorr_akey_ll O oracle_ll).
+if => //; seq 3 : true => //.
++ wp; while true (T.t-i).
+  - by move=> z; wp; call concrete_eligible_ll; auto => /#.
+  by wp; call (schnorr_aver_ll O oracle_ll); auto => /#.
+if => //; seq 2 : true => //; first by wp; call (schnorr_asig_ll O oracle_ll).
+by if => //; call (schnorr_aver_ll O oracle_ll).
+qed.
+end section ConcreteRelationTermination.
+
+section ConcreteRunnerTermination.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+lemma concrete_extract_ll : islossless T.Extractor(T.PS.Traced(T.FO)).extract.
+proof.
+have hl := T.XM.direct_ll (T.PS.Traced(T.FO)) xstart_ll xstep_ll concrete_traced_fo_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+by sp; if; [match; auto | auto].
+qed.
+lemma concrete_proof_handler_ll :
+  islossless T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).get.
+proof.
+proc; sp; match; wp.
++ by call concrete_traced_fo_ll; auto.
++ by call (concrete_relation_setup_ll keys_ll (T.PS.Traced(T.FO)) concrete_traced_fo_ll); auto.
+by call (concrete_relation_eval_ll keys_ll (T.PS.Traced(T.FO)) concrete_traced_fo_ll); auto.
+qed.
+lemma concrete_verify_ll :
+  islossless T.MachinePS(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).verify.
+proof.
+have hl := T.PM.direct_ll (T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)))
+  pstart_ll pstep_ll concrete_proof_handler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+by sp; if; [match; auto | auto].
+qed.
+end section ConcreteRunnerTermination.
+
+lemma modular_ver_det p v m s (g:glob Schnorr) :
+  phoare [Schnorr(T.FO).ver : arg=(p,v,m,s) /\ (glob Schnorr)=g ==>
+    res=T.ver_f T.FO.h p v m s /\ (glob Schnorr)=g] = 1%r.
+proof. conseq (concrete_ver p v m s) => />. qed.
+lemma modular_akey_det p vs (g:glob Schnorr) :
+  phoare [Schnorr(T.FO).akey : arg=(p,vs) /\ (glob Schnorr)=g ==>
+    res=T.akey_f T.FO.h p vs /\ (glob Schnorr)=g] = 1%r.
+proof. conseq (concrete_akey p vs) => />. qed.
+lemma modular_asig_det p l (g:glob Schnorr) :
+  phoare [Schnorr(T.FO).asig : arg=(p,l) /\ (glob Schnorr)=g ==>
+    res=T.asig_f T.FO.h p l /\ (glob Schnorr)=g] = 1%r.
+proof. conseq (concrete_asig p l) => />. qed.
+lemma modular_aver_det p vs m ss (g:glob Schnorr) :
+  phoare [Schnorr(T.FO).aver : arg=(p,vs,m,ss) /\ (glob Schnorr)=g ==>
+    res=T.aver_f T.FO.h p vs m ss /\ (glob Schnorr)=g] = 1%r.
+proof. conseq (concrete_aver p vs m ss) => />. qed.
+lemma modular_hash_det k x (g:glob Hash) :
+  phoare [Hash(T.FO).eval : arg=(k,x) /\ (glob Hash)=g ==>
+    res=T.eval_f T.FO.h k x /\ (glob Hash)=g] = 1%r.
+proof. conseq (concrete_hash k x) => />. qed.
+lemma modular_setup_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).setup ~ Schnorr(T.FO).setup :
+    ={glob Schnorr,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Schnorr,T.FO.h,T.PS.Traced.tr}].
+proof. conseq schnorr_setup_trace => />. qed.
+lemma modular_gen_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).gen ~ Schnorr(T.FO).gen :
+    ={arg,glob Schnorr,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Schnorr,T.FO.h,T.PS.Traced.tr}].
+proof. conseq schnorr_gen_trace => />. qed.
+lemma modular_sig_trace :
+  equiv [Schnorr(T.PS.Traced(T.FO)).sig ~ Schnorr(T.FO).sig :
+    ={arg,glob Schnorr,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Schnorr,T.FO.h,T.PS.Traced.tr}].
+proof. conseq schnorr_sig_trace => />. qed.
+lemma modular_hash_trace :
+  equiv [Hash(T.PS.Traced(T.FO)).gen ~ Hash(T.FO).gen :
+    ={glob Hash,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Hash,T.FO.h,T.PS.Traced.tr}].
+proof. conseq hash_gen_trace => />. qed.
+
+section ModularSecurity.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+(* The existing PS setup-simulation premise, not an execution bridge. *)
+declare axiom setup_plus_sim :
+  equiv [T.MachinePS(T.RS(Schnorr,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+    ={arg,T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash} ==>
+    res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash}].
+lemma schnorr_modular_security &m :
+  T.VC.perfectly_correct =>
+  Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]
+  <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+       T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+   + Pr[T.STMS.AvkCR(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,
+       T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+   + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+   + Pr[T.MS.AggUF(Schnorr,T.FO,T.BMS(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+   + Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res].
+proof.
+move=> hpc.
+have hm := T.stms_modular_security_iii Schnorr Hash T.MachinePS T.Extractor T.Adversary
+  modular_ver_det modular_akey_det modular_asig_det modular_aver_det modular_hash_det
+  setup_plus_sim modular_setup_trace modular_gen_trace modular_hash_trace modular_sig_trace
+  (concrete_extract_ll keys_ll pstart_ll pstep_ll xstart_ll xstep_ll)
+  (concrete_verify_ll keys_ll pstart_ll pstep_ll xstart_ll xstep_ll) &m hpc.
+have hb := schnorr_stms_batch (T.BBatch(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)) &m.
+have he := schnorr_machine_driver_probability &m.
+smt().
+qed.
+end section ModularSecurity.

@@ -1,0 +1,122 @@
+(* Complete challenge-query count for the concrete aggregate-forgery reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSAggregateQueryPrimitives.
+clone include SchnorrSTMSAggregateQueryPrimitives.
+op aggregate_challenge_bound = (4+proof_query_cost)*kernel_cap.
+section AggregateQueries.
+declare module O <: S.MS.Oracle {-SchnorrAggregate,-WithLottery,-S.WithAux,-S.Cnt}.
+declare module Go <: S.MS.GOracles {-SchnorrAggregate,-WithLottery,-S.WithAux,-S.Cnt}.
+lemma aggregate_weights_direct_queries (c b:int) :
+ hoare [T.AM.Direct(T.ASetWOracle(T.PS.Traced(CountedOracle(O)))).main : S.Cnt.c<=c /\ arg.`2=b ==> S.Cnt.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ S.Cnt.c+1*f<=c+1*max 0 b).
++ exlim S.Cnt.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ S.Cnt.c<=before+1 /\ before+1*fuel<=c+1*max 0 b).
+  - call (aggregate_weights_handler_queries O before); auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  auto => />; smt(proof_query_cost_positive).
+auto => />; smt(proof_query_cost_positive).
+qed.
+lemma aggregate_adversary_direct_queries (c b:int) :
+ hoare [T.AM.Direct(T.AForgeOracle(T.PS.Traced(CountedOracle(O)),T.FwdO(Hash,CountedOracle(O),Go))).main : S.Cnt.c<=c /\ arg.`2=b ==> S.Cnt.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ S.Cnt.c+1*f<=c+1*max 0 b).
++ exlim S.Cnt.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ S.Cnt.c<=before+1 /\ before+1*fuel<=c+1*max 0 b).
+  - call (aggregate_adversary_handler_queries O Go before); auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  auto => />; smt(proof_query_cost_positive).
+auto => />; smt(proof_query_cost_positive).
+qed.
+lemma aggregate_extractor_direct_queries (c b:int) :
+ hoare [T.XM.Direct(T.PS.Traced(CountedOracle(O))).main : S.Cnt.c<=c /\ arg.`2=b ==> S.Cnt.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ S.Cnt.c+1*f<=c+1*max 0 b).
++ exlim S.Cnt.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ S.Cnt.c<=before+1 /\ before+1*fuel<=c+1*max 0 b).
+  - call (traced_challenge_oracle_count O before); auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  auto => />; smt(proof_query_cost_positive).
+auto => />; smt(proof_query_cost_positive).
+qed.
+lemma aggregate_proof_direct_queries (c b:int) :
+ hoare [T.PM.Direct(T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(CountedOracle(O))),T.PS.Traced(CountedOracle(O)))).main : S.Cnt.c<=c /\ arg.`2=b ==> S.Cnt.c<=c+proof_query_cost*max 0 b].
+proof.
+proc; while (0<=f /\ S.Cnt.c+proof_query_cost*f<=c+proof_query_cost*max 0 b).
++ exlim S.Cnt.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ S.Cnt.c<=before+proof_query_cost /\ before+proof_query_cost*fuel<=c+proof_query_cost*max 0 b).
+  - call (aggregate_proof_handler_queries O before); auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  auto => />; smt(proof_query_cost_positive).
+auto => />; smt(proof_query_cost_positive).
+qed.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma aggregate_setup_queries (c:int) :
+ hoare [T.Extractor(T.PS.Traced(CountedOracle(O))).setup_plus : S.Cnt.c<=c ==> S.Cnt.c<=c+kernel_cap].
+proof.
+proc; wp; ecall (aggregate_extractor_direct_queries c (T.xbudget (T.XSetup p))).
+auto => />; smt(cap_nonnegative xbudget_cap).
+qed.
+lemma aggregate_extract_queries (c:int) :
+ hoare [T.Extractor(T.PS.Traced(CountedOracle(O))).extract : S.Cnt.c<=c ==> S.Cnt.c<=c+kernel_cap].
+proof.
+proc; wp; ecall (aggregate_extractor_direct_queries c (T.xbudget (T.XExtract t p x pi tr))).
+auto => />; smt(cap_nonnegative xbudget_cap).
+qed.
+lemma aggregate_weights_queries (c:int) :
+ hoare [T.Adversary(T.PS.Traced(CountedOracle(O)),T.FwdO(Hash,CountedOracle(O),Go)).setw :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+kernel_cap].
+proof.
+proc; wp; ecall (aggregate_weights_direct_queries c (T.abudget (T.ASetW p))).
+auto => />; smt(cap_nonnegative abudget_cap).
+qed.
+lemma aggregate_adversary_queries (c:int) :
+ hoare [T.Adversary(T.PS.Traced(CountedOracle(O)),T.FwdO(Hash,CountedOracle(O),Go)).forge :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+kernel_cap].
+proof.
+proc; wp; ecall (aggregate_adversary_direct_queries c (T.abudget (T.AForge T.Adversary.st))).
+auto => />; smt(cap_nonnegative abudget_cap).
+qed.
+lemma aggregate_verify_queries (c:int) :
+ hoare [T.MachinePS(T.RS(Schnorr,Hash,T.PS.Traced(CountedOracle(O))),T.PS.Traced(CountedOracle(O))).verify :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+proof_query_cost*kernel_cap].
+proof.
+proc; wp; ecall (aggregate_proof_direct_queries c (T.pbudget (T.PVerify p x pi))).
+auto => />; smt(cap_nonnegative pbudget_cap proof_query_cost_positive query_credit_monotone).
+qed.
+lemma aggregate_sim_queries (c:int) :
+ hoare [T.SimR(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary,CountedOracle(O),T.FwdO(Hash,CountedOracle(O),Go)).run :
+ S.Cnt.c<=c ==> S.Cnt.c<=c+aggregate_challenge_bound].
+proof.
+proc; seq 14 : (S.Cnt.c<=c+2*kernel_cap).
++ inline T.STMS.STMSO(T.STMSc(Schnorr,Hash,T.MachinePS),T.PS.Traced(CountedOracle(O))).setw.
+  wp; call (aggregate_weights_queries (c+kernel_cap)); wp; call (aggregate_setup_queries c); auto => />; smt().
+if; last by auto => />; rewrite /aggregate_challenge_bound; smt(cap_nonnegative proof_query_cost_positive).
+seq 1 : (S.Cnt.c<=c+3*kernel_cap).
++ call (aggregate_adversary_queries (c+2*kernel_cap)); auto => />; smt().
+sp; if; last by auto => />; rewrite /aggregate_challenge_bound; smt(cap_nonnegative proof_query_cost_positive).
+seq 1 : (S.Cnt.c<=c+(3+proof_query_cost)*kernel_cap).
++ call (aggregate_verify_queries (c+3*kernel_cap)); auto => />; smt().
+if; last by auto => />; rewrite /aggregate_challenge_bound; smt(cap_nonnegative).
+call (aggregate_extract_queries (c+(3+proof_query_cost)*kernel_cap)); auto => />;
+ rewrite /aggregate_challenge_bound; smt().
+qed.
+lemma aggregate_reduction_queries (c:int) :
+ hoare [SchnorrAggregate(CountedOracle(O),Go).run : S.Cnt.c<=c ==> S.Cnt.c<=c+aggregate_challenge_bound].
+proof.
+proc; seq 4 : (S.Cnt.c<=c+aggregate_challenge_bound).
++ call (aggregate_sim_queries c); conseq (_ : true ==> true); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma schnorr_aggregate_challenge_count :
+ hoare [S.AggWithAux(LiftAggregate(SchnorrAggregate),S.Cnt(O),Go).run :
+ S.Cnt.c=0 ==> S.Cnt.c<=aggregate_challenge_bound].
+proof.
+proc; inline LiftAggregate(SchnorrAggregate,S.WithAux(S.Cnt(O)),Go).run.
+wp; call (aggregate_reduction_queries 0).
+inline WithLottery(S.WithAux(S.Cnt(O))).init S.WithAux(S.Cnt(O)).init; auto => />; smt().
+qed.
+end section AggregateQueries.

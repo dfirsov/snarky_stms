@@ -1,0 +1,73 @@
+(* Original forging execution through the complete flat scheduler. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPhaseJoin.
+clone include SchnorrSTMSPhaseJoin.
+
+module SchedulerResumedForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume(T.URGo);
+    out <@ SchedulerStateForge.run();
+    return out;
+  }
+}.
+lemma resumed_body_decode :
+  equiv [SchedulerResumeBody.run ~ SchedulerResumedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    res{2}=(if T.is_forge (pending_output T.BlotScheduler.s{2}) then
+      T.forge_of (pending_output T.BlotScheduler.s{2}) else (witness,[],[]))].
+proof.
+proc; inline SchedulerStateBody.run SchedulerStateForge.run SchedulerStateLoop.run.
+wp; while (={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.
+lemma scheduled_forge_state :
+  equiv [ScheduledForge.run ~ SchedulerResumedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6].
+proof.
+transitivity SchedulerResumeBody.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6 /\
+    res{1}=(T.BlotScheduler.s{1}.`mb_output.`3.`1.`2,T.BlotScheduler.s{1}.`mb_output.`1,
+      T.slots (odflt [] T.BlotScheduler.s{1}.`mb_z)))
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    res{2}=(if T.is_forge (pending_output T.BlotScheduler.s{2}) then
+      T.forge_of (pending_output T.BlotScheduler.s{2}) else (witness,[],[]))).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; rewrite /pending_output; smt().
++ exact scheduled_forge_state_body.
+exact resumed_body_decode.
+qed.
+lemma machine_forge_state (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).forge ~ SchedulerResumedForge.run :
+    !T.GV.win{1} /\ T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+transitivity ScheduledForge.run
+  (!T.GV.win{1} /\ T.BlotScheduler.s{2}=base /\ base.`mb_pc=2 /\ T.Adversary.st{1}=base.`mb_as /\
+    ={glob T.UGO} /\ T.GV.p{1}=base.`mb_p /\ T.GV2.q{1}=base.`mb_q /\ T.GV.td{1}=base.`mb_td /\
+    T.signing_registry base T.STMS.STMSO.pp{1} T.STMS.STMSO.ws{1}
+      T.STMS.STMSO.nn{1} T.STMS.STMSO.ww{1} T.STMS.STMSO.vk{1}
+      T.STMS.STMSO.hon{1} T.STMS.STMSO.cor{1} T.STMS.STMSO.sgnd{1} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res,glob T.UGO} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+   ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (machine_forge_execution base h).
+conseq scheduled_forge_state => />; smt().
+qed.

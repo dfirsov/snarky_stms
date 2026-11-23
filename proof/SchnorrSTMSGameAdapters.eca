@@ -1,0 +1,68 @@
+(* Whole-game adapters exposing the eager prefetch boundary. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPrefetch.
+clone include SchnorrSTMSPrefetch.
+
+lemma scheduled_setup_coupled :
+  equiv [T.ScheduledSetup(Schnorr).setw ~ T.ScheduledSetup(Schnorr).setw :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2].
+proof.
+transitivity SchedulerStateSetup.run
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2)
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact scheduled_setup_state.
+symmetry; conseq scheduled_setup_state => />; smt().
+qed.
+module PrefetchBlot (RO:T.MS.Oracle) (O:T.UGOracles) = {
+  proc setw(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var w;
+    w <@ T.ScheduledSetup(Schnorr).setw(pms,pvc,k);
+    return w;
+  }
+  proc forge() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ SchedulerPrefetchForge.run();
+    return out;
+  }
+}.
+module EagerPhaseBlot (RO:T.MS.Oracle) (O:T.UGOracles) = {
+  proc setw = DrivePhaseSetup.run
+  proc forge = T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).forge
+}.
+lemma phases_ungrind_prefetch :
+  equiv [T.UnGrind(Schnorr,Hash,T.FO,PhaseBlot).main ~
+         T.UnGrind(Schnorr,Hash,T.FO,PrefetchBlot).main :
+    ={T.BlotScheduler.s} ==> ={res}].
+proof.
+proc; inline PhaseBlot(T.FO,T.UGO(Schnorr,T.FO)).setw PhaseBlot(T.FO,T.UGO(Schnorr,T.FO)).forge
+  PrefetchBlot(T.FO,T.UGO(Schnorr,T.FO)).setw PrefetchBlot(T.FO,T.UGO(Schnorr,T.FO)).forge.
+seq 18 18 : (={w,b,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2).
++ wp; call scheduled_setup_coupled.
+  inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen; auto.
+if; first by auto.
++ seq 5 5 : (={u,vks,sl,b,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+  - wp; call scheduled_forge_prefetch; auto.
+  sim.
++ auto.
+qed.
+lemma drive_ungrind_eager :
+  equiv [T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main ~
+         T.UnGrind(Schnorr,Hash,T.FO,EagerPhaseBlot).main :
+    ={glob T.Drive,T.BlotScheduler.s} ==> ={res}].
+proof.
+proc.
+seq 14 14 : (={w,b,T.Drive.s,T.Drive.w,T.Drive.ph,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call drive_setw_phase.
+  inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen; auto.
+if; first by auto.
++ seq 4 4 : (={u,vks,sl,b,T.Drive.s,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+  - call (_ : ={T.Drive.s,T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto.
+  sim.
++ auto.
+qed.

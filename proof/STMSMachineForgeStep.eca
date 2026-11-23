@@ -1,0 +1,268 @@
+(* A complete adversary transition, including a complete signing row. *)
+require import AllCore List FMap FSet Distr.
+require STMSMachineSigningFixed.
+clone include STMSMachineSigningFixed.
+
+op forge_outer_frame (s : blot_state) =
+  signing_outer_frame {| s with mb_am = witness; mb_vk = empty;
+    mb_hon = fset0; mb_cor = fset0 |}.
+
+module FStep (MC : MS.Scheme) (UO : UGOracles) = {
+  module S = BlotScheduler(OmR(FO),MC(FO))
+  proc run() : unit = {
+    var q, rw;
+    q <- AM.question S.s.`mb_am.`2;
+    match q with
+    | AQOracle rawq => { FTick(MC,UO).run(); }
+    | AQGen keyidx => { FTick(MC,UO).run(); }
+    | AQCorrupt keyidx => { FTick(MC,UO).run(); }
+    | AQSign i m vks => {
+        PS.Traced.tr <- S.s.`mb_trace;
+        rw <@ SigningRowRun(MC,FO,UO).sign(i,m,vks);
+        S.astep(ARSign rw);
+      }
+    end;
+  }
+}.
+
+module FLoop (UO : UGOracles) = {
+  proc run(snap : AM.snapshot) : AM.snapshot = {
+    while (AM.asking snap.`2 /\ 0 < snap.`3) {
+      snap <@ FQuery(UO).step(snap);
+    }
+    return snap;
+  }
+}.
+module FOrdinary (UO : UGOracles) = {
+  proc main(x : ain, budget : int) : (astate * aout) option = {
+    var p, snap;
+    p <$ AM.start x;
+    snap <@ FLoop(UO).run((p.`1,p.`2,max 0 budget));
+    return AM.result snap.`2;
+  }
+}.
+module FPhase (MC : MS.Scheme) (UO : UGOracles) = {
+  module S = BlotScheduler(OmR(FO),MC(FO))
+  proc loop() : AM.snapshot = {
+    while (AM.asking S.s.`mb_am.`2 /\ 0 < S.s.`mb_am.`3) {
+      FStep(MC,UO).run();
+    }
+    return S.s.`mb_am;
+  }
+  proc main(x : ain, budget : int) : (astate * aout) option = {
+    var p, snap;
+    p <$ AM.start x;
+    S.s <- {| S.s with mb_am = (p.`1,p.`2,max 0 budget) |};
+    snap <@ loop();
+    return AM.result snap.`2;
+  }
+}.
+
+section ForgeSigning.
+declare module MC <: MS.Scheme {-FO,-PS.Traced,-BlotScheduler,-STMS.STMSO}.
+declare module UF <: UGFamily {-FO,-PS.Traced,-BlotScheduler,-STMS.STMSO,-MC}.
+declare axiom lottery_not_ps (a:hin) : !ps_dom (HQ a).
+
+lemma forge_direct :
+  equiv [AM.Direct(AForgeOracle(PS.Traced(FO),FwdU(MachineHash,FO,UF(FO)))).main ~
+    FOrdinary(UF(FO)).main :
+    ={arg,FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr} ==>
+    ={res,FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr}].
+proof.
+proc; inline FLoop(UF(FO)).run; wp.
+while (={FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr} /\
+  (s{1},c{1},f{1})=snap0{2}).
++ rcondt{1} 2; first by move=> &m; call (_ : true); auto => />.
+  inline FQuery(UF(FO)).step.
+  wp; rnd; call (_ : ={FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr}); first by sim.
+  auto => />; smt().
+auto => />.
+qed.
+
+lemma forge_sign_step (base:blot_state) (h:rin -> rout) (idx:int) (msg0:msg) (keys:vk option list) :
+  equiv [FQuery(UF(FO)).step ~ FStep(MC,UF(FO)).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3 /\
+    AM.question base.`mb_am.`2 = AQSign idx msg0 keys /\ arg{1}=base.`mb_am /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h ==>
+    res{1}=BlotScheduler.s{2}.`mb_am /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+proc; inline AForgeOracle(PS.Traced(FO),FwdU(MachineHash,FO,UF(FO))).get.
+sp; match.
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ move=> q1 q2; conseq (_ : false ==> true); auto => />; smt().
++ move=> i1 i2; conseq (_ : false ==> true); auto => />; smt().
++ move=> i1 i2; conseq (_ : false ==> true); auto => />; smt().
++ move=> i1 m1 vs1 i2 m2 vs2.
+  seq 1 2 : (rw{1}=rw{2} /\ snap{1}=base.`mb_am /\
+    BlotScheduler.s{2}.`mb_pc=3 /\ signing_outer_frame BlotScheduler.s{2}=signing_outer_frame base /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h).
+  - call (signing_row_full_fixed MC UF lottery_not_ps base).
+    auto => />; smt().
+  inline BlotScheduler(OmR(FO),MC(FO)).astep.
+  auto => />; rewrite /forge_outer_frame /signing_outer_frame /sign_frame /signing_registry /=; smt().
+qed.
+lemma forge_nonsign_step (base:blot_state) (h:rin -> rout) :
+  equiv [FQuery(UF(FO)).step ~ FStep(MC,UF(FO)).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3 /\
+    !(exists i m vs, AM.question base.`mb_am.`2 = AQSign i m vs) /\ arg{1}=base.`mb_am /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    res{1}=BlotScheduler.s{2}.`mb_am /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+proc*; inline FStep(MC,UF(FO)).run; sp; match{2}.
++ ecall (forge_raw_tick MC UF base h rawq{2}).
+  auto => />; rewrite /forge_frame /forge_outer_frame /signing_outer_frame /sign_frame /=; smt().
++ ecall (forge_gen_tick MC UF base h keyidx{2}).
+  auto => />; rewrite /forge_frame /forge_outer_frame /signing_outer_frame /sign_frame /=; smt().
++ ecall (forge_corrupt_tick MC UF base h keyidx{2}).
+  auto => />; rewrite /forge_frame /forge_outer_frame /signing_outer_frame /sign_frame /=; smt().
++ conseq (_ : false ==> true); auto => />; smt().
+qed.
+lemma forge_step (base:blot_state) (h:rin -> rout) :
+  equiv [FQuery(UF(FO)).step ~ FStep(MC,UF(FO)).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3 /\
+    arg{1}=base.`mb_am /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    res{1}=BlotScheduler.s{2}.`mb_am /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+case (exists i m vs, AM.question base.`mb_am.`2 = AQSign i m vs) => hs.
++ move: hs => [i m vs hq].
+  conseq (forge_sign_step base h i m vs); auto => />; smt().
++ conseq (forge_nonsign_step base h); auto => />; smt().
+qed.
+lemma forge_phase_loop (base:blot_state) (h:rin -> rout) :
+  equiv [FLoop(UF(FO)).run ~ FPhase(MC,UF(FO)).loop :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    arg{1}=base.`mb_am /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    ={res} /\ res{2}=BlotScheduler.s{2}.`mb_am /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+proc.
+while (snap{1}=BlotScheduler.s{2}.`mb_am /\ BlotScheduler.s{2}.`mb_pc=3 /\
+  ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+  signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+    STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+    STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+  forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\
+  FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h).
++ exists* BlotScheduler.s{2}; elim* => current.
+  call (forge_step current h).
+  auto => />; smt().
+auto => />.
+qed.
+lemma forge_phase_main (base:blot_state) (h:rin -> rout) :
+  equiv [FOrdinary(UF(FO)).main ~ FPhase(MC,UF(FO)).main :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    ={arg} /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    ={res} /\ res{2}=AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+proc.
+seq 1 2 : (={p,budget} /\ base.`mb_pc=3 /\
+  BlotScheduler.s{2}={| base with mb_am=(p{2}.`1,p{2}.`2,max 0 budget{2}) |} /\
+  ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+  signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+    STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+    STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+  FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h).
++ auto => />.
+exists* BlotScheduler.s{2}; elim* => current.
+call (forge_phase_loop current h).
+auto => />; rewrite /signing_registry /forge_outer_frame /signing_outer_frame /sign_frame /=; smt().
+qed.
+lemma forge_phase_execution (base:blot_state) (h:rin -> rout) :
+  equiv [AM.Direct(AForgeOracle(PS.Traced(FO),FwdU(MachineHash,FO,UF(FO)))).main ~ FPhase(MC,UF(FO)).main :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    ={arg} /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    ={res} /\ res{2}=AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+transitivity FOrdinary(UF(FO)).main
+  (={arg,FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr} ==>
+   ={res,FO.h,glob UF,glob STMS.STMSO,PS.Traced.tr})
+  (   BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    ={arg} /\
+    ={glob UF} /\ PS.Traced.tr{1}=base.`mb_trace /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    ={res} /\ res{2}=AM.result BlotScheduler.s{2}.`mb_am.`2 /\
+    !(AM.asking BlotScheduler.s{2}.`mb_am.`2 /\ 0 < BlotScheduler.s{2}.`mb_am.`3) /\ BlotScheduler.s{2}.`mb_pc=3 /\
+    ={glob UF} /\ PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+    signing_registry BlotScheduler.s{2} STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} /\
+    forge_outer_frame BlotScheduler.s{2}=forge_outer_frame base /\ FO.h{1}=h /\ FO.h{2}=h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact forge_direct.
++ exact (forge_phase_main base h).
+qed.
+end section ForgeSigning.

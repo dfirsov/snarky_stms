@@ -1,0 +1,304 @@
+(* Extractor phases executed by the scheduler's actual control step. *)
+require import AllCore List Distr.
+require STMSMachineExecution.
+clone include STMSMachineExecution.
+
+op extraction_frame (s : blot_state) =
+  extractor_frame {| s with mb_z = None |}.
+
+op setup_frame (s : blot_state) =
+  extractor_frame {| s with mb_q = witness; mb_td = witness; mb_am = witness |}.
+
+module OrdinaryXSetup = {
+  proc run(p : rpp) : (ps_pp * td) * AM.snapshot = {
+    var qt, ai, ap;
+    qt <@ Extractor(PS.Traced(FO)).setup_plus(p);
+    ai <- ASetW (p, qt.`1);
+    ap <$ AM.start ai;
+    return (qt, (ap.`1, ap.`2, max 0 (abudget ai)));
+  }
+}.
+
+module XTick (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc run() : unit = {
+    var q, c, out, y;
+    q <- XM.question S.s.`mb_xm.`2;
+    c <- S.s.`mb_pc;
+    out <@ S.advance_step();
+    if (S.s.`mb_pc = c + 10) {
+      y <@ FO.get(q);
+      S.resume(URH (ofHR y));
+    }
+  }
+}.
+
+module XPhase (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc loop() : XM.snapshot = {
+    while (XM.asking S.s.`mb_xm.`2 /\ 0 < S.s.`mb_xm.`3) {
+      XTick(MA).run();
+    }
+    return S.s.`mb_xm;
+  }
+  proc main(x : xin, budget : int) : xout option = {
+    var p, snap;
+    p <$ XM.start x;
+    S.s <- {| S.s with mb_xm = (p.`1, p.`2, max 0 budget) |};
+    snap <@ loop();
+    return XM.result snap.`2;
+  }
+  proc extract() : share list option = {
+    var x, r, out;
+    x <- XExtract S.s.`mb_td S.s.`mb_q
+           (S.s.`mb_output.`2, S.s.`mb_output.`3)
+           S.s.`mb_output.`4 S.s.`mb_trace;
+    r <@ main(x, xbudget x);
+    out <@ S.advance_step();
+    return S.s.`mb_z;
+  }
+  proc setup() : (ps_pp * td) * AM.snapshot = {
+    var x, r, out;
+    x <- XSetup S.s.`mb_p;
+    r <@ main(x, xbudget x);
+    out <@ S.advance_step();
+    return ((S.s.`mb_q, S.s.`mb_td), S.s.`mb_am);
+  }
+}.
+
+section ExtractorPhase.
+declare module MC <: MS.Scheme {-FO, -PS.Traced, -BlotScheduler}.
+
+
+lemma extractor_tick :
+  equiv [RawAnswer(MC(FO)).run ~ XTick(MC(FO)).run :
+    ={BlotScheduler.s, FO.h} /\
+    (BlotScheduler.s{1}.`mb_pc = 0 \/ BlotScheduler.s{1}.`mb_pc = 5) /\
+    XM.asking BlotScheduler.s{1}.`mb_xm.`2 /\
+    0 < BlotScheduler.s{1}.`mb_xm.`3 /\
+    arg{1} = (XM.question BlotScheduler.s{1}.`mb_xm.`2,
+              BlotScheduler.s{1}.`mb_pc) ==>
+    ={BlotScheduler.s, FO.h}].
+proof.
+proc; inline BlotScheduler(OmR(FO), MC(FO)).advance_step.
+sp.
+rcondt{2} 1; first by auto => />.
+rcondt{2} 1; first by auto => />.
+sim (: ={BlotScheduler.s, FO.h}); auto => />.
+inline BlotScheduler(OmR(FO), MC(FO)).raw.
+sp; sim (: ={BlotScheduler.s, FO.h}); auto => />.
+qed.
+lemma query_extractor_tick (base : blot_state) (q : rin) (h : rin -> rout) :
+  equiv [XQuery.step ~ XTick(MC(FO)).run :
+    BlotScheduler.s{2} = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg{1} = (base.`mb_xm.`1, q, base.`mb_xm.`3) /\
+    q = XM.question base.`mb_xm.`2 /\
+    XM.asking base.`mb_xm.`2 /\ 0 < base.`mb_xm.`3 /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    res{1} = BlotScheduler.s{2}.`mb_xm /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+transitivity RawAnswer(MC(FO)).run
+  (BlotScheduler.s{2} = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg{1} = (base.`mb_xm.`1, q, base.`mb_xm.`3) /\
+    arg{2} = (q, base.`mb_pc) /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    res{1} = BlotScheduler.s{2}.`mb_xm /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h)
+  (={BlotScheduler.s, FO.h} /\
+    (BlotScheduler.s{1}.`mb_pc = 0 \/ BlotScheduler.s{1}.`mb_pc = 5) /\
+    XM.asking BlotScheduler.s{1}.`mb_xm.`2 /\
+    0 < BlotScheduler.s{1}.`mb_xm.`3 /\
+    arg{1} = (XM.question BlotScheduler.s{1}.`mb_xm.`2,
+              BlotScheduler.s{1}.`mb_pc) ==>
+    ={BlotScheduler.s, FO.h}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (query_extractor (MC(FO)) base q h).
++ exact extractor_tick.
+qed.
+
+lemma extractor_phase_loop (base : blot_state) (h : rin -> rout) :
+  equiv [XLoop.run ~ XPhase(MC(FO)).loop :
+    BlotScheduler.s{2} = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg{1} = base.`mb_xm /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_xm /\
+    !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+while (snap{1} = BlotScheduler.s{2}.`mb_xm /\
+  PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+  (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+  extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ exists* BlotScheduler.s{2}; elim* => current.
+  call (query_extractor_tick current (XM.question current.`mb_xm.`2) h).
+  auto => />; smt().
+auto => />.
+qed.
+lemma extractor_phase_scheduled (base : blot_state) (h : rin -> rout) :
+  equiv [XOrdinary.main ~ XPhase(MC(FO)).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = XM.result BlotScheduler.s{2}.`mb_xm.`2 /\
+    !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+seq 1 2 : (={p, budget} /\
+  BlotScheduler.s{2} = {| base with mb_xm = (p{2}.`1, p{2}.`2, max 0 budget{2}) |} /\
+  (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+  PS.Traced.tr{1} = base.`mb_trace /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ auto => />.
+exists* BlotScheduler.s{2}; elim* => current.
+call (extractor_phase_loop current h).
+auto => />; rewrite /extractor_frame /=; smt().
+qed.
+
+lemma extractor_phase_execution (base : blot_state) (h : rin -> rout) :
+  equiv [XM.Direct(PS.Traced(FO)).main ~ XPhase(MC(FO)).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = XM.result BlotScheduler.s{2}.`mb_xm.`2 /\
+    !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+transitivity XOrdinary.main
+  (={arg, FO.h, PS.Traced.tr} ==> ={res, FO.h, PS.Traced.tr})
+  (={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = XM.result BlotScheduler.s{2}.`mb_xm.`2 /\
+    !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />.
++ exact extractor_direct.
++ exact (extractor_phase_scheduled base h).
+qed.
+lemma extraction_phase (base : blot_state) (h : rin -> rout) :
+  equiv [Extractor(PS.Traced(FO)).extract ~ XPhase(MC(FO)).extract :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 5 /\ base.`mb_z = None /\
+    arg{1} = (base.`mb_td, base.`mb_q,
+      (base.`mb_output.`2, base.`mb_output.`3), base.`mb_output.`4, base.`mb_trace) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = BlotScheduler.s{2}.`mb_z /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 6 /\
+    extraction_frame BlotScheduler.s{2} = extraction_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; sp.
+seq 1 1 : (r{1} = XM.result BlotScheduler.s{2}.`mb_xm.`2 /\
+  !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+  BlotScheduler.s{2}.`mb_pc = 5 /\ BlotScheduler.s{2}.`mb_z = None /\
+  PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h).
++ call (extractor_phase_execution base h).
+  auto => />; rewrite /extractor_frame /=; smt().
+inline BlotScheduler(OmR(FO), MC(FO)).advance_step.
+sp.
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />; smt().
+sp.
+rcondf{2} 1; first by auto => />; smt().
+if; first by auto => />.
++ match; auto => />; rewrite /extraction_frame /extractor_frame /=; smt().
++ auto => />; rewrite /extraction_frame /extractor_frame /=; smt().
+qed.
+lemma setup_phase (base : blot_state) (h : rin -> rout) :
+  equiv [OrdinaryXSetup.run ~ XPhase(MC(FO)).setup :
+    BlotScheduler.s{2} = base /\ base.`mb_pc = 0 /\ arg{1} = base.`mb_p /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ res{2} = ((BlotScheduler.s{2}.`mb_q, BlotScheduler.s{2}.`mb_td), BlotScheduler.s{2}.`mb_am) /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = 1 /\
+    setup_frame BlotScheduler.s{2} = setup_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc; inline Extractor(PS.Traced(FO)).setup_plus; sp.
+seq 1 1 : (r{1} = XM.result BlotScheduler.s{2}.`mb_xm.`2 /\
+  !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0 < BlotScheduler.s{2}.`mb_xm.`3) /\
+  BlotScheduler.s{2}.`mb_pc = 0 /\ p{1} = base.`mb_p /\
+  PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h).
++ call (extractor_phase_execution base h).
+  auto => />; smt().
+inline BlotScheduler(OmR(FO), MC(FO)).advance_step.
+sp.
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />.
+sp.
+rcondt{2} 1; first by auto => />.
+sp.
+if; first by auto => />.
++ match; auto => />; rewrite /setup_frame /extractor_frame /=; smt().
++ auto => />; rewrite /setup_frame /extractor_frame /=; smt().
+qed.
+lemma extractor_yield (base : blot_state) (a : hin) :
+  phoare [BlotScheduler(OmR(FO), MC(FO)).advance_step :
+    BlotScheduler.s = base /\ (base.`mb_pc = 10 \/ base.`mb_pc = 15) /\
+    base.`mb_query = HQ a ==>
+    BlotScheduler.s = base /\ res = Some (UAsk (UQH a))] = 1%r.
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+auto => />; smt().
+qed.
+
+lemma extraction_output (base : blot_state) :
+  phoare [BlotScheduler(OmR(FO), MC(FO)).advance_step :
+    BlotScheduler.s = base /\ base.`mb_pc = 6 ==>
+    BlotScheduler.s = base /\
+    res = Some (UForge (base.`mb_output.`3.`1.`2, base.`mb_output.`1,
+                         slots (odflt [] base.`mb_z)))] = 1%r.
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+auto => />; smt().
+qed.
+end section ExtractorPhase.

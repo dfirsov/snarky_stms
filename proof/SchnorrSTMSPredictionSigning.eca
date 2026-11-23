@@ -1,0 +1,128 @@
+(* Signing-query accounting for the oracle-forwarding lottery prediction reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSPredictionKeys.
+clone include SchnorrSTMSPredictionKeys.
+section PredictionSigning.
+declare module O <: T.MS.Oracle {-T.UCore,-T.UOL,-T.UOP,-T.HPP,-T.BlotScheduler,-S.CntG}.
+declare module Go <: S.MS.GOracles {-T.UCore,-T.UOL,-T.UOP,-T.HPP,-T.BlotScheduler,-S.CntG}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma pred_scheduler_next_potential (base:T.blot_state) :
+ hoare [T.BlotScheduler(T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O))).next :
+   T.BlotScheduler.s=base /\ budget_state base ==>
+   budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
+   budget_potential T.BlotScheduler.s<=budget_potential base /\
+   (T.run_waiting base.`mb_pc => budget_potential T.BlotScheduler.s<budget_potential base)].
+proof.
+conseq (_ : T.BlotScheduler.s=base /\ budget_state base ==>
+ budget_state T.BlotScheduler.s /\ T.run_le base T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s res /\
+ (T.run_waiting base.`mb_pc => T.run_lt base T.BlotScheduler.s)).
++ smt(budget_potential_le budget_potential_lt cap_nonnegative).
+proc*; hoare split.
++ call (T.next_run (T.ALI(Schnorr,Hash,T.OmR(O))) (T.OmR(O)) base); auto.
+call (next_budget (T.OmR(O)) (T.ALI(Schnorr,Hash,T.OmR(O))) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
+qed.
+lemma pred_scheduler_advance_ready :
+ hoare [T.BlotScheduler(T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O))).advance : true ==>
+   T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; exlim T.BlotScheduler.s => base.
+call (T.advance_run (T.ALI(Schnorr,Hash,T.OmR(O))) (T.OmR(O)) base); auto.
+qed.
+lemma pred_scheduler_init_potential :
+ hoare [T.BlotScheduler(T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O))).init : true ==>
+   budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
+   budget_potential T.BlotScheduler.s<=7*budget_stride].
+proof.
+conseq (_ : true ==> budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res).
++ smt(budget_potential_bound cap_nonnegative).
+proc*; hoare split.
++ inline T.BlotScheduler(T.OmR(O),T.ALI(Schnorr,Hash,T.OmR(O))).init.
+  wp; call pred_scheduler_advance_ready; auto.
+call (init_budget (T.OmR(O)) (T.ALI(Schnorr,Hash,T.OmR(O))) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
+qed.
+
+lemma pred_reveal_count (c:int) :
+ hoare [T.UOP(T.ALI(Schnorr,Hash,T.OmR(O)),S.CntG(Go)).reveal : S.CntG.ns<=c ==> S.CntG.ns<=c+1].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if.
++ inline S.CntG(Go).sign; wp; call (_ : true); auto => />; smt().
++ wp; call (_ : true); auto => />; smt().
+qed.
+lemma pred_complete_signing (limit:int) :
+ hoare [PredCore(O,Go).complete :
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) ==>
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit].
+proof.
+proc; if; last by conseq (_ : true ==> true); auto.
+exlim T.BlotScheduler.s,S.CntG.ns => base c.
+wp; call (pred_scheduler_next_potential base); sp; match.
++ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (_ : true) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (_ : true) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (pred_reveal_count c) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
+qed.
+lemma pred_peek_signing (limit:int) :
+ hoare [PredCore(O,Go).peek :
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit ==>
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof.
+proc; seq 1 : (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\ (T.UCore.ph=0 => T.is_uask T.UCore.st)).
++ if; last by auto => />; smt().
+  if; last by auto => />; smt().
+  exlim T.BlotScheduler.s => base.
+  wp; call (pred_scheduler_next_potential base); auto => />; smt().
+seq 1 : (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)).
++ auto => />; smt().
+sp; if.
++ conseq (_ : true ==> true); auto.
+wp; if; last by auto.
+seq 3 : (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\ T.UCore.ph=2).
++ conseq (_ : true ==> true); auto.
+if; first by auto => />; smt().
+wp; call (_ : true); auto => />; smt().
+qed.
+lemma pred_next_signing (limit:int) :
+ hoare [PredCore(O,Go).next :
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) ==>
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof. proc; call (pred_peek_signing limit); call (pred_complete_signing limit); auto. qed.
+lemma pred_init_signing :
+ hoare [PredCore(O,Go).init2 : S.CntG.ns=0 ==>
+  budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=7*budget_stride /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof.
+proc; call (pred_peek_signing (7*budget_stride)); wp; call pred_scheduler_init_potential.
+conseq (_ : true ==> true); auto => />; smt().
+qed.
+lemma prediction_reduction_signing_count :
+ hoare [T.BPPOracle(Schnorr,Hash,T.BlotScheduler,O,S.CntG(Go)).run :
+  S.CntG.ns=0 ==> S.CntG.ns<=7*budget_stride].
+proof.
+proc; inline T.BPFOracle(Schnorr,Hash,T.BlotScheduler,O,S.CntG(Go)).run.
+wp; while (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  S.CntG.ns+budget_potential T.BlotScheduler.s<=7*budget_stride /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)).
++ call (pred_next_signing (7*budget_stride)); auto.
+call pred_init_signing; auto => />; smt(budget_potential_positive cap_nonnegative).
+qed.
+end section PredictionSigning.

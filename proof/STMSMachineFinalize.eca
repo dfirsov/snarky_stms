@@ -1,0 +1,186 @@
+(* Decode the adversary result and enter verification exactly once. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineForgeStep.
+clone include STMSMachineForgeStep.
+
+op forge_exit_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_as = witness; mb_output = witness;
+    mb_z = None; mb_pm = witness |}.
+
+module OrdinaryForgeExit = {
+  proc run(r : (astate * aout) option) : PM.snapshot option = {
+    var out, pi, pp, result;
+    Adversary.st <- (oget r).`1;
+    out <- ([], witness, witness, witness);
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights _ => { }
+      | AForgery f => { out <- f; }
+      end;
+    }
+    (GV.vks, GV.a, GV.m, GV.tau) <- out;
+    GV.cu <- STMS.STMSO.cor `|` STMS.substituted STMS.STMSO.vk GV.vks STMS.STMSO.nn
+      `|` STMS.signers STMS.STMSO.sgnd GV.m.`1 GV.vks;
+    result <- None;
+    if (size GV.vks = STMS.STMSO.nn /\
+        (STMS.stake STMS.STMSO.ws GV.cu)%r <= alpha * STMS.STMSO.ww%r /\
+        app_msp GV.m /\ acheck GV.p.`3 GV.vks STMS.STMSO.ws GV.a /\
+        STMS.STMSO.ww = GV.a.`3 /\ mdom GV.a GV.m) {
+      pi <- PVerify GV2.q (GV.a,GV.m) GV.tau;
+      pp <$ PM.start pi;
+      result <- Some (pp.`1,pp.`2,max 0 (pbudget pi));
+    }
+    return result;
+  }
+}.
+module ForgeExit (MC : MS.Scheme) = {
+  module S = BlotScheduler(OmR(FO),MC(FO))
+  proc run() : PM.snapshot option = {
+    var out;
+    out <@ S.advance_step();
+    return if S.s.`mb_pc = 4 then Some S.s.`mb_pm else None;
+  }
+}.
+
+section ForgeExitProof.
+declare module MC <: MS.Scheme {-FO,-PS.Traced,-BlotScheduler,-STMS.STMSO,-GV,-GV2,-Adversary}.
+lemma forge_exit (base : blot_state) :
+  equiv [OrdinaryForgeExit.run ~ ForgeExit(MC).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=3 /\
+    !(AM.asking base.`mb_am.`2 /\ 0 < base.`mb_am.`3) /\
+    arg{1}=AM.result base.`mb_am.`2 /\ GV.p{1}=base.`mb_p /\ GV2.q{1}=base.`mb_q /\
+    signing_registry base STMS.STMSO.pp{1} STMS.STMSO.ws{1}
+      STMS.STMSO.nn{1} STMS.STMSO.ww{1} STMS.STMSO.vk{1}
+      STMS.STMSO.hon{1} STMS.STMSO.cor{1} STMS.STMSO.sgnd{1} ==>
+    ={res} /\ res{2}=(if BlotScheduler.s{2}.`mb_pc=4 then Some BlotScheduler.s{2}.`mb_pm else None) /\
+    (BlotScheduler.s{2}.`mb_pc=4 \/ BlotScheduler.s{2}.`mb_pc=6) /\
+    (GV.vks,GV.a,GV.m,GV.tau){1}=BlotScheduler.s{2}.`mb_output /\
+    Adversary.st{1}=BlotScheduler.s{2}.`mb_as /\ BlotScheduler.s{2}.`mb_z=None /\
+    forge_exit_frame BlotScheduler.s{2}=forge_exit_frame base].
+proof.
+proc; inline BlotScheduler(OmR(FO),MC(FO)).advance_step; sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+rcondf{2} 1; first by auto => />; smt().
+sp.
+rcondf{2} 1; first by auto => />; smt().
+sp; if; first by auto => />; smt().
++ match; try by auto => />.
+  - move=> ws1 ws2; sp; if; auto => />; rewrite /signing_registry /forge_exit_frame /=; smt().
+  - move=> f1 f2; sp; if; auto => />; rewrite /signing_registry /forge_exit_frame /=; smt().
++ sp; if; auto => />; rewrite /signing_registry /forge_exit_frame /=; smt().
+qed.
+end section ForgeExitProof.
+
+op verification_exit_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_xm = witness |}.
+module OrdinaryVerifyExit = {
+  proc run(r : pout option) : XM.snapshot option = {
+    var xi, xp, result;
+    GV.win <- false;
+    if (r <> None) {
+      match oget r with
+      | PParameters _ => { }
+      | PProof _ => { }
+      | PAccept v => { GV.win <- v; }
+      end;
+    }
+    result <- None;
+    if (GV.win) {
+      xi <- XExtract GV.td GV2.q (GV.a,GV.m) GV.tau PS.Traced.tr;
+      xp <$ XM.start xi;
+      result <- Some (xp.`1,xp.`2,max 0 (xbudget xi));
+    }
+    return result;
+  }
+}.
+module VerifyExit (MC : MS.Scheme) = {
+  module S = BlotScheduler(OmR(FO),MC(FO))
+  proc run() : XM.snapshot option = {
+    var out;
+    out <@ S.advance_step();
+    return if S.s.`mb_pc=5 then Some S.s.`mb_xm else None;
+  }
+}.
+section VerifyExitProof.
+declare module MC <: MS.Scheme {-FO,-PS.Traced,-BlotScheduler,-STMS.STMSO,-GV,-GV2,-Adversary}.
+lemma verification_exit (base : blot_state) :
+  equiv [OrdinaryVerifyExit.run ~ VerifyExit(MC).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=4 /\
+    !(PM.asking base.`mb_pm.`2 /\ 0 < base.`mb_pm.`3) /\
+    arg{1}=PM.result base.`mb_pm.`2 /\ GV.td{1}=base.`mb_td /\ GV2.q{1}=base.`mb_q /\
+    (GV.a,GV.m,GV.tau){1}=(base.`mb_output.`2,base.`mb_output.`3,base.`mb_output.`4) /\
+    PS.Traced.tr{1}=base.`mb_trace ==>
+    ={res} /\ res{2}=(if BlotScheduler.s{2}.`mb_pc=5 then Some BlotScheduler.s{2}.`mb_xm else None) /\
+    (BlotScheduler.s{2}.`mb_pc=5 \/ BlotScheduler.s{2}.`mb_pc=6) /\
+    (GV.win{1} <=> BlotScheduler.s{2}.`mb_pc=5) /\
+    verification_exit_frame BlotScheduler.s{2}=verification_exit_frame base].
+proof.
+proc; inline BlotScheduler(OmR(FO),MC(FO)).advance_step.
+sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+rcondf{2} 1; first by auto => />; smt().
+sp; if; first by auto => />; smt().
++ match; try by auto => />.
+  - move=> p1 p2; sp; if; auto => />; rewrite /verification_exit_frame /=; smt().
+  - move=> p1 p2; sp; if; auto => />; rewrite /verification_exit_frame /=; smt().
+  - move=> b1 b2; sp; if; auto => />; rewrite /verification_exit_frame /=; smt().
++ sp; if; auto => />; rewrite /verification_exit_frame /=; smt().
+qed.
+end section VerifyExitProof.
+
+module OrdinaryExtractContinue = {
+  proc run(snap:XM.snapshot) : share list option = {
+    var r,out;
+    snap <@ XLoop.run(snap);
+    r <- XM.result snap.`2;
+    out <- None;
+    if (r<>None) {
+      match oget r with
+      | XParameters _ => { }
+      | XWitness v => { out <- v; }
+      end;
+    }
+    return out;
+  }
+}.
+module ExtractContinue (MC:MS.Scheme) = {
+  module B = BlotScheduler(OmR(FO),MC(FO))
+  proc run() : share list option = {
+    var snap,out;
+    snap <@ XPhase(MC(FO)).loop();
+    out <@ B.advance_step();
+    return B.s.`mb_z;
+  }
+}.
+section ExtractionContinuation.
+declare module MC <: MS.Scheme {-FO,-PS.Traced,-BlotScheduler}.
+lemma extraction_continue (base:blot_state) (h:rin -> rout) :
+  equiv [OrdinaryExtractContinue.run ~ ExtractContinue(MC).run :
+    BlotScheduler.s{2}=base /\ base.`mb_pc=5 /\ base.`mb_z=None /\ arg{1}=base.`mb_xm /\
+    PS.Traced.tr{1}=base.`mb_trace /\ FO.h{1}=h /\ FO.h{2}=h /\ typed_oracle h ==>
+    ={res} /\ res{2}=BlotScheduler.s{2}.`mb_z /\
+    PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\ BlotScheduler.s{2}.`mb_pc=6 /\
+    extraction_frame BlotScheduler.s{2}=extraction_frame base /\ FO.h{1}=h /\ FO.h{2}=h].
+proof.
+proc.
+seq 1 1 : (snap{1}=BlotScheduler.s{2}.`mb_xm /\
+  !(XM.asking BlotScheduler.s{2}.`mb_xm.`2 /\ 0<BlotScheduler.s{2}.`mb_xm.`3) /\
+  BlotScheduler.s{2}.`mb_pc=5 /\ BlotScheduler.s{2}.`mb_z=None /\
+  PS.Traced.tr{1}=BlotScheduler.s{2}.`mb_trace /\
+  extractor_frame BlotScheduler.s{2}=extractor_frame base /\ FO.h{1}=h /\ FO.h{2}=h).
++ call (extractor_phase_loop MC base h).
+  auto => />; rewrite /extractor_frame /=; smt().
+inline BlotScheduler(OmR(FO),MC(FO)).advance_step.
+sp.
+rcondt{2} 1; first by auto => />.
+rcondf{2} 1; first by auto => />; smt().
+sp.
+rcondf{2} 1; first by auto => />; smt().
+if; first by auto => />.
++ match; auto => />; rewrite /extraction_frame /extractor_frame /=; smt().
++ auto => />; rewrite /extraction_frame /extractor_frame /=; smt().
+qed.
+end section ExtractionContinuation.

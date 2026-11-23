@@ -1,0 +1,223 @@
+(* Flatten a relation-evaluation request across its scheduler boundaries. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSRelationLoop.
+clone include SchnorrSTMSRelationLoop.
+
+lemma evaluation_enter_progress (base:T.blot_state) :
+  hoare [EvaluationEnter.run : T.BlotScheduler.s=base ==>
+    T.BlotScheduler.s.`mb_pc=40 /\ T.BlotScheduler.s.`mb_pm=base.`mb_pm].
+proof. proc; auto. qed.
+lemma micro_evaluation_enter_progress (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    T.BlotScheduler.s.`mb_pc=40 /\ T.BlotScheduler.s.`mb_pm=base.`mb_pm].
+proof.
+have he : equiv [SchedulerMicro.run ~ EvaluationEnter.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{2}=(p,x,z) /\
+  T.BlotScheduler.s{1}.`mb_pc=4 /\ T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\
+  0<T.BlotScheduler.s{1}.`mb_pm.`3 /\
+  T.PM.question T.BlotScheduler.s{1}.`mb_pm.`2=T.PQEval p x z ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (evaluation_enter_micro p x z) => />; smt().
+conseq he (evaluation_enter_progress base) => />; smt().
+qed.
+lemma micro_evaluation_enter_coupled (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=40].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_evaluation_enter_progress base p x z) _.
++ by move=> &1 &2 />; smt().
+by sim.
+qed.
+lemma relation_start_progress (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).relation_start :
+    T.BlotScheduler.s=base ==>
+    T.BlotScheduler.s.`mb_pc=41 /\ T.BlotScheduler.s.`mb_pm=base.`mb_pm].
+proof.
+proc; wp; conseq (_ : true ==> true); auto.
+qed.
+lemma micro_relation_start_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=40 ==>
+    T.BlotScheduler.s.`mb_pc=41 /\ T.BlotScheduler.s.`mb_pm=base.`mb_pm].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).relation_start :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=40 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq relation_start_micro => />; smt().
+conseq he (relation_start_progress base) => />; smt().
+qed.
+lemma micro_relation_start_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=40 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_relation_start_progress base) _.
++ by move=> &1 &2 />; smt().
+by sim.
+qed.
+module EvaluationRequestIndex = {
+  proc run() : unit = {
+    SchedulerMicro.run(); SchedulerMicro.run();
+    RelationRowSlots.run();
+    SchedulerMicro.run(); SchedulerMicro.run();
+  }
+}.
+module EvaluationRequestFlat = {
+  proc run() : unit = {
+    SchedulerMicro.run(); SchedulerMicro.run();
+    RelationRowFlat.run();
+    SchedulerMicro.run(); SchedulerMicro.run();
+  }
+}.
+lemma evaluation_request_index (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [EvaluationRequestMicro.run ~ EvaluationRequestIndex.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=40).
++ call (micro_evaluation_enter_coupled base p x z); auto.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (micro_relation_start_coupled current); auto.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+inline{2} RelationRowSlots.run.
+while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (relation_micro_index_full current); auto.
+auto.
+qed.
+lemma evaluation_index_flat (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [EvaluationRequestIndex.run ~ EvaluationRequestFlat.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=40).
++ call (micro_evaluation_enter_coupled base p x z); auto.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (micro_relation_start_coupled current); auto.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+call relation_row_flat; auto.
+qed.
+
+lemma micro_relation_end_progress :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s.`mb_pc=41 /\
+    !(T.BlotScheduler.s.`mb_rb /\ T.BlotScheduler.s.`mb_ri<T.t) ==>
+    T.BlotScheduler.s.`mb_pc=43].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).relation_prepare :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq relation_prepare_micro => />; smt().
+conseq he relation_prepare_end => />; smt().
+qed.
+lemma micro_relation_end_coupled :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41 /\
+    !(T.BlotScheduler.s{1}.`mb_rb /\ T.BlotScheduler.s{1}.`mb_ri<T.t) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=43].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) micro_relation_end_progress _.
+by sim.
+qed.
+lemma evaluation_finish_progress (base:T.blot_state) :
+  hoare [EvaluationFinish.run : T.BlotScheduler.s=base ==>
+    T.BlotScheduler.s.`mb_pc=4 /\ T.BlotScheduler.s.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+proc; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+wp; rnd; wp; call (T.relation_finish_frame (Schnorr(T.FO)) (T.OmR(T.FO)) base); auto.
+qed.
+lemma micro_evaluation_finish_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=43 ==>
+    T.BlotScheduler.s.`mb_pc=4 /\ T.BlotScheduler.s.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+have he : equiv [SchedulerMicro.run ~ EvaluationFinish.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=43 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq evaluation_finish_micro => />; smt().
+conseq he (evaluation_finish_progress base) => />; smt().
+qed.
+lemma micro_evaluation_finish_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=43 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_evaluation_finish_progress base) _.
++ by move=> &1 &2 />; smt().
+by sim.
+qed.
+op relation_row_state (s:T.blot_state) =
+  (s.`mb_pc=41 \/ s.`mb_pc=42) /\
+  (s.`mb_pc=42 => s.`mb_rb /\ s.`mb_ri<T.t /\ T.is_uask (pending_output s)).
+lemma micro_relation_row_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ relation_row_state base /\
+    base.`mb_rb /\ base.`mb_ri<T.t ==>
+    relation_row_state T.BlotScheduler.s].
+proof.
+proc*; case (base.`mb_pc=41).
++ call (micro_relation_prepare_status base).
+  auto => />; rewrite /relation_row_state /relation_slot_status; smt().
+call (micro_relation_hash_status base).
+auto => />; rewrite /relation_row_state; smt().
+qed.
+lemma micro_relation_row_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    relation_row_state base /\ base.`mb_rb /\ base.`mb_ri<T.t ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ relation_row_state T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_relation_row_progress base) _.
+by sim.
+qed.
+module VerificationRequestLoop = {
+  proc run() : unit = {
+    SchedulerMicro.run();
+    while (T.BlotScheduler.s.`mb_pc<>4) { SchedulerMicro.run(); }
+  }
+}.
+lemma evaluation_flat_request_loop (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [EvaluationRequestFlat.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=40).
++ call (micro_evaluation_enter_coupled base p x z); auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; smt().
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (micro_relation_start_coupled current); auto.
+splitwhile{2} 1 : (T.BlotScheduler.s.`mb_rb /\ T.BlotScheduler.s.`mb_ri<T.t).
+inline{1} RelationRowFlat.run.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=41 /\
+  !(T.BlotScheduler.s{1}.`mb_rb /\ T.BlotScheduler.s{1}.`mb_ri<T.t)).
++ while (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ relation_row_state T.BlotScheduler.s{1}).
+  - exists* T.BlotScheduler.s{1}; elim* => current.
+    call (micro_relation_row_coupled current).
+    auto => />; rewrite /relation_row_state; smt().
+  auto => />; rewrite /relation_row_state; smt().
+unroll{2} 1; rcondt{2} 1; first by auto => />; smt().
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=43).
++ call micro_relation_end_coupled; auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; smt().
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  call (micro_evaluation_finish_coupled current); auto.
+rcondf{2} 1; auto.
+qed.

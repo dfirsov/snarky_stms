@@ -1,0 +1,48 @@
+(* STMS security composed with the concrete scheduler lottery theorem.
+   Component Schnorr bounds are substituted in the subsequent instantiation. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSLottery.
+clone include SchnorrSTMSLottery.
+
+section ComposedSecurity.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll s r : is_lossless (T.AM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+declare axiom lottery_encoding k z : T.hpar (T.hq k z)=Some(k,z).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+declare axiom lottery_distribution : T.phi_exp.
+
+declare axiom setup_plus_sim :
+  equiv [T.MachinePS(T.RS(Schnorr,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+    ={arg,T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash} ==>
+    res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash}].
+lemma schnorr_composed_security &m :
+  T.VC.perfectly_correct =>
+  7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+  Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]
+  <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+       T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+   + Pr[T.STMS.AvkCR(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,
+       T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+   + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+   + Pr[T.MS.AggUF(Schnorr,T.FO,T.BMS(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+   + sqrt(T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
+  + Pr[T.ProjCanon(Schnorr,T.BCan(Schnorr,Hash,T.BlotScheduler)).main() @ &m : res]
+  + (T.nN*T.qlot)%r * Pr[T.MS.ProjPred(Schnorr,T.FO,T.BPP(Schnorr,Hash,T.BlotScheduler)).main() @ &m : res]
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hpc hq hn.
+have hm := schnorr_modular_security keys_ll pstart_ll pstep_ll xstart_ll xstep_ll setup_plus_sim &m hpc.
+have hl := schnorr_lottery_security keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap lottery_encoding topic_domain lottery_distribution &m hq hn.
+smt().
+qed.
+end section ComposedSecurity.

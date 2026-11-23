@@ -1,0 +1,65 @@
+(* Instantiate the lottery theorem with proved execution and count premises. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSQueryBound.
+clone include SchnorrSTMSQueryBound.
+
+section ConcreteLottery.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll s r : is_lossless (T.AM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+declare axiom lottery_encoding k z : T.hpar (T.hq k z)=Some(k,z).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+declare axiom lottery_distribution : T.phi_exp.
+
+lemma schnorr_lottery_security &m :
+  7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res]
+ <= sqrt(T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
+  + Pr[T.ProjCanon(Schnorr,T.BCan(Schnorr,Hash,T.BlotScheduler)).main() @ &m : res]
+  + (T.nN*T.qlot)%r * Pr[T.MS.ProjPred(Schnorr,T.FO,T.BPP(Schnorr,Hash,T.BlotScheduler)).main() @ &m : res]
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hq hn.
+apply (T.lottery_ro_bounds Schnorr Hash T.BlotScheduler).
++ exact lottery_encoding.
++ move=> k x g; conseq (modular_hash_det k x g) => />; rewrite /T.eval_f /T.hval; smt().
++ conseq hash_gen_noH => />.
++ conseq schnorr_setup_noH => />.
++ conseq schnorr_gen_noH => />.
++ conseq schnorr_sig_noH => />.
++ conseq schnorr_check_noH => />.
++ conseq schnorr_ver_noH => />.
++ conseq schnorr_akey_noH => />.
++ conseq schnorr_asig_noH => />.
++ conseq schnorr_aver_noH => />.
++ exact schnorr_stateless.
++ exact hash_stateless.
++ exact modular_ver_det.
++ exact concrete_setup_valid.
++ move=> p; conseq (concrete_gen_valid p) => />.
++ move=> p s v x g; conseq (concrete_sig_projection p s x) => />.
++ move=> h p s v x hv hx; exact (concrete_projection_value h p s v x hv).
++ exact topic_domain.
++ exact (schnorr_sig_ll T.FO concrete_fo_ll).
++ exact (schnorr_setup_ll T.FO concrete_fo_ll).
++ exact (schnorr_gen_ll T.FO concrete_fo_ll).
++ exact (schnorr_ver_ll T.FO concrete_fo_ll).
++ exact (concrete_hash_gen_ll keys_ll T.FO concrete_fo_ll).
++ have := budget_stride_positive cap_nonnegative; smt().
++ smt(T.ge1_nmax).
++ exact (schnorr_driver_qlot_bound cap_nonnegative abudget_cap pbudget_cap xbudget_cap hq).
++ exact (schnorr_driver_nN_bound hn).
++ exact lottery_distribution.
++ move=> g; proc; auto.
++ exact (T.scheduler_rewindable T.OmO (T.ALI(Schnorr,Hash,T.OmO))).
++ exact (schnorr_machine_As_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+end section ConcreteLottery.

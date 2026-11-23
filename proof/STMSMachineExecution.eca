@@ -1,0 +1,223 @@
+(* Ordinary kernel execution versus the actual suspension/resumption helpers. *)
+require import AllCore List Distr DMap.
+require STMSMachineFixing.
+clone include STMSMachineFixing.
+
+op typed_oracle (h : rin -> rout) =
+  (forall a, h (HQ a) = HR (ofHR (h (HQ a)))) /\
+  (forall b, h (OQ b) = OR (ofOR (h (OQ b)))).
+
+lemma typed_oracle_dh h : h \in dh => typed_oracle h.
+proof. by rewrite dh_split => /supp_dmap [p [_ ->]]; rewrite /typed_oracle /combine /=. qed.
+
+op extractor_frame (s : blot_state) =
+  {| s with mb_pc = 0; mb_xm = witness; mb_query = witness; mb_trace = [] |}.
+
+module XResponse = {
+  proc step(st : xstate, q : rin, y : rout, fuel : int) : XM.snapshot = {
+    var p;
+    if (ps_dom q) { PS.Traced.tr <- PS.Traced.tr ++ [(q, y)]; }
+    p <$ XM.step st y;
+    return (p.`1, p.`2, fuel - 1);
+  }
+}.
+
+module XQuery = {
+  proc step(st : xstate, q : rin, fuel : int) : XM.snapshot = {
+    var y, p;
+    y <@ FO.get(q);
+    p <@ XResponse.step(st, q, y, fuel);
+    return p;
+  }
+}.
+
+module RawAnswer (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc run(q : rin, c : int) : unit = {
+    var y;
+    S.raw(q, c);
+    if (S.s.`mb_pc = c + 10) {
+      y <@ FO.get(q);
+      S.resume(URH (ofHR y));
+    }
+  }
+}.
+
+module XLoop = {
+  proc run(snap : XM.snapshot) : XM.snapshot = {
+    while (XM.asking snap.`2 /\ 0 < snap.`3) {
+      snap <@ XQuery.step(snap.`1, XM.question snap.`2, snap.`3);
+    }
+    return snap;
+  }
+}.
+
+module ScheduledXLoop (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc run() : XM.snapshot = {
+    while (XM.asking S.s.`mb_xm.`2 /\ 0 < S.s.`mb_xm.`3) {
+      RawAnswer(MA).run(XM.question S.s.`mb_xm.`2, S.s.`mb_pc);
+    }
+    return S.s.`mb_xm;
+  }
+}.
+
+module XOrdinary = {
+  proc main(x : xin, budget : int) : xout option = {
+    var p, snap;
+    p <$ XM.start x;
+    snap <@ XLoop.run((p.`1, p.`2, max 0 budget));
+    return XM.result snap.`2;
+  }
+}.
+
+module ScheduledX (MA : MSAlg) = {
+  module S = BlotScheduler(OmR(FO), MA)
+  proc main(x : xin, budget : int) : xout option = {
+    var p, snap;
+    p <$ XM.start x;
+    S.s <- {| S.s with mb_xm = (p.`1, p.`2, max 0 budget) |};
+    snap <@ ScheduledXLoop(MA).run();
+    return XM.result snap.`2;
+  }
+}.
+
+lemma extractor_direct :
+  equiv [XM.Direct(PS.Traced(FO)).main ~ XOrdinary.main :
+    ={arg, FO.h, PS.Traced.tr} ==> ={res, FO.h, PS.Traced.tr}].
+proof.
+proc; inline XLoop.run; wp.
+while (={FO.h, PS.Traced.tr} /\ (s{1}, c{1}, f{1}) = snap0{2}).
++ inline XQuery.step XResponse.step PS.Traced(FO).get FO.get.
+  rcondt{1} 6; first by auto => />.
+  auto => />.
+auto => />.
+qed.
+
+section ExtractorExecution.
+declare module MA <: MSAlg {-PS.Traced, -BlotScheduler}.
+
+lemma resume_extractor (base : blot_state) (v : int) :
+  equiv [XResponse.step ~ BlotScheduler(OmR(FO), MA).resume :
+    BlotScheduler.s{2} = base /\ (base.`mb_pc = 10 \/ base.`mb_pc = 15) /\
+    arg{1} = (base.`mb_xm.`1, base.`mb_query, HR v, base.`mb_xm.`3) /\
+    arg{2} = URH v /\ PS.Traced.tr{1} = base.`mb_trace ==>
+    res{1} = BlotScheduler.s{2}.`mb_xm /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc - 10 /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base].
+proof.
+proc; sp.
+rcondf{2} 1; first by auto => />; smt().
+rcondt{2} 1; first by auto => />; smt().
+rcondt{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MA).trace; auto => />; smt().
+inline BlotScheduler(OmR(FO), MA).trace BlotScheduler(OmR(FO), MA).xstep.
+auto => />; rewrite /extractor_frame /=; smt().
+qed.
+lemma query_extractor (base : blot_state) (q : rin) (h : rin -> rout) :
+  equiv [XQuery.step ~ RawAnswer(MA).run :
+    BlotScheduler.s{2} = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg{1} = (base.`mb_xm.`1, q, base.`mb_xm.`3) /\
+    arg{2} = (q, base.`mb_pc) /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    res{1} = BlotScheduler.s{2}.`mb_xm /\
+    PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+inline XResponse.step BlotScheduler(OmR(FO), MA).raw.
+sp 0 2; match{2}.
++
+  inline FO.get BlotScheduler(OmR(FO), MA).resume.
+  sp.
+  rcondt{2} 1; first by auto => />; smt().
+  sp.
+  rcondf{2} 1; first by auto => />; smt().
+  rcondt{2} 1; first by auto => />; smt().
+  rcondt{2} 3; first by move=> &m; inline BlotScheduler(OmR(FO), MA).trace; auto => />; smt().
+  inline BlotScheduler(OmR(FO), MA).trace BlotScheduler(OmR(FO), MA).xstep.
+  auto => />; rewrite /extractor_frame /typed_oracle /=; smt().
++
+  inline OmR(FO).get FO.get BlotScheduler(OmR(FO), MA).trace.
+  sp.
+  rcondt{2} 1; first by auto => />; smt().
+  rcondf{2} 2; first by move=> &m; inline BlotScheduler(OmR(FO), MA).xstep; auto => />; smt().
+  rcondf{2} 2; first by move=> &m; inline BlotScheduler(OmR(FO), MA).xstep; auto => />; smt().
+  rcondf{2} 2; first by move=> &m; inline BlotScheduler(OmR(FO), MA).xstep; auto => />; smt().
+  inline BlotScheduler(OmR(FO), MA).xstep.
+  auto => />; rewrite /extractor_frame /typed_oracle /=; smt().
+qed.
+lemma extractor_loop (base : blot_state) (h : rin -> rout) :
+  equiv [XLoop.run ~ ScheduledXLoop(MA).run :
+    BlotScheduler.s{2} = base /\ (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    arg{1} = base.`mb_xm /\ PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+while (snap{1} = BlotScheduler.s{2}.`mb_xm /\
+  PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+  BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+  (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+  extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ exists* BlotScheduler.s{2}; elim* => current.
+  call (query_extractor current (XM.question current.`mb_xm.`2) h).
+  auto => />; smt().
+auto => />.
+qed.
+lemma extractor_scheduled (base : blot_state) (h : rin -> rout) :
+  equiv [XOrdinary.main ~ ScheduledX(MA).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+proc.
+seq 1 2 : (={p, budget} /\
+  BlotScheduler.s{2} = {| base with mb_xm = (p{2}.`1, p{2}.`2, max 0 budget{2}) |} /\
+  (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+  PS.Traced.tr{1} = base.`mb_trace /\
+  FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h).
++ auto => />.
+exists* BlotScheduler.s{2}; elim* => current.
+call (extractor_loop current h).
+auto => />; rewrite /extractor_frame /=; smt().
+qed.
+
+lemma extractor_execution (base : blot_state) (h : rin -> rout) :
+  equiv [XM.Direct(PS.Traced(FO)).main ~ ScheduledX(MA).main :
+    ={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h].
+proof.
+transitivity XOrdinary.main
+  (={arg, FO.h, PS.Traced.tr} ==> ={res, FO.h, PS.Traced.tr})
+  (={arg} /\ BlotScheduler.s{2} = base /\
+    (base.`mb_pc = 0 \/ base.`mb_pc = 5) /\
+    PS.Traced.tr{1} = base.`mb_trace /\
+    FO.h{1} = h /\ FO.h{2} = h /\ typed_oracle h ==>
+    ={res} /\ PS.Traced.tr{1} = BlotScheduler.s{2}.`mb_trace /\
+    BlotScheduler.s{2}.`mb_pc = base.`mb_pc /\
+    extractor_frame BlotScheduler.s{2} = extractor_frame base /\
+    FO.h{1} = h /\ FO.h{2} = h).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />.
++ exact extractor_direct.
++ exact (extractor_scheduled base h).
+qed.
+end section ExtractorExecution.

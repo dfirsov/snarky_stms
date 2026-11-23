@@ -1,0 +1,58 @@
+(* Total versions of the core budget facts, from local losslessness. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSCoreBudget.
+clone include SchnorrSTMSCoreBudget.
+section CoreTermination.
+declare module AL <: T.FAlgI {-T.BlotScheduler,-T.UCore}.
+declare module O <: T.FOracle {-T.BlotScheduler,-T.UCore}.
+declare module HO <: T.HOr {-T.BlotScheduler,-T.UCore}.
+declare module UO <: T.UOr {-T.BlotScheduler,-T.UCore.ph,-T.UCore.st}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+declare axiom oracle_ll : islossless O.get.
+declare axiom setup_ll : islossless AL.setup.
+declare axiom akey_ll : islossless AL.akey.
+declare axiom asig_ll : islossless AL.asig.
+declare axiom aver_ll : islossless AL.aver.
+declare axiom ver_ll : islossless AL.ver.
+declare axiom hash_ll : islossless HO.h.
+declare axiom gen_ll : islossless UO.gen.
+declare axiom corrupt_ll : islossless UO.corrupt.
+declare axiom reveal_ll : islossless UO.reveal.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll s r : is_lossless (T.AM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom hgen_ll : islossless AL.hgen.
+declare axiom registry_init_ll : islossless UO.init.
+lemma core_next_budget_total (base:T.blot_state) (p:int) :
+ phoare [T.UCore(T.BlotScheduler,O,AL,HO,UO).next :
+ T.BlotScheduler.s=base /\ T.UCore.ph=p /\ budget_state base /\ T.driver_ready p base ==>
+ budget_state T.BlotScheduler.s /\
+ (T.is_ask res => T.driver_ready T.UCore.ph T.BlotScheduler.s /\
+  budget_potential T.BlotScheduler.s<budget_potential base)] = 1%r.
+proof.
+conseq (T.core_next_ll AL O HO UO oracle_ll setup_ll akey_ll asig_ll aver_ll ver_ll hash_ll
+ gen_ll corrupt_ll reveal_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll)
+ (core_next_potential AL O HO UO cap_nonnegative abudget_cap pbudget_cap xbudget_cap base p) => />; smt().
+qed.
+lemma core_init_ll : islossless T.UCore(T.BlotScheduler,O,AL,HO,UO).init2.
+proof.
+proc; call (T.core_peek_ll AL O HO UO oracle_ll setup_ll akey_ll asig_ll aver_ll ver_ll hash_ll
+ gen_ll corrupt_ll reveal_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+wp; call (T.scheduler_init_ll AL O oracle_ll setup_ll akey_ll asig_ll aver_ll keys_ll
+ astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+wp; call registry_init_ll; wp; call hgen_ll; auto.
+qed.
+lemma core_init_budget_total :
+ phoare [T.UCore(T.BlotScheduler,O,AL,HO,UO).init2 : true ==>
+ budget_state T.BlotScheduler.s /\ (T.is_ask res => T.driver_ready T.UCore.ph T.BlotScheduler.s)] = 1%r.
+proof.
+conseq core_init_ll (core_init_budget_ready AL O HO UO cap_nonnegative abudget_cap pbudget_cap xbudget_cap) => />; smt().
+qed.
+end section CoreTermination.

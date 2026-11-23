@@ -5,10 +5,46 @@ DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
         deps/rewinding/RewWithInit.ec proof/FixMath.ec
 SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
-       proof/STMSAvk.eca proof/STMSUF.eca proof/STMSCorr.eca \
+       proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
+       proof/STMSMachines.eca proof/STMSCorr.eca \
        proof/HashRandRO.eca proof/LotteryCount.ec proof/LotteryRO.eca \
-       proof/LotteryBounds.eca proof/SchnorrMS.eca proof/SchnorrROM.eca \
-       proof/Consistency.ec
+       proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
+       proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
+       proof/STMSMachineTermination.eca \
+       proof/STMSMachineScheduler.eca \
+       proof/STMSMachineRun.eca proof/STMSMachineDriver.eca \
+       proof/STMSMachineFixing.eca proof/STMSMachineExecution.eca \
+       proof/STMSMachineExtractor.eca \
+       proof/STMSMachineWeights.eca proof/STMSMachineSetup.eca proof/STMSMachineForge.eca \
+       proof/STMSMachineSigningFixed.eca proof/STMSMachineForgeStep.eca \
+       proof/STMSMachineFinalize.eca \
+       proof/SchnorrMS.eca proof/SchnorrROM.eca \
+       proof/SchnorrCanon.eca \
+       proof/SchnorrOracle.eca proof/SchnorrProduct.eca \
+       proof/SchnorrSTMS.eca proof/SchnorrSTMSGames.eca proof/SchnorrSTMSTermination.eca \
+       proof/SchnorrSTMSVerify.eca proof/SchnorrSTMSCompose.eca \
+       proof/SchnorrSTMSUnGrind.eca proof/SchnorrSTMSBatch.eca proof/SchnorrSTMSFlat.eca \
+       proof/SchnorrSTMSRotation.eca proof/SchnorrSTMSMicro.eca proof/SchnorrSTMSMicroSign.eca \
+       proof/SchnorrSTMSMicroForge.eca proof/SchnorrSTMSMicroRelation.eca proof/SchnorrSTMSMicroVerify.eca \
+       proof/SchnorrSTMSMicroExtract.eca proof/SchnorrSTMSMicroCompose.eca proof/SchnorrSTMSStateLoop.eca \
+       proof/SchnorrSTMSMicroProgress.eca proof/SchnorrSTMSSigningLoop.eca proof/SchnorrSTMSSigningRequestLoop.eca \
+       proof/SchnorrSTMSForgeLoop.eca proof/SchnorrSTMSRelationLoop.eca proof/SchnorrSTMSRelationRequestLoop.eca \
+       proof/SchnorrSTMSVerificationRequestLoop.eca proof/SchnorrSTMSVerificationLoop.eca proof/SchnorrSTMSExtractorLoop.eca \
+       proof/SchnorrSTMSPhaseExit.eca proof/SchnorrSTMSPhaseState.eca proof/SchnorrSTMSPhaseJoin.eca \
+       proof/SchnorrSTMSStateForge.eca proof/SchnorrSTMSSetupLoops.eca proof/SchnorrSTMSWeightsLoop.eca \
+       proof/SchnorrSTMSSetupState.eca proof/SchnorrSTMSSetupJoin.eca proof/SchnorrSTMSSetupSafety.eca \
+       proof/SchnorrSTMSDriveRotation.eca proof/SchnorrSTMSDriveSetup.eca proof/SchnorrSTMSSetupBatches.eca \
+       proof/SchnorrSTMSDriveModel.eca proof/SchnorrSTMSPrefetch.eca proof/SchnorrSTMSGameAdapters.eca \
+       proof/SchnorrSTMSEagerBoundary.eca proof/SchnorrSTMSExecution.eca proof/SchnorrSTMSModular.eca \
+       proof/SchnorrSTMSRegistryBound.eca proof/SchnorrSTMSBudget.eca proof/SchnorrSTMSQueryBound.eca \
+       proof/SchnorrSTMSLottery.eca proof/SchnorrSTMSComposed.eca proof/SchnorrSTMSCanonicalSize.eca \
+       proof/SchnorrSTMSPredictionKeys.eca proof/SchnorrSTMSPredictionSigning.eca proof/SchnorrSTMSComponentCounts.eca \
+       proof/SchnorrSTMSCoreBudget.eca proof/SchnorrSTMSCoreTermination.eca proof/SchnorrSTMSAggregateCounts.eca \
+       proof/SchnorrSTMSChallengePrimitives.eca proof/SchnorrSTMSRelationSize.eca proof/SchnorrSTMSStrictSteps.eca \
+       proof/SchnorrSTMSSchedulerQueries.eca proof/SchnorrSTMSSchedulerCredit.eca proof/SchnorrSTMSCanonicalQueries.eca \
+       proof/SchnorrSTMSAggregateQueryPrimitives.eca proof/SchnorrSTMSAggregateQueries.eca proof/SchnorrSTMSPredictionQueries.eca \
+       proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
+       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/Consistency.ec
 
 .PHONY: check
 check:

@@ -1,0 +1,176 @@
+(* Losslessness of the exact aggregate reduction from local kernels and supplied oracles. *)
+require import AllCore List FSet FMap Distr DInterval.
+require SchnorrSTMSPredictionQueries.
+clone include SchnorrSTMSPredictionQueries.
+module RuntimeOracle (O:S.MS.Oracle) = WithLottery(S.WithAux(O)).
+lemma runtime_lottery_distribution_ll : is_lossless T.dH.
+proof.
+rewrite /T.dH; apply T.HFE.MUniFinFun.dfun_ll => x.
+rewrite /T.dHout; apply dinter_ll; smt(T.M_ge2).
+qed.
+section AMDirectTermination.
+declare module R <: T.AM.Oracle.
+declare axiom start_ll x : is_lossless (T.AM.start x).
+declare axiom step_ll st a : is_lossless (T.AM.step st a).
+declare axiom oracle_ll : islossless R.get.
+lemma am_direct_ll : islossless T.AM.Direct(R).main.
+proof.
+proc; while (0<=f) (if T.AM.asking c then f+1 else 0).
++ move=> z; seq 1 : (0<=f /\ T.AM.asking c /\ f+1=z) 1%r 1%r 0%r 0%r => //.
+  - call oracle_ll; auto => />; smt().
+  - if; auto => />; smt(step_ll).
+  hoare; call (_ : true); auto => />; smt().
+auto => />; smt(start_ll).
+qed.
+end section AMDirectTermination.
+section PMDirectTermination.
+declare module R <: T.PM.Oracle.
+declare axiom start_ll x : is_lossless (T.PM.start x).
+declare axiom step_ll st a : is_lossless (T.PM.step st a).
+declare axiom oracle_ll : islossless R.get.
+lemma pm_direct_ll : islossless T.PM.Direct(R).main.
+proof.
+proc; while (0<=f) (if T.PM.asking c then f+1 else 0).
++ move=> z; seq 1 : (0<=f /\ T.PM.asking c /\ f+1=z) 1%r 1%r 0%r 0%r => //.
+  - call oracle_ll; auto => />; smt().
+  - if; auto => />; smt(step_ll).
+  hoare; call (_ : true); auto => />; smt().
+auto => />; smt(start_ll).
+qed.
+end section PMDirectTermination.
+section XMDirectTermination.
+declare module R <: T.XM.Oracle.
+declare axiom start_ll x : is_lossless (T.XM.start x).
+declare axiom step_ll st a : is_lossless (T.XM.step st a).
+declare axiom oracle_ll : islossless R.get.
+lemma xm_direct_ll : islossless T.XM.Direct(R).main.
+proof.
+proc; while (0<=f) (if T.XM.asking c then f+1 else 0).
++ move=> z; seq 1 : (0<=f /\ T.XM.asking c /\ f+1=z) 1%r 1%r 0%r 0%r => //.
+  - call oracle_ll; auto => />; smt().
+  - if; auto => />; smt(step_ll).
+  hoare; call (_ : true); auto => />; smt().
+auto => />; smt(start_ll).
+qed.
+end section XMDirectTermination.
+section AggregateTermination.
+declare module O <: S.MS.Oracle.
+declare module Go <: S.MS.GOracles.
+declare axiom oracle_ll : islossless O.get.
+declare axiom gen_ll : islossless Go.gen.
+declare axiom corrupt_ll : islossless Go.corrupt.
+declare axiom sign_ll : islossless Go.sign.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll st a : is_lossless (T.AM.step st a).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll st a : is_lossless (T.PM.step st a).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll st a : is_lossless (T.XM.step st a).
+lemma runtime_oracle_ll : islossless RuntimeOracle(O).get.
+proof.
+proc; sp; match; first by auto.
+inline S.WithAux(O).get; sp; match; last by auto.
+wp; call oracle_ll; auto.
+qed.
+lemma runtime_traced_ll : islossless T.PS.Traced(RuntimeOracle(O)).get.
+proof. proc; wp; call runtime_oracle_ll; auto. qed.
+lemma aggregate_slot_ll : islossless T.SigF(Hash,RuntimeOracle(O),Go).sig.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : true => //; first by call sign_ll; auto.
+sp; if; last by auto.
+seq 1 : true => //; first by call (concrete_hash_eval_ll keys_ll (T.PS.Traced(RuntimeOracle(O))) runtime_traced_ll); auto.
+if; last by auto.
+sp; if; last by auto.
+wp; call sign_ll; auto.
+qed.
+lemma aggregate_row_ll : islossless T.FwdO(Hash,RuntimeOracle(O),Go).sign.
+proof.
+proc; sp; if; last by auto.
+wp; while true (T.n-j+1).
++ move=> z; wp; call aggregate_slot_ll; auto => />; smt().
+auto => />; smt().
+qed.
+lemma aggregate_gen_ll : islossless T.FwdO(Hash,RuntimeOracle(O),Go).gen.
+proof.
+proc; sp; if; last by auto.
+if; [wp; call gen_ll | ]; auto.
+qed.
+lemma aggregate_corrupt_ll : islossless T.FwdO(Hash,RuntimeOracle(O),Go).corrupt.
+proof. proc; sp; if; [wp; call corrupt_ll | ]; auto. qed.
+lemma aggregate_aweights_ll : islossless T.ASetWOracle(T.PS.Traced(RuntimeOracle(O))).get.
+proof. proc; sp; match; auto; call runtime_traced_ll; auto. qed.
+lemma aggregate_aforge_ll :
+ islossless T.AForgeOracle(T.PS.Traced(RuntimeOracle(O)),T.FwdO(Hash,RuntimeOracle(O),Go)).get.
+proof.
+proc; sp; match; wp.
++ call runtime_traced_ll; auto.
++ call aggregate_gen_ll; auto.
++ call aggregate_corrupt_ll; auto.
+call aggregate_row_ll; auto.
+qed.
+lemma aggregate_phandler_ll :
+ islossless T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(RuntimeOracle(O))),T.PS.Traced(RuntimeOracle(O))).get.
+proof.
+proc; sp; match; wp.
++ call runtime_traced_ll; auto.
++ call (concrete_relation_setup_ll keys_ll (T.PS.Traced(RuntimeOracle(O))) runtime_traced_ll); auto.
+call (concrete_relation_eval_ll keys_ll (T.PS.Traced(RuntimeOracle(O))) runtime_traced_ll); auto.
+qed.
+lemma aggregate_setup_ll : islossless T.Extractor(T.PS.Traced(RuntimeOracle(O))).setup_plus.
+proof.
+have hl := xm_direct_ll (T.PS.Traced(RuntimeOracle(O))) xstart_ll xstep_ll runtime_traced_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_extract_ll : islossless T.Extractor(T.PS.Traced(RuntimeOracle(O))).extract.
+proof.
+have hl := xm_direct_ll (T.PS.Traced(RuntimeOracle(O))) xstart_ll xstep_ll runtime_traced_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_setw_ll : islossless T.Adversary(T.PS.Traced(RuntimeOracle(O)),T.FwdO(Hash,RuntimeOracle(O),Go)).setw.
+proof.
+have hl := am_direct_ll (T.ASetWOracle(T.PS.Traced(RuntimeOracle(O)))) astart_ll astep_ll aggregate_aweights_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_forge_ll : islossless T.Adversary(T.PS.Traced(RuntimeOracle(O)),T.FwdO(Hash,RuntimeOracle(O),Go)).forge.
+proof.
+have hl := am_direct_ll (T.AForgeOracle(T.PS.Traced(RuntimeOracle(O)),T.FwdO(Hash,RuntimeOracle(O),Go))) astart_ll astep_ll aggregate_aforge_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_verify_ll : islossless T.MachinePS(T.RS(Schnorr,Hash,T.PS.Traced(RuntimeOracle(O))),T.PS.Traced(RuntimeOracle(O))).verify.
+proof.
+have hl := pm_direct_ll (T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(RuntimeOracle(O))),T.PS.Traced(RuntimeOracle(O)))) pstart_ll pstep_ll aggregate_phandler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_sim_ll :
+ islossless T.SimR(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary,RuntimeOracle(O),T.FwdO(Hash,RuntimeOracle(O),Go)).run.
+proof.
+proc; seq 14 : true => //.
++ inline T.STMS.STMSO(T.STMSc(Schnorr,Hash,T.MachinePS),T.PS.Traced(RuntimeOracle(O))).setw.
+  wp; call aggregate_setw_ll; wp; call aggregate_setup_ll; auto.
+if; last by auto.
+seq 1 : true => //; first by call aggregate_forge_ll.
+sp; if; last by auto.
+seq 1 : true => //; first by call aggregate_verify_ll.
+if; [call aggregate_extract_ll | ]; auto.
+qed.
+lemma aggregate_reduction_ll : islossless SchnorrAggregate(RuntimeOracle(O),Go).run.
+proof.
+proc; call (schnorr_asig_ll (RuntimeOracle(O)) runtime_oracle_ll); wp; call aggregate_sim_ll.
+wp; call (concrete_hash_gen_ll keys_ll (T.PS.Traced(RuntimeOracle(O))) runtime_traced_ll).
+inline T.PS.Traced(RuntimeOracle(O)).init; auto => />; smt(T.VC.dsetup_ll).
+qed.
+lemma schnorr_aggregate_adapter_ll : islossless S.AggWithAux(LiftAggregate(SchnorrAggregate),O,Go).run.
+proof.
+proc; inline LiftAggregate(SchnorrAggregate,S.WithAux(O),Go).run.
+wp; call aggregate_reduction_ll.
+inline WithLottery(S.WithAux(O)).init S.WithAux(O).init; auto => />; smt(runtime_lottery_distribution_ll S.dAux_ll).
+qed.
+end section AggregateTermination.

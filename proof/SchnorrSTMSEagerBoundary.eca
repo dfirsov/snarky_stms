@@ -1,0 +1,56 @@
+(* Commute the scheduler's eager prefetch with registry weight installation. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGameAdapters.
+clone include SchnorrSTMSGameAdapters.
+
+module PrefetchWeights = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc before(w:int list) : T.ustep = {
+    var out;
+    out <@ B.next(T.URGo);
+    T.UGO.ws <- w; T.UGO.nn <- size w; T.UGO.ww <- T.wtotal w;
+    return out;
+  }
+  proc after(w:int list) : T.ustep = {
+    var out;
+    T.UGO.ws <- w; T.UGO.nn <- size w; T.UGO.ww <- T.wtotal w;
+    out <@ B.next(T.URGo);
+    return out;
+  }
+}.
+lemma prefetch_weights_commute :
+  equiv [PrefetchWeights.before ~ PrefetchWeights.after :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; swap{1} 1 3; sim. qed.
+
+lemma eager_ungrind_prefetch :
+  equiv [T.UnGrind(Schnorr,Hash,T.FO,EagerPhaseBlot).main ~
+         T.UnGrind(Schnorr,Hash,T.FO,PrefetchBlot).main :
+    ={T.BlotScheduler.s} ==> ={res}].
+proof.
+proc; inline DrivePhaseSetup.run
+  PrefetchBlot(T.FO,T.UGO(Schnorr,T.FO)).setw PrefetchBlot(T.FO,T.UGO(Schnorr,T.FO)).forge.
+seq 17 17 : (={w0,b,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2).
++ call scheduled_setup_coupled.
+  inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen; auto.
+inline{1} T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr.
+sp; rcondt{1} 1; first by auto.
+if{1}.
++ rcondt{2} 1; first by auto => />.
+  sp.
+  rcondt{1} 3; first by move=> &m; wp; call (_ : true); auto => />.
+  swap{1} 1 4.
+  inline{2} SchedulerPrefetchForge.run SchedulerPrefetchedForge.run.
+  sp.
+  inline{1} T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).next; sp.
+  seq 3 2 : (={b,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.Drive.s{1}=pending_output T.BlotScheduler.s{1}).
+  - wp; call advance_coupled_output.
+    call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+    auto => />; smt().
+  seq 1 4 : (={u,vks,sl,b,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
+  - wp; call drive_forge_batched; auto.
+  sim.
++ sp; rcondf{1} 1; first by auto => />; rewrite /T.wtotal.
+  rcondf{2} 1; auto => />.
+qed.

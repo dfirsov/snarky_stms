@@ -1,0 +1,58 @@
+(* Derive the driven game's registry-size premise from checked weight validation. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSModular.
+clone include SchnorrSTMSModular.
+
+lemma machine_setw_size :
+  hoare [T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).setw : true ==> size res<=T.nmax].
+proof.
+proc; inline T.STMS.STMSO(T.STMSc(Schnorr,Hash,T.MachinePS),T.PS.Traced(T.FO)).setw.
+wp; conseq (_ : true ==> true); auto => />; smt(T.ge1_nmax).
+qed.
+lemma scheduled_setw_bound (p:T.rpp) (h:T.rin -> T.rout) :
+  hoare [T.ScheduledSetup(Schnorr).setw : arg=(p.`1,p.`3,p.`2) /\ T.FO.h=h /\ T.typed_oracle h ==>
+    size res<=T.nmax /\ T.FO.h=h].
+proof.
+have he : equiv [T.ScheduledSetup(Schnorr).setw ~ T.MachineBlot(Schnorr,Hash,T.FO,T.UGO(Schnorr,T.FO)).setw :
+  ={arg} /\ arg{1}=(p.`1,p.`3,p.`2) /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+  ={res} /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
++ symmetry; conseq (schnorr_machine_setup (T.UGO(Schnorr,T.FO)) p h) => />; smt().
+conseq he machine_setw_size => />; smt().
+qed.
+lemma scheduled_setw_size :
+  hoare [T.ScheduledSetup(Schnorr).setw : T.typed_oracle T.FO.h ==>
+    size res<=T.nmax /\ T.typed_oracle T.FO.h].
+proof.
+proc*; exlim (pms,k,pvc),T.FO.h => p h.
+call (scheduled_setw_bound p h); auto.
+qed.
+lemma drive_phase_setw_size :
+  hoare [DrivePhaseSetup.run : T.typed_oracle T.FO.h ==> size res<=T.nmax].
+proof.
+proc; inline T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr.
+seq 1 : (size w<=T.nmax).
++ call scheduled_setw_size; auto.
+sp; rcondt 1; first by auto.
+if; [wp; call (_ : true) | ]; auto => />; smt(T.ge1_nmax).
+qed.
+lemma drive_setw_size :
+  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw :
+    T.typed_oracle T.FO.h ==> size res<=T.nmax].
+proof. conseq drive_setw_phase drive_phase_setw_size => />; smt(). qed.
+lemma schnorr_driver_registry_bound :
+  hoare [T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main : true ==>
+    T.UGO.nn<=T.nmax].
+proof.
+proc; seq 14 : (size w<=T.nmax /\ T.UGO.nn=0).
++ call drive_setw_size.
+  inline T.FO.init Schnorr(T.FO).setup Hash(T.FO).gen.
+  auto => />; smt(T.typed_oracle_dh).
+if; last by auto => />; smt(T.ge1_nmax).
+seq 3 : (T.UGO.nn<=T.nmax); first by auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma schnorr_driver_nN_bound :
+  T.nmax<=T.nN =>
+  hoare [T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main : true ==>
+    T.UGO.nn<=T.nN].
+proof. move=> hn; conseq schnorr_driver_registry_bound => />; smt(). qed.

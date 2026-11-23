@@ -1,0 +1,191 @@
+(* Every verifier request is a scheduler loop ending at the verifier kernel. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSRelationRequestLoop.
+clone include SchnorrSTMSRelationRequestLoop.
+
+lemma evaluation_request_flat (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [EvaluationRequestMicro.run ~ EvaluationRequestFlat.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity EvaluationRequestIndex.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (evaluation_request_index base p x z).
+exact (evaluation_index_flat base p x z).
+qed.
+lemma evaluation_micro_request_loop (base:T.blot_state) (p:T.rpp) (x:T.avk*T.msg) (z:T.share list) :
+  equiv [EvaluationRequestMicro.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity EvaluationRequestFlat.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\
+    T.PM.question base.`mb_pm.`2=T.PQEval p x z ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (evaluation_request_flat base p x z).
+exact (evaluation_flat_request_loop base p x z).
+qed.
+
+op verification_raw_status (base s:T.blot_state) =
+  (s.`mb_pc=4 /\ s.`mb_pm.`3=base.`mb_pm.`3-1) \/
+  (s.`mb_pc=14 /\ s.`mb_pm.`3=base.`mb_pm.`3 /\ T.is_uask (pending_output s)).
+lemma verification_raw_full (base:T.blot_state) :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).raw :
+    T.BlotScheduler.s=base /\ base.`mb_pc=4 /\ arg.`2=4 ==>
+    verification_raw_status base T.BlotScheduler.s].
+proof.
+proc; match.
++ auto => />; rewrite /verification_raw_status /pending_output /hash_pending_output /=; smt().
++ seq 1 : (T.BlotScheduler.s=base /\ base.`mb_pc=4 /\ pc=4).
+  - call (_ : true); auto.
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace; sp.
+  rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  auto => />; rewrite /verification_raw_status; smt().
+qed.
+lemma micro_verification_raw_progress (base:T.blot_state) (q:T.rin) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQOracle q ==>
+    verification_raw_status base T.BlotScheduler.s].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).raw :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ arg{2}=(q,4) /\
+  T.BlotScheduler.s{1}.`mb_pc=4 /\ T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\
+  0<T.BlotScheduler.s{1}.`mb_pm.`3 /\ T.PM.question T.BlotScheduler.s{1}.`mb_pm.`2=T.PQOracle q ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (verification_raw_start_micro q) => />; smt().
+conseq he (verification_raw_full base) => />; smt().
+qed.
+lemma micro_verification_pending_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=14 /\ T.is_uask (pending_output base) ==>
+    T.BlotScheduler.s.`mb_pc=4 /\ T.BlotScheduler.s.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+proc; seq 1 : (T.BlotScheduler.s=base /\ base.`mb_pc=14 /\
+  T.is_uask (pending_output base) /\ out=Some (pending_output base)).
++ call (pending_step_hoare base); auto => />; rewrite /T.scheduler_phase; smt().
+rcondt 1; first by auto.
+inline SchedulerService.run; sp; match.
++ call (verification_resume_progress base); wp; call (_ : true); auto => />; smt().
++ exfalso; auto => />; smt(pending_query_14).
++ exfalso; auto => />; smt(pending_query_14).
++ exfalso; auto => />; smt(pending_query_14).
+qed.
+lemma micro_verification_raw_coupled (base:T.blot_state) (q:T.rin) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQOracle q ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ verification_raw_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_verification_raw_progress base q) _.
+by sim.
+qed.
+lemma micro_verification_pending_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=14 /\
+    T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_verification_pending_progress base) _.
++ by move=> &1 &2 />; smt().
+by sim.
+qed.
+lemma verification_raw_request_loop (base:T.blot_state) (q:T.rin) :
+  equiv [VerificationRawMicro.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQOracle q ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ verification_raw_status base T.BlotScheduler.s{1}).
++ call (micro_verification_raw_coupled base q); auto.
+unroll{2} 1; if; first by auto => />; rewrite /verification_raw_status; smt().
++ exists* T.BlotScheduler.s{1}; elim* => current.
+  seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
+  - call (micro_verification_pending_coupled current); auto => />; rewrite /verification_raw_status; smt().
+  rcondf{2} 1; auto.
++ rcondf{2} 1; auto => />; rewrite /verification_raw_status; smt().
+qed.
+lemma micro_verification_setup_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQSetup ==>
+    T.BlotScheduler.s.`mb_pc=4 /\ T.BlotScheduler.s.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+have he : equiv [SchedulerMicro.run ~ VerificationStep.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+  T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3 /\
+  T.PM.question T.BlotScheduler.s{1}.`mb_pm.`2=T.PQSetup ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq verification_setup_micro => />; smt().
+conseq he (verification_step_progress base) => />; smt().
+qed.
+lemma micro_verification_setup_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQSetup ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_verification_setup_progress base) _.
++ by move=> &1 &2 />; smt().
+by sim.
+qed.
+lemma verification_setup_request_loop (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ T.PM.question base.`mb_pm.`2=T.PQSetup ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{2} VerificationRequestLoop.run.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4).
++ call (micro_verification_setup_coupled base); auto.
+rcondf{2} 1; auto.
+qed.
+lemma verification_micro_request_loop (base:T.blot_state) :
+  equiv [VerificationMicroStep.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc*; inline{1} VerificationMicroStep.run; sp; match{1}.
++ ecall (verification_raw_request_loop base x{1}); auto => />; smt().
++ call (verification_setup_request_loop base); auto => />; smt().
++ ecall (evaluation_micro_request_loop base p{1} x{1} z{1}); auto => />; smt().
+qed.
+lemma verification_request_loop (base:T.blot_state) :
+  equiv [VerificationStep.run ~ VerificationRequestLoop.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    T.BlotScheduler.s{1}.`mb_pm.`3=base.`mb_pm.`3-1].
+proof.
+transitivity VerificationMicroStep.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    T.BlotScheduler.s{1}.`mb_pm.`3=base.`mb_pm.`3-1)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact (verification_step_micro_full base).
+exact (verification_micro_request_loop base).
+qed.

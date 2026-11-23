@@ -1,0 +1,84 @@
+(* During setup, every suspended external request is a raw hash read. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSetupJoin.
+clone include SchnorrSTMSSetupJoin.
+
+op setup_state (s:T.blot_state) =
+  s.`mb_pc=0 \/ s.`mb_pc=1 \/ s.`mb_pc=2 \/
+  ((s.`mb_pc=10 \/ s.`mb_pc=11) /\ T.is_uask (pending_output s)).
+lemma setup_advance_step_state :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    setup_state T.BlotScheduler.s ==> setup_state T.BlotScheduler.s].
+proof.
+proc*; exlim T.BlotScheduler.s => base.
+case (base.`mb_pc=0).
++ case (T.XM.asking base.`mb_xm.`2 /\ 0<base.`mb_xm.`3).
+  - call (extractor_advance_progress base).
+    auto => />; rewrite /setup_state /extraction_progress; smt().
+  - call setup_extraction_advance_exit_progress.
+    auto => />; rewrite /setup_state; smt().
+case (base.`mb_pc=1).
++ case (T.AM.asking base.`mb_am.`2 /\ 0<base.`mb_am.`3).
+  - call (weights_advance_progress base).
+    auto => />; rewrite /setup_state /weights_progress; smt().
+  - call weights_advance_exit_progress.
+    auto => />; rewrite /setup_state; smt().
+call (pending_step_hoare base).
+auto => />; rewrite /setup_state /T.scheduler_phase; smt().
+qed.
+lemma setup_advance_state :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    setup_state T.BlotScheduler.s ==> setup_state T.BlotScheduler.s].
+proof.
+proc; while (setup_state T.BlotScheduler.s).
++ call setup_advance_step_state; auto.
+auto.
+qed.
+lemma advance_output_full_coupled :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\ res{1}=pending_output T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}) advance_output _ => //.
+by sim.
+qed.
+lemma setup_advance_output :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance : setup_state T.BlotScheduler.s ==>
+    setup_state T.BlotScheduler.s /\ T.scheduler_phase T.BlotScheduler.s.`mb_pc=5 /\
+    res=pending_output T.BlotScheduler.s].
+proof. conseq advance_output_full_coupled setup_advance_state => />; smt(). qed.
+lemma setup_advance_coupled :
+  equiv [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance ~
+         T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ setup_state T.BlotScheduler.s{1} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ setup_state T.BlotScheduler.s{1} /\
+    T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc=5 /\ res{1}=pending_output T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}) setup_advance_output _.
+by sim.
+qed.
+lemma setup_pending_hash (s:T.blot_state) :
+  setup_state s => T.scheduler_phase s.`mb_pc=5 => T.is_uask (pending_output s) =>
+  (s.`mb_pc=10 \/ s.`mb_pc=11) /\
+  exists a, s.`mb_query=T.HQ a /\ T.uask_of (pending_output s)=T.UQH a.
+proof.
+rewrite /setup_state /T.scheduler_phase /pending_output.
+case: s.`mb_query => a; rewrite /hash_pending_output /=; smt().
+qed.
+lemma setup_pending_stop (s:T.blot_state) :
+  setup_state s => T.scheduler_phase s.`mb_pc=5 => !T.is_uask (pending_output s) => s.`mb_pc=2.
+proof. rewrite /setup_state /T.scheduler_phase /pending_output; smt(). qed.
+lemma setup_resume_state :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume :
+    setup_state T.BlotScheduler.s /\ (T.BlotScheduler.s.`mb_pc=10 \/ T.BlotScheduler.s.`mb_pc=11) ==>
+    setup_state T.BlotScheduler.s].
+proof.
+proc*; exlim T.BlotScheduler.s => base.
+case (base.`mb_pc=10).
++ call (extractor_resume_progress base); auto => />; rewrite /setup_state; smt().
+call (weights_resume_progress base); auto => />; rewrite /setup_state; smt().
+qed.

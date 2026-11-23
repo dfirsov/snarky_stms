@@ -1,0 +1,200 @@
+(* State progress facts transported through the checked step refinements. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSStateLoop.
+clone include SchnorrSTMSStateLoop.
+
+lemma micro_sign_start_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    T.slot_done base T.BlotScheduler.s \/
+    (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=31)].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).sign_start :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=30 /\
+  T.BlotScheduler.s{1}.`mb_j<=T.n ==> ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq sign_start_micro => />; smt().
+conseq he (T.sign_start_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base) => />;
+  rewrite /T.slot_pending; smt().
+qed.
+
+lemma signing_topic_progress (base:T.blot_state) :
+  hoare [SigningTopicResponse.run : T.BlotScheduler.s=base ==>
+    T.slot_done base T.BlotScheduler.s \/
+    (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=32)].
+proof.
+proc; call (T.sign_topic_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+call (_ : true); auto => />; rewrite /T.slot_pending; smt().
+qed.
+lemma signing_hash_progress (base:T.blot_state) :
+  hoare [SigningHashResponse.run : T.BlotScheduler.s=base ==>
+    T.slot_done base T.BlotScheduler.s \/
+    (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=33)].
+proof.
+proc; call (T.sign_hash_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+call (_ : true); auto => />; rewrite /T.slot_pending; smt().
+qed.
+lemma signing_body_progress (base:T.blot_state) :
+  hoare [SigningBodyResponse.run : T.BlotScheduler.s=base ==>
+    T.slot_done base T.BlotScheduler.s].
+proof.
+proc; call (T.sign_body_progress (T.OmR(T.FO)) (Schnorr(T.FO)) base).
+call (_ : true); auto => />; rewrite /T.slot_pending; smt().
+qed.
+
+lemma micro_sign_topic_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=31 /\
+    T.is_uask (pending_output base) ==> T.slot_done base T.BlotScheduler.s \/ (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=32)].
+proof.
+have he : equiv [SchedulerMicro.run ~ SigningTopicResponse.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+  base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (signing_topic_micro base) => />; smt().
+conseq he (signing_topic_progress base) => />; smt().
+qed.
+
+lemma micro_sign_hash_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=32 /\
+    T.is_uask (pending_output base) ==> T.slot_done base T.BlotScheduler.s \/ (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=33)].
+proof.
+have he : equiv [SchedulerMicro.run ~ SigningHashResponse.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+  base.`mb_pc=32 /\ T.is_uask (pending_output base) ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (signing_hash_micro base) => />; smt().
+conseq he (signing_hash_progress base) => />; smt().
+qed.
+
+lemma micro_sign_body_progress (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=33 /\
+    T.is_uask (pending_output base) ==> T.slot_done base T.BlotScheduler.s].
+proof.
+have he : equiv [SchedulerMicro.run ~ SigningBodyResponse.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+  base.`mb_pc=33 /\ T.is_uask (pending_output base) ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (signing_body_micro base) => />; smt().
+conseq he (signing_body_progress base) => />; smt().
+qed.
+
+lemma micro_sign_topic_query (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=31 /\
+    T.is_uask (pending_output base) ==>
+    T.BlotScheduler.s.`mb_pc=32 => T.is_uask (pending_output T.BlotScheduler.s)].
+proof.
+have he : equiv [SchedulerMicro.run ~ SigningTopicResponse.run :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+  base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq (signing_topic_micro base) => />; smt().
+conseq he signing_topic_query => />; smt().
+qed.
+lemma micro_sign_topic_valid (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=31 /\
+    T.is_uask (pending_output base) ==>
+    T.slot_done base T.BlotScheduler.s \/
+    (T.slot_pending base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=32 /\
+      T.is_uask (pending_output T.BlotScheduler.s))].
+proof.
+conseq (micro_sign_topic_progress base) (micro_sign_topic_query base) => />; smt().
+qed.
+
+lemma micro_sign_start_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ (T.slot_done base T.BlotScheduler.s{1} \/ (T.slot_pending base T.BlotScheduler.s{1} /\ T.BlotScheduler.s{1}.`mb_pc=31))].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_start_progress base) _.
+by sim.
+qed.
+
+lemma micro_sign_topic_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=31 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ (T.slot_done base T.BlotScheduler.s{1} \/ (T.slot_pending base T.BlotScheduler.s{1} /\ T.BlotScheduler.s{1}.`mb_pc=32 /\ T.is_uask (pending_output T.BlotScheduler.s{1})))].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_topic_valid base) _.
+by sim.
+qed.
+
+lemma micro_sign_hash_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=32 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ (T.slot_done base T.BlotScheduler.s{1} \/ (T.slot_pending base T.BlotScheduler.s{1} /\ T.BlotScheduler.s{1}.`mb_pc=33))].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_hash_progress base) _.
+by sim.
+qed.
+
+lemma micro_sign_body_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=33 /\ T.is_uask (pending_output base) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ (T.slot_done base T.BlotScheduler.s{1})].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_body_progress base) _.
+by sim.
+qed.
+
+lemma slot_pending_trans (a b c:T.blot_state) :
+  T.slot_pending a b => T.slot_pending b c => T.slot_pending a c.
+proof. rewrite /T.slot_pending; smt(). qed.
+lemma slot_done_after_pending (a b c:T.blot_state) :
+  T.slot_pending a b => T.slot_done b c => T.slot_done a c.
+proof. rewrite /T.slot_pending /T.slot_done; smt(). qed.
+lemma pending_sign_topic (s:T.blot_state) : s.`mb_pc=31 => T.is_uask (pending_output s).
+proof. by move=> h; rewrite /pending_output h /=. qed.
+lemma pending_sign_body (s:T.blot_state) : s.`mb_pc=33 => T.is_uask (pending_output s).
+proof. by move=> h; rewrite /pending_output h /=. qed.
+
+op signing_slot_status (base s:T.blot_state) =
+  T.slot_done base s \/
+  (T.slot_pending base s /\ (s.`mb_pc=31 \/ s.`mb_pc=32 \/ s.`mb_pc=33) /\
+   (s.`mb_pc=32 => T.is_uask (pending_output s))).
+lemma micro_sign_start_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s=base /\ base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    signing_slot_status base T.BlotScheduler.s].
+proof. conseq (micro_sign_start_progress base) => />; rewrite /signing_slot_status; smt(). qed.
+lemma micro_sign_pending_status (base:T.blot_state) :
+  hoare [SchedulerMicro.run : signing_slot_status base T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc<>30 ==>
+    signing_slot_status base T.BlotScheduler.s].
+proof.
+proc*; exlim T.BlotScheduler.s => current.
+case (current.`mb_pc=31).
++ call (micro_sign_topic_valid current).
+  auto => />; rewrite /signing_slot_status /T.slot_done;
+    smt(slot_pending_trans slot_done_after_pending pending_sign_topic).
+case (current.`mb_pc=32).
++ call (micro_sign_hash_progress current).
+  auto => />; rewrite /signing_slot_status /T.slot_done;
+    smt(slot_pending_trans slot_done_after_pending).
+call (micro_sign_body_progress current).
+auto => />; rewrite /signing_slot_status /T.slot_done;
+  smt(slot_pending_trans slot_done_after_pending pending_sign_body).
+qed.
+lemma micro_sign_start_status_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}=base /\
+    base.`mb_pc=30 /\ base.`mb_j<=T.n ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ signing_slot_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_start_status base) _.
+by sim.
+qed.
+lemma micro_sign_pending_status_coupled (base:T.blot_state) :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ signing_slot_status base T.BlotScheduler.s{1} /\
+    T.BlotScheduler.s{1}.`mb_pc<>30 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ signing_slot_status base T.BlotScheduler.s{1}].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) (micro_sign_pending_status base) _.
+by sim.
+qed.

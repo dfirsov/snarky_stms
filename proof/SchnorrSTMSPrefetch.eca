@@ -1,0 +1,76 @@
+(* Expose the driver's early resume and advance before the forging loop. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSDriveModel.
+clone include SchnorrSTMSDriveModel.
+
+module SchedulerPendingForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    out <@ SchedulerPendingRun.run();
+    return if T.is_forge out then T.forge_of out else (witness,[],[]);
+  }
+}.
+module SchedulerPrefetchedForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out,ans;
+    out <@ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance();
+    ans <@ SchedulerBatchedForge.run();
+    return ans;
+  }
+}.
+lemma state_forge_pending :
+  equiv [SchedulerStateForge.run ~ SchedulerPendingForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof. proc; call state_pending_run; auto. qed.
+lemma pending_forge_prefetched :
+  equiv [SchedulerPendingForge.run ~ SchedulerPrefetchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline SchedulerPendingRun.run SchedulerBatchedForge.run.
+wp; while (={out0,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+  auto.
+wp; call advance_coupled_output; auto.
+qed.
+lemma state_forge_prefetched :
+  equiv [SchedulerStateForge.run ~ SchedulerPrefetchedForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+transitivity SchedulerPendingForge.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact state_forge_pending.
+exact pending_forge_prefetched.
+qed.
+module SchedulerPrefetchForge = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var out;
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume(T.URGo);
+    out <@ SchedulerPrefetchedForge.run();
+    return out;
+  }
+}.
+lemma resumed_state_prefetch :
+  equiv [SchedulerResumedForge.run ~ SchedulerPrefetchForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; call state_forge_prefetched.
+call (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO}); first by sim.
+auto.
+qed.
+lemma scheduled_forge_prefetch :
+  equiv [ScheduledForge.run ~ SchedulerPrefetchForge.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6].
+proof.
+transitivity SchedulerResumedForge.run
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6)
+  (={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact scheduled_forge_state.
+exact resumed_state_prefetch.
+qed.

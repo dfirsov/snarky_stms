@@ -1,0 +1,111 @@
+(* Exact terminal states at the boundaries of the forging phases. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSExtractorLoop.
+clone include SchnorrSTMSExtractorLoop.
+
+lemma forge_advance_exit_progress :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3) ==>
+    (T.BlotScheduler.s.`mb_pc=4 \/ T.BlotScheduler.s.`mb_pc=6) /\ T.BlotScheduler.s.`mb_z=None].
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+rcondf 1; first by auto.
+sp; rcondf 1; first by auto => />; smt().
+sp; if.
++ match; sp; if; auto => />; smt().
++ sp; if; auto => />; smt().
+qed.
+lemma micro_forge_exit_progress :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s.`mb_am.`2 /\ 0<T.BlotScheduler.s.`mb_am.`3) ==>
+    (T.BlotScheduler.s.`mb_pc=4 \/ T.BlotScheduler.s.`mb_pc=6) /\ T.BlotScheduler.s.`mb_z=None].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq internal_step_micro => />; smt().
+conseq he forge_advance_exit_progress => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma micro_forge_exit_coupled :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=3 /\
+    !(T.AM.asking T.BlotScheduler.s{1}.`mb_am.`2 /\ 0<T.BlotScheduler.s{1}.`mb_am.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=4 \/ T.BlotScheduler.s{1}.`mb_pc=6) /\ T.BlotScheduler.s{1}.`mb_z=None].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) micro_forge_exit_progress _.
+by sim.
+qed.
+lemma verification_advance_exit_progress :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3) ==>
+    T.BlotScheduler.s.`mb_pc=5 \/ T.BlotScheduler.s.`mb_pc=6].
+proof.
+proc; sp.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto => />; smt().
+rcondt 1; first by auto => />; smt().
+rcondf 1; first by auto.
+sp; if.
++ match; sp; if; auto => />; smt().
++ sp; if; auto => />; smt().
+qed.
+lemma micro_verification_exit_progress :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s.`mb_pm.`2 /\ 0<T.BlotScheduler.s.`mb_pm.`3) ==>
+    T.BlotScheduler.s.`mb_pc=5 \/ T.BlotScheduler.s.`mb_pc=6].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq internal_step_micro => />; smt().
+conseq he verification_advance_exit_progress => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma micro_verification_exit_coupled :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=4 /\
+    !(T.PM.asking T.BlotScheduler.s{1}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_pm.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\
+    (T.BlotScheduler.s{1}.`mb_pc=5 \/ T.BlotScheduler.s{1}.`mb_pc=6)].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) micro_verification_exit_progress _.
+by sim.
+qed.
+lemma extraction_advance_exit_progress :
+  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+    T.BlotScheduler.s.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3) ==>
+    T.BlotScheduler.s.`mb_pc=6].
+proof.
+proc; sp; rcondt 1; first by auto => />; smt().
+rcondf 1; first by auto.
+sp; rcondf 1; first by auto => />; smt().
+if; [match | ]; auto => />; smt().
+qed.
+lemma micro_extraction_exit_progress :
+  hoare [SchedulerMicro.run : T.BlotScheduler.s.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3) ==>
+    T.BlotScheduler.s.`mb_pc=6].
+proof.
+have he : equiv [SchedulerMicro.run ~ T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance_step :
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.scheduler_phase T.BlotScheduler.s{1}.`mb_pc<>5 ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}].
++ symmetry; conseq internal_step_micro => />; smt().
+conseq he extraction_advance_exit_progress => />; rewrite /T.scheduler_phase; smt().
+qed.
+lemma micro_extraction_exit_coupled :
+  equiv [SchedulerMicro.run ~ SchedulerMicro.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=5 /\
+    !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3) ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=6].
+proof.
+conseq (_ : ={T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+  ={T.BlotScheduler.s,T.FO.h,glob T.UGO}) micro_extraction_exit_progress _.
+by sim.
+qed.

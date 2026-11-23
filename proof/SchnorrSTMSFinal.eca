@@ -1,0 +1,56 @@
+(* Final Schnorr STMS composition into PS extraction, VC binding and DDH. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSBinding.
+clone include SchnorrSTMSBinding.
+section FinalSecurity.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll st a : is_lossless (T.AM.step st a).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll st a : is_lossless (T.PM.step st a).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll st a : is_lossless (T.XM.step st a).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+declare axiom lottery_encoding k z : T.hpar (T.hq k z)=Some(k,z).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+declare axiom lottery_distribution : T.phi_exp.
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Schnorr,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash}].
+
+lemma schnorr_end_to_end_vc_ddh_security &m :
+ T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct => schnorr_count_parameters =>
+ 7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+      T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Schnorr,Hash,T.MachinePS,T.FO,
+      T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + schnorr_aggregate_error
+     (`|Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]
+      -Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]|)
+  + sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res])
+  + (S.qchal+S.kout)%r/S.G.order%r
+  + (T.nN*T.qlot)%r * schnorr_prediction_error
+     (`|Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]
+      -Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]|)
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hwm hpc hp hq hn.
+have hmain := schnorr_end_to_end_security keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap lottery_encoding topic_domain lottery_distribution setup_plus_sim &m hpc hp hq hn.
+have havk := T.stms_modular_security_iv T.FO Schnorr Hash T.MachinePS
+ (T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary)) &m lottery_distribution hwm hpc.
+have hcom := registry_binding_vc (T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))) &m lottery_distribution hwm hpc.
+have hq0 : 0%r<=T.qlot%r by have := budget_stride_positive cap_nonnegative; smt().
+have hs : sqrt(T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
+ <= sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res]).
++ apply sqrt_mono; smt(mu_bounded).
+smt().
+qed.
+end section FinalSecurity.

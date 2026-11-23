@@ -1,0 +1,92 @@
+(* Setup initialization and both setup phases through the flat scheduler. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSSetupState.
+clone include SchnorrSTMSSetupState.
+
+module SchedulerSetupCore = {
+  module B=T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : int list = {
+    var snap,out,w;
+    snap <@ T.XPhase(Schnorr(T.FO)).loop();
+    out <@ B.advance_step();
+    w <@ T.WContinue(Schnorr(T.FO)).run();
+    return w;
+  }
+}.
+lemma setup_core_state_body :
+  equiv [SchedulerSetupCore.run ~ SchedulerStateBody.run :
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2 /\
+    res{1}=T.BlotScheduler.s{1}.`mb_ws].
+proof.
+proc.
+splitwhile{2} 1 : (T.BlotScheduler.s.`mb_pc<>0 \/ (T.XM.asking T.BlotScheduler.s.`mb_xm.`2 /\ 0<T.BlotScheduler.s.`mb_xm.`3)).
+outline{2} 1 by { SetupExtractionFlatBody.run(); }.
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0 /\
+  !(T.XM.asking T.BlotScheduler.s{1}.`mb_xm.`2 /\ 0<T.BlotScheduler.s{1}.`mb_xm.`3)).
++ call setup_extraction_phase_body; auto.
+unroll{2} 1; rcondt{2} 1; first by auto => />; rewrite /scheduler_stopped /T.scheduler_phase; smt().
+seq 1 1 : (={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=1).
++ call setup_extraction_exit_micro_full; auto.
+outline{2} 1 by { SchedulerStateBody.run(); }.
+call weights_state_body; auto.
+qed.
+module SchedulerStart = {
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : unit = {
+    var x,p;
+    T.BlotScheduler.s <- T.blot_initial (pms,k,pvc);
+    x <- T.XSetup T.BlotScheduler.s.`mb_p;
+    p <$ T.XM.start x;
+    T.BlotScheduler.s <- {| T.BlotScheduler.s with T.mb_xm=(p.`1,p.`2,max 0 (T.xbudget x)) |};
+  }
+}.
+module SchedulerPhaseSetup = {
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    var w;
+    SchedulerStart.run(pms,pvc,k);
+    w <@ SchedulerSetupCore.run();
+    return w;
+  }
+}.
+module SchedulerStateSetup = {
+  proc run(pms:S.pp,pvc:T.vc_pp,k:lottery_key) : int list = {
+    SchedulerStart.run(pms,pvc,k);
+    SchedulerStateBody.run();
+    return T.BlotScheduler.s.`mb_ws;
+  }
+}.
+lemma scheduled_setup_phase :
+  equiv [T.ScheduledSetup(Schnorr).setw ~ SchedulerPhaseSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO}].
+proof.
+proc; inline T.SetupPhase(Schnorr(T.FO)).run T.XPhase(Schnorr(T.FO)).setup
+  T.XPhase(Schnorr(T.FO)).main SchedulerStart.run SchedulerSetupCore.run.
+sim; auto => />; smt().
+qed.
+lemma scheduler_start_coupled :
+  equiv [SchedulerStart.run ~ SchedulerStart.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=0].
+proof. proc; auto => />; rewrite /T.blot_initial; smt(). qed.
+lemma phase_setup_state :
+  equiv [SchedulerPhaseSetup.run ~ SchedulerStateSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2].
+proof.
+proc; call setup_core_state_body; call scheduler_start_coupled; auto.
+qed.
+lemma scheduled_setup_state :
+  equiv [T.ScheduledSetup(Schnorr).setw ~ SchedulerStateSetup.run :
+    ={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2].
+proof.
+transitivity SchedulerPhaseSetup.run
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==> ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO})
+  (={arg,T.BlotScheduler.s,T.FO.h,glob T.UGO} ==>
+    ={res,T.BlotScheduler.s,T.FO.h,glob T.UGO} /\ T.BlotScheduler.s{1}.`mb_pc=2).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact scheduled_setup_phase.
+exact phase_setup_state.
+qed.

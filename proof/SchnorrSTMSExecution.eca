@@ -1,0 +1,24 @@
+(* Complete fixed-oracle execution bridge for the concrete Schnorr instantiation. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSEagerBoundary.
+clone include SchnorrSTMSEagerBoundary.
+
+lemma phases_ungrind_prefetch_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,PhaseBlot).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,PrefetchBlot).main() @ &m : res].
+proof. by byequiv phases_ungrind_prefetch. qed.
+lemma eager_ungrind_prefetch_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,EagerPhaseBlot).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,PrefetchBlot).main() @ &m : res].
+proof. by byequiv eager_ungrind_prefetch. qed.
+lemma drive_ungrind_eager_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,EagerPhaseBlot).main() @ &m : res].
+proof. by byequiv drive_ungrind_eager. qed.
+lemma schnorr_machine_driver_probability &m :
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,T.MachineBlot(Schnorr,Hash)).main() @ &m : res] =
+  Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res].
+proof.
+rewrite (machine_ungrind_phases_probability &m) (phases_ungrind_prefetch_probability &m).
+by rewrite (drive_ungrind_eager_probability &m) (eager_ungrind_prefetch_probability &m).
+qed.

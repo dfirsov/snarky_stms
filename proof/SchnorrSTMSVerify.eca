@@ -1,0 +1,358 @@
+(* Verification-kernel execution for the concrete Schnorr realization. *)
+require import AllCore List FMap FSet Distr.
+require SchnorrSTMSTermination.
+clone include SchnorrSTMSTermination.
+
+lemma relation_raw_full (base:T.blot_state) :
+  equiv [T.RS(Schnorr,Hash,T.FO).eval ~ T.RelationRun(Schnorr,T.FO).eval :
+    ={arg,T.FO.h} /\ T.BlotScheduler.s{2}=base /\ T.PS.Traced.tr{1}=base.`mb_trace ==>
+    ={res,T.FO.h} /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    T.relation_outer_frame T.BlotScheduler.s{2}=T.relation_outer_frame base /\
+    T.BlotScheduler.s{2}.`mb_pc=43].
+proof.
+conseq (T.relation_eval Schnorr T.FO) _
+  (T.relation_run_frame Schnorr T.FO lottery_not_ps base) => />;
+  rewrite /T.relation_outer_frame /=; smt().
+qed.
+
+lemma relation_traced_full (base:T.blot_state) :
+  equiv [T.RS(Schnorr,Hash,T.PS.Traced(T.FO)).eval ~ T.RelationRun(Schnorr,T.FO).eval :
+    ={arg,T.FO.h} /\ T.BlotScheduler.s{2}=base /\ T.PS.Traced.tr{1}=base.`mb_trace ==>
+    ={res,T.FO.h} /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    T.relation_outer_frame T.BlotScheduler.s{2}=T.relation_outer_frame base /\
+    T.BlotScheduler.s{2}.`mb_pc=43].
+proof.
+transitivity T.RS(Schnorr,Hash,T.FO).eval
+  (={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr})
+  (={arg,T.FO.h} /\ T.BlotScheduler.s{2}=base /\ T.PS.Traced.tr{1}=base.`mb_trace ==>
+    ={res,T.FO.h} /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    T.relation_outer_frame T.BlotScheduler.s{2}=T.relation_outer_frame base /\
+    T.BlotScheduler.s{2}.`mb_pc=43).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact relation_eval_trace.
++ exact (relation_raw_full base).
+qed.
+
+module VerificationQuery = {
+  proc step(snap:T.PM.snapshot) : T.PM.snapshot = {
+    var a,p;
+    a <@ T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).get(T.PM.question snap.`2);
+    p <$ T.PM.step snap.`1 a;
+    return (p.`1,p.`2,snap.`3-1);
+  }
+}.
+module VerificationStep = {
+  module B = T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : unit = {
+    var q,y,pms,pvc,k,b;
+    q <- T.PM.question B.s.`mb_pm.`2;
+    match q with
+    | T.PQOracle x => {
+        B.raw(x,4);
+        if (B.s.`mb_pc=14) {
+          y <@ T.FO.get(x);
+          B.resume(T.URH (T.ofHR y));
+        }
+      }
+    | T.PQSetup => {
+        pms <@ Schnorr(T.FO).setup();
+        pvc <$ T.VC.dsetup;
+        k <$ T.lottery_keys;
+        B.pstep(T.PRSetup (pms,k,pvc));
+      }
+    | T.PQEval p x z => {
+        b <@ T.RelationRun(Schnorr,T.FO).eval(p,x,z);
+        B.pstep(T.PREval b);
+        B.s <- {| B.s with T.mb_pc=4 |};
+      }
+    end;
+  }
+}.
+
+op verification_frame (s:T.blot_state) =
+  T.relation_outer_frame {| s with T.mb_pm=witness; T.mb_trace=[] |}.
+
+lemma verification_step (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [VerificationQuery.step ~ VerificationStep.run :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=4 /\
+    T.PM.asking base.`mb_pm.`2 /\ 0<base.`mb_pm.`3 /\ arg{1}=base.`mb_pm /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    res{1}=T.BlotScheduler.s{2}.`mb_pm /\ T.BlotScheduler.s{2}.`mb_pc=4 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    verification_frame T.BlotScheduler.s{2}=verification_frame base /\
+    T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc; inline T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).get.
+sp; match.
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ by move=> &1 &2 />; smt().
++ move=> x q.
+  inline T.PS.Traced(T.FO).get T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).raw.
+  sp 0 2; match{2}.
+  - inline T.FO.get T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).resume.
+    sp.
+    rcondt{2} 1; first by auto => />; smt().
+    sp.
+    rcondf{2} 1; first by auto => />; smt().
+    rcondt{2} 1; first by auto => />; smt().
+    rcondf{2} 3; first by move=> &m; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace; auto => />; smt().
+    rcondf{2} 3; first by move=> &m; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace; auto => />; smt().
+    rcondt{2} 3; first by move=> &m; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace; auto => />; smt().
+    inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+    auto => />; rewrite /verification_frame /T.relation_outer_frame /T.typed_oracle /=; smt().
+  - inline T.OmR(T.FO).get T.FO.get T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).trace.
+    sp.
+    rcondf{2} 1; first by auto => />; smt().
+    rcondf{2} 1; first by auto => />; smt().
+    rcondt{2} 1; first by auto => />; smt().
+    rcondf{2} 2; first by move=> &m; inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep; auto => />; smt().
+    inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+    auto => />; rewrite /verification_frame /T.relation_outer_frame /T.typed_oracle /=; smt().
++ inline T.RS(Schnorr,Hash,T.PS.Traced(T.FO)).setup
+    Hash(T.PS.Traced(T.FO)).gen Schnorr(T.PS.Traced(T.FO)).setup Schnorr(T.FO).setup
+    T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  auto => />; rewrite /verification_frame /T.relation_outer_frame /=; smt().
++ move=> p1 x1 z1 p2 x2 z2.
+  seq 1 1 : (b{1}=b{2} /\ snap{1}=base.`mb_pm /\
+    T.relation_outer_frame T.BlotScheduler.s{2}=T.relation_outer_frame base /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h).
+  - call (relation_traced_full base); auto => />; smt().
+  inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).pstep.
+  auto => />; rewrite /verification_frame /T.relation_outer_frame /=; smt().
+qed.
+
+module VerificationLoop = {
+  proc run(snap:T.PM.snapshot) : T.PM.snapshot = {
+    while (T.PM.asking snap.`2 /\ 0<snap.`3) {
+      snap <@ VerificationQuery.step(snap);
+    }
+    return snap;
+  }
+}.
+module VerificationOrdinary = {
+  proc main(x:T.pin,budget:int) : T.pout option = {
+    var p,snap;
+    p <$ T.PM.start x;
+    snap <@ VerificationLoop.run((p.`1,p.`2,max 0 budget));
+    return T.PM.result snap.`2;
+  }
+}.
+module VerificationPhase = {
+  module B = T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc loop() : T.PM.snapshot = {
+    while (T.PM.asking B.s.`mb_pm.`2 /\ 0<B.s.`mb_pm.`3) {
+      VerificationStep.run();
+    }
+    return B.s.`mb_pm;
+  }
+  proc main(x:T.pin,budget:int) : T.pout option = {
+    var p,snap;
+    p <$ T.PM.start x;
+    B.s <- {| B.s with T.mb_pm=(p.`1,p.`2,max 0 budget) |};
+    snap <@ loop();
+    return T.PM.result snap.`2;
+  }
+}.
+
+lemma verification_direct :
+  equiv [T.PM.Direct(T.POracle(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO))).main ~
+    VerificationOrdinary.main :
+    ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; inline VerificationLoop.run; wp.
+while (={T.FO.h,T.PS.Traced.tr} /\ (s{1},c{1},f{1})=snap0{2}).
++ rcondt{1} 2; first by move=> &m; call (_ : true); auto => />.
+  inline VerificationQuery.step.
+  wp; rnd; call (_ : ={T.FO.h,T.PS.Traced.tr}); first by sim.
+  auto => />; smt().
+auto => />.
+qed.
+
+lemma verification_phase_loop (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [VerificationLoop.run ~ VerificationPhase.loop :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=4 /\ arg{1}=base.`mb_pm /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res} /\ res{2}=T.BlotScheduler.s{2}.`mb_pm /\
+    !(T.PM.asking T.BlotScheduler.s{2}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{2}.`mb_pm.`3) /\
+    T.BlotScheduler.s{2}.`mb_pc=4 /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    verification_frame T.BlotScheduler.s{2}=verification_frame base /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc.
+while (snap{1}=T.BlotScheduler.s{2}.`mb_pm /\ T.BlotScheduler.s{2}.`mb_pc=4 /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+  verification_frame T.BlotScheduler.s{2}=verification_frame base /\
+  T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ exists* T.BlotScheduler.s{2}; elim* => current.
+  call (verification_step current h); auto => />; smt().
+auto => />.
+qed.
+
+lemma verification_phase_main (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [VerificationOrdinary.main ~ VerificationPhase.main :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=4 /\ ={arg} /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res} /\ res{2}=T.PM.result T.BlotScheduler.s{2}.`mb_pm.`2 /\
+    !(T.PM.asking T.BlotScheduler.s{2}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{2}.`mb_pm.`3) /\
+    T.BlotScheduler.s{2}.`mb_pc=4 /\ T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    verification_frame T.BlotScheduler.s{2}=verification_frame base /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc.
+seq 1 2 : (={p,budget} /\ base.`mb_pc=4 /\
+  T.BlotScheduler.s{2}={| base with T.mb_pm=(p{2}.`1,p{2}.`2,max 0 budget{2}) |} /\
+  T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ auto => />.
+exists* T.BlotScheduler.s{2}; elim* => current.
+call (verification_phase_loop current h).
+auto => />; rewrite /verification_frame /T.relation_outer_frame /=; smt().
+qed.
+
+module OrdinaryVerificationTail = {
+  proc run(snap:T.PM.snapshot) : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var xr,z;
+    snap <@ VerificationLoop.run(snap);
+    xr <@ T.OrdinaryVerifyExit.run(T.PM.result snap.`2);
+    if (xr<>None) {
+      z <@ T.OrdinaryExtractContinue.run(oget xr);
+      T.GV.zo <- z;
+    }
+    return (T.GV.m.`1.`2,T.GV.vks,if T.GV.win then T.slots (odflt [] T.GV.zo) else []);
+  }
+}.
+module VerificationTail = {
+  module B = T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO))
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var snap,xr,z;
+    snap <@ VerificationPhase.loop();
+    xr <@ T.VerifyExit(Schnorr).run();
+    if (xr<>None) { z <@ T.ExtractContinue(Schnorr).run(); }
+    return (B.s.`mb_output.`3.`1.`2,B.s.`mb_output.`1,T.slots (odflt [] B.s.`mb_z));
+  }
+}.
+op verification_tail_frame (s:T.blot_state) =
+  verification_frame {| s with T.mb_xm=witness; T.mb_z=None |}.
+
+lemma verification_tail (base:T.blot_state) (h:T.rin -> T.rout) :
+  equiv [OrdinaryVerificationTail.run ~ VerificationTail.run :
+    T.BlotScheduler.s{2}=base /\ base.`mb_pc=4 /\ base.`mb_z=None /\ arg{1}=base.`mb_pm /\
+    T.GV.td{1}=base.`mb_td /\ T.GV2.q{1}=base.`mb_q /\
+    (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau){1}=base.`mb_output /\
+    T.PS.Traced.tr{1}=base.`mb_trace /\ T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h ==>
+    ={res} /\ T.BlotScheduler.s{2}.`mb_pc=6 /\
+    T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+    verification_tail_frame T.BlotScheduler.s{2}=verification_tail_frame base /\ T.FO.h{1}=h /\ T.FO.h{2}=h].
+proof.
+proc.
+seq 1 1 : (snap{1}=T.BlotScheduler.s{2}.`mb_pm /\
+  !(T.PM.asking T.BlotScheduler.s{2}.`mb_pm.`2 /\ 0<T.BlotScheduler.s{2}.`mb_pm.`3) /\
+  T.BlotScheduler.s{2}.`mb_pc=4 /\ T.BlotScheduler.s{2}.`mb_z=None /\
+  T.GV.td{1}=T.BlotScheduler.s{2}.`mb_td /\ T.GV2.q{1}=T.BlotScheduler.s{2}.`mb_q /\
+  (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau){1}=T.BlotScheduler.s{2}.`mb_output /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+  verification_tail_frame T.BlotScheduler.s{2}=verification_tail_frame base /\
+  T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ call (verification_phase_loop base h).
+  auto => />; rewrite /verification_tail_frame /verification_frame /T.relation_outer_frame /=; smt().
+seq 1 1 : (={xr} /\
+  xr{2}=(if T.BlotScheduler.s{2}.`mb_pc=5 then Some T.BlotScheduler.s{2}.`mb_xm else None) /\
+  (T.BlotScheduler.s{2}.`mb_pc=5 \/ T.BlotScheduler.s{2}.`mb_pc=6) /\
+  (T.GV.win{1} <=> T.BlotScheduler.s{2}.`mb_pc=5) /\ T.BlotScheduler.s{2}.`mb_z=None /\
+  (T.GV.vks,T.GV.a,T.GV.m,T.GV.tau){1}=T.BlotScheduler.s{2}.`mb_output /\
+  T.PS.Traced.tr{1}=T.BlotScheduler.s{2}.`mb_trace /\
+  verification_tail_frame T.BlotScheduler.s{2}=verification_tail_frame base /\
+  T.FO.h{1}=h /\ T.FO.h{2}=h /\ T.typed_oracle h).
++ exists* T.BlotScheduler.s{2}; elim* => current.
+  call (T.verification_exit Schnorr current).
+  auto => />; rewrite /T.verification_exit_frame /verification_tail_frame /verification_frame /T.relation_outer_frame /=; smt().
+if; first by auto => />.
++ exists* T.BlotScheduler.s{2}; elim* => current.
+  wp; call (T.extraction_continue Schnorr current h).
+  auto => />; rewrite /T.extraction_frame /T.extractor_frame /verification_tail_frame /verification_frame /T.relation_outer_frame /=; smt().
++ auto => />; rewrite /T.slots /verification_tail_frame /=; smt().
+qed.
+
+module OrdinaryFinalization = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    T.GV.win <@ T.MachinePS(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).verify(T.GV2.q,(T.GV.a,T.GV.m),T.GV.tau);
+    if (T.GV.win) {
+      T.GV.zo <@ T.Extractor(T.PS.Traced(T.FO)).extract(T.GV.td,T.GV2.q,(T.GV.a,T.GV.m),T.GV.tau,T.PS.Traced.tr);
+    }
+    return (T.GV.m.`1.`2,T.GV.vks,if T.GV.win then T.slots (odflt [] T.GV.zo) else []);
+  }
+}.
+module StagedFinalization = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var r,xr,z;
+    r <@ VerificationOrdinary.main(T.PVerify T.GV2.q (T.GV.a,T.GV.m) T.GV.tau,
+      T.pbudget (T.PVerify T.GV2.q (T.GV.a,T.GV.m) T.GV.tau));
+    xr <@ T.OrdinaryVerifyExit.run(r);
+    if (xr<>None) {
+      z <@ T.OrdinaryExtractContinue.run(oget xr);
+      T.GV.zo <- z;
+    }
+    return (T.GV.m.`1.`2,T.GV.vks,if T.GV.win then T.slots (odflt [] T.GV.zo) else []);
+  }
+}.
+lemma ordinary_finalization_staged :
+  equiv [OrdinaryFinalization.run ~ StagedFinalization.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}].
+proof.
+proc; inline T.MachinePS(T.RS(Schnorr,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).verify; sp.
+seq 1 1 : (={r,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}).
++ call verification_direct; auto.
+inline T.OrdinaryVerifyExit.run.
+sp.
+seq 2 2 : (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} /\ result{2}=None).
++ if; first by auto => />.
+  - match; auto => />; smt().
+  - auto => />.
+if; first by auto => />.
++ rcondt{2} 5; first by auto => />; smt().
+  inline T.Extractor(T.PS.Traced(T.FO)).extract
+    T.XM.Direct(T.PS.Traced(T.FO)).main T.OrdinaryExtractContinue.run T.XLoop.run.
+  wp.
+  while (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} /\ (s{1},c{1},f{1})=snap0{2}).
+  - rcondt{1} 2; first by move=> &m; call (_ : true); auto => />.
+    inline T.XQuery.step T.XResponse.step T.PS.Traced(T.FO).get T.FO.get.
+    auto => />; smt().
+  auto => />; smt().
++ rcondf{2} 2; first by auto => />.
+  auto => />.
+qed.
+
+
+module PreparedFinalization = {
+  proc run() : T.utag * S.G.group option list * (int * int * S.sig) list = {
+    var x,p,out;
+    x <- T.PVerify T.GV2.q (T.GV.a,T.GV.m) T.GV.tau;
+    p <$ T.PM.start x;
+    out <@ OrdinaryVerificationTail.run((p.`1,p.`2,max 0 (T.pbudget x)));
+    return out;
+  }
+}.
+lemma staged_finalization_prepared :
+  equiv [StagedFinalization.run ~ PreparedFinalization.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}].
+proof.
+proc; inline VerificationOrdinary.main OrdinaryVerificationTail.run.
+wp; sim.
+call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}); first by sim.
+wp; call (_ : ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}); first by sim.
+auto => />.
+qed.
+lemma ordinary_finalization_prepared :
+  equiv [OrdinaryFinalization.run ~ PreparedFinalization.run :
+    ={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} ==>
+    ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}].
+proof.
+transitivity StagedFinalization.run
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2})
+  (={T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2} ==> ={res,T.FO.h,T.PS.Traced.tr,glob T.GV,glob T.GV2}).
++ by move=> &1 &2 />; smt().
++ by move=> &1 &m &2 />; smt().
++ exact ordinary_finalization_staged.
++ exact staged_finalization_prepared.
+qed.

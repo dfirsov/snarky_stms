@@ -145,11 +145,19 @@ clone ProofSystem as PS with
 (* ==================================================================== *)
 
 (* Tagged MS messages: <x>_T for topics and <m>_B for full messages.    *)
+op topic_valid (tp : topic) =
+  1 <= tp.`1.`2 <= nmax /\ 0 < tp.`1.`3 <= wmax.
+
 op enc_top  : topic -> ms_msg.
 op enc_full : msg -> ms_msg.
 
-axiom enc_top_inj  : injective enc_top.
-axiom enc_full_inj : injective enc_full.
+(* Invalid integer fields may share a rejection encoding. Valid encodings
+   have unique preimages, including against malformed inputs. Requiring
+   injectivity on all integers would contradict a finite MS message type. *)
+axiom enc_top_inj (x y : topic) :
+  topic_valid y => enc_top x = enc_top y => x = y.
+axiom enc_full_inj (x y : msg) :
+  topic_valid y.`1 => enc_full x = enc_full y => x = y.
 axiom enc_top_full (x : topic) (m : msg) : enc_top x <> enc_full m.
 
 (* Lottery encoding <x^, j, z>_L into D_h of an encoded topic, an index *)
@@ -283,6 +291,24 @@ op akey (pvc : vc_pp) (vks : vk option list) (ws : int list) : avk option =
 
 (* STMS.ACheck.                                                         *)
 op acheck (pvc : vc_pp) vks ws (a : avk) = akey pvc vks ws = Some a.
+
+lemma akey_topic_valid pvc vks ws a u :
+  akey pvc vks ws = Some a => topic_valid (a,u).
+proof.
+rewrite /akey /reg_commit /valid_stakes.
+case: (size ws = size vks /\ 0 < wtotal ws <= wmax /\ all (fun x => 0 <= x) ws) => //= hs.
+case _ : (VC.commit pvc (registry vks ws)) => // ca hc /= ha.
+have hlen := VC.commit_size pvc (registry vks ws) _; first by rewrite hc.
+move: hlen; rewrite /registry size_map size_zip; rewrite /topic_valid.
+by move: hs ha => />; smt().
+qed.
+
+lemma akey_topic_valid_oget pvc vks ws u :
+  akey pvc vks ws <> None => topic_valid (oget (akey pvc vks ws),u).
+proof.
+case _ : (akey pvc vks ws) => // a ha _ /=.
+exact (akey_topic_valid pvc vks ws a u ha).
+qed.
 
 (* Strictly increasing lottery indices.                                 *)
 op idx_sorted (z : share list) = sorted (fun g1 g2 => g1.`s_idx < g2.`s_idx) z.

@@ -1,0 +1,122 @@
+(* Counts of game-oracle calls made by the actual aggregate-forgery reduction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSCoreTermination.
+clone include SchnorrSTMSCoreTermination.
+section AggregateCounts.
+declare module O <: T.MS.Oracle {-S.CntG}.
+declare module Go <: S.MS.GOracles {-S.CntG}.
+lemma aggregate_slot_signs (c:int) :
+ hoare [T.SigF(Hash,O,S.CntG(Go)).sig : S.CntG.ns<=c ==> S.CntG.ns<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+seq 4 : (S.CntG.ns<=c+1).
++ inline S.CntG(Go).sign; wp; call (_ : true); auto => />; smt().
+sp; if; last by auto => />; smt().
+seq 1 : (S.CntG.ns<=c+1).
++ conseq (_ : true ==> true); auto.
+if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+inline S.CntG(Go).sign; wp; call (_ : true); auto => />; smt().
+qed.
+lemma aggregate_row_signs (c:int) :
+ hoare [T.FwdO(Hash,O,S.CntG(Go)).sign : S.CntG.ns<=c ==> S.CntG.ns<=c+2*max 0 T.n].
+proof.
+proc; sp; if; last by auto => />; smt().
+wp; while (1<=j<=max 0 T.n+1 /\ S.CntG.ns+2*(max 0 T.n-j+1)<=c+2*max 0 T.n).
++ exlim S.CntG.ns => before; wp; call (aggregate_slot_signs before); auto => />; smt().
+auto => />; smt().
+qed.
+lemma aggregate_generate_count (c:int) :
+ hoare [T.FwdO(Hash,O,S.CntG(Go)).gen : S.CntG.ng<=c ==> S.CntG.ng<=c+1].
+proof.
+proc; sp; if; last by auto => />; smt().
+if; last by auto => />; smt().
+inline S.CntG(Go).gen; wp; call (_ : true); auto => />; smt().
+qed.
+lemma aggregate_handler_counts (cs cg:int) :
+ hoare [T.AForgeOracle(T.PS.Traced(O),T.FwdO(Hash,O,S.CntG(Go))).get :
+  S.CntG.ns<=cs /\ S.CntG.ng<=cg ==>
+  S.CntG.ns<=cs+2*max 0 T.n /\ S.CntG.ng<=cg+1].
+proof.
+proc; sp; match.
++ wp; call (_ : true); auto => />; smt().
++ wp; call (aggregate_generate_count cg); auto => />; smt().
++ conseq (_ : true ==> true); auto => />; smt().
++ wp; call (aggregate_row_signs cs); auto => />; smt().
+qed.
+lemma aggregate_forge_counts (cs cg b:int) :
+ hoare [T.AM.Direct(T.AForgeOracle(T.PS.Traced(O),T.FwdO(Hash,O,S.CntG(Go)))).main :
+  S.CntG.ns<=cs /\ S.CntG.ng<=cg /\ arg.`2=b ==>
+  S.CntG.ns<=cs+2*max 0 T.n*max 0 b /\ S.CntG.ng<=cg+max 0 b].
+proof.
+proc; while (0<=f /\ S.CntG.ns+2*max 0 T.n*f<=cs+2*max 0 T.n*max 0 b /\
+ S.CntG.ng+f<=cg+max 0 b).
++ exlim S.CntG.ns,S.CntG.ng,f => ns ng fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ S.CntG.ns<=ns+2*max 0 T.n /\ S.CntG.ng<=ng+1 /\
+    ns+2*max 0 T.n*fuel<=cs+2*max 0 T.n*max 0 b /\ ng+fuel<=cg+max 0 b).
+  - call (aggregate_handler_counts ns ng); auto => />; smt().
+  rcondt 1; first by auto => />; smt().
+  auto => />; smt().
+auto => />; smt().
+qed.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+lemma aggregate_adversary_counts (cs cg:int) :
+ hoare [T.Adversary(T.PS.Traced(O),T.FwdO(Hash,O,S.CntG(Go))).forge :
+ S.CntG.ns<=cs /\ S.CntG.ng<=cg ==>
+ S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap].
+proof.
+proc; wp; ecall (aggregate_forge_counts cs cg (T.abudget (T.AForge T.Adversary.st))).
+auto => />; smt(cap_nonnegative abudget_cap).
+qed.
+lemma aggregate_sim_counts (cs cg:int) :
+ hoare [T.SimR(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary,O,T.FwdO(Hash,O,S.CntG(Go))).run :
+ S.CntG.ns<=cs /\ S.CntG.ng<=cg ==>
+ S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap].
+proof.
+proc; seq 14 : (S.CntG.ns<=cs /\ S.CntG.ng<=cg).
++ conseq (_ : true ==> true); auto.
+if; last by auto => />; smt(cap_nonnegative).
+seq 1 : (S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap).
++ call (aggregate_adversary_counts cs cg); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma aggregate_reduction_counts (cs cg:int) :
+ hoare [SchnorrAggregate(O,S.CntG(Go)).run :
+ S.CntG.ns<=cs /\ S.CntG.ng<=cg ==>
+ S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap].
+proof.
+proc; seq 4 : (S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap).
++ call (aggregate_sim_counts cs cg); conseq (_ : true ==> true); auto.
+conseq (_ : true ==> true); auto.
+qed.
+end section AggregateCounts.
+
+section AggregateAdapterCounts.
+declare module P <: S.POr {-SchnorrAggregate,-WithLottery,-S.WithAux,-S.CntG}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+lemma aggregate_adapter_counts (cs cg:int) :
+ hoare [S.AggWithAux(LiftAggregate(SchnorrAggregate),S.ROv(P),S.CntG(S.GOv(P))).run :
+ S.CntG.ns<=cs /\ S.CntG.ng<=cg ==>
+ S.CntG.ns<=cs+2*max 0 T.n*kernel_cap /\ S.CntG.ng<=cg+kernel_cap].
+proof.
+proc; inline LiftAggregate(SchnorrAggregate,S.WithAux(S.ROv(P)),S.CntG(S.GOv(P))).run.
+wp; call (aggregate_reduction_counts (WithLottery(S.WithAux(S.ROv(P)))) (S.GOv(P))
+ cap_nonnegative abudget_cap cs cg).
+inline WithLottery(S.WithAux(S.ROv(P))).init S.WithAux(S.ROv(P)).init; auto.
+qed.
+lemma schnorr_aggregate_signing_count :
+ hoare [S.AggWithAux(LiftAggregate(SchnorrAggregate),S.ROv(P),S.CntG(S.GOv(P))).run :
+ S.CntG.ns=0 ==> S.CntG.ns<=2*max 0 T.n*kernel_cap].
+proof.
+proc*; exlim S.CntG.ng => cg; call (aggregate_adapter_counts 0 cg); auto => />; smt().
+qed.
+lemma schnorr_aggregate_key_count :
+ hoare [S.AggWithAux(LiftAggregate(SchnorrAggregate),S.ROv(P),S.CntG(S.GOv(P))).run :
+ S.CntG.ng=0 /\ S.CntG.seen=fset0 ==> S.CntG.ng<=kernel_cap].
+proof.
+proc*; exlim S.CntG.ns => cs; call (aggregate_adapter_counts cs 0); auto => />; smt().
+qed.
+end section AggregateAdapterCounts.

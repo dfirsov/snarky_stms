@@ -1,0 +1,649 @@
+(* Explicit continuations for the Blot reduction.  This module defines
+   the execution adapter; its equivalence obligation is documented in
+   COMPOSITION.md.  In particular, defining an adapter is not a proof of
+   the end-to-end security theorem. *)
+require import AllCore List FSet FMap Distr.
+require LotteryBounds.
+clone include LotteryBounds.
+
+op lottery_keys : hk distr.
+
+module MachineHash (O : MS.Oracle) = {
+  proc gen() : hk = {
+    var k;
+    k <$ lottery_keys;
+    return k;
+  }
+  proc eval(k : hk, x : lin) : int = {
+    var y;
+    y <@ O.get(HQ (hq k x));
+    return ofHR y;
+  }
+}.
+
+lemma machinehash_eval_ro k x :
+  phoare [MachineHash(FO).eval : arg = (k, x)
+    ==> res = hval FO.h (hq k x)] = 1%r.
+proof. by proc; inline FO.get; auto. qed.
+
+lemma machinehash_gen_noH :
+  equiv [MachineHash(FO).gen ~ MachineHash(FO).gen : true ==> ={res}].
+proof. by proc; auto. qed.
+
+section HashTermination.
+declare module O <: MS.Oracle.
+declare axiom lottery_keys_ll : is_lossless lottery_keys.
+
+lemma machinehash_gen_ll : islossless MachineHash(O).gen.
+proof. by proc; auto => />; exact lottery_keys_ll. qed.
+end section HashTermination.
+
+(* The entire local part of relation eligibility.  Exposing this option
+   makes the only suspension point (the lottery call) explicit. *)
+op eligible_query (p : rpp) (a : avk) (m : msg) (g : share) : lin option =
+  if g.`s_pos <= a.`2 /\
+     VC.verify p.`3 a.`1 g.`s_pos (Some g.`s_vk, g.`s_th) g.`s_open
+  then if MS.proj p.`1 g.`s_stop = None then None
+       else enc_lot (enc_top m.`1) g.`s_idx (oget (MS.proj p.`1 g.`s_stop))
+  else None.
+
+module EligibleQuery (H : LH.Scheme) (O : MS.Oracle) = {
+  proc run(p : rpp, a : avk, m : msg, g : share) : bool = {
+    var l, v, b;
+    l <- eligible_query p a m g;
+    b <- false;
+    if (l <> None) {
+      v <@ H(O).eval(p.`2, oget l);
+      b <- v < g.`s_th;
+    }
+    return b;
+  }
+}.
+
+section Eligibility.
+declare module M <: MS.Scheme.
+declare module H <: LH.Scheme.
+declare module O <: MS.Oracle {-H}.
+
+lemma eligible_suspend :
+  equiv [RS(M, H, O).eligible ~ EligibleQuery(H, O).run :
+    ={arg, glob H, glob O} ==> ={res, glob H, glob O}].
+proof.
+proc; sp.
+if{1}.
+- sp; if{1}.
+  + sp; if; first by auto => />; rewrite /eligible_query; smt().
+    - wp; call (_ : ={glob O}); first by sim.
+      by auto => />; rewrite /eligible_query; smt().
+    by auto => />.
+  + rcondf{2} 1; first by auto => />; rewrite /eligible_query; smt().
+    by auto.
+- rcondf{2} 1; first by auto => />; rewrite /eligible_query; smt().
+  by auto.
+qed.
+end section Eligibility.
+
+op ur_hash (r : ur) = with r = URH v => v with r = URGen _ => witness
+  with r = URCor _ => witness with r = URRev _ => witness with r = URGo => witness.
+op ur_gen (r : ur) = with r = URGen v => v with r = URH _ => None
+  with r = URCor _ => None with r = URRev _ => None with r = URGo => None.
+op ur_cor (r : ur) = with r = URCor v => v with r = URH _ => None
+  with r = URGen _ => None with r = URRev _ => None with r = URGo => None.
+op ur_rev (r : ur) = with r = URRev v => v with r = URH _ => None
+  with r = URGen _ => None with r = URCor _ => None with r = URGo => None.
+
+(* PCs 0/1/3/4/5 run the extractor setup, weight selection, adversary,
+   verification, and extraction kernels.  PCs 10/11/13/14/15 wait for
+   their raw lottery responses; 20/21 for registry responses; 30--33
+   implement signing; 40--43 implement the verification relation.
+   2 ends weight selection and 6 ends the computation.
+
+   All mutable local state is in s.  Public MS procedures and Omega
+   are oracle arguments, not part of the saved adversary state. *)
+module BlotScheduler (O : FOracle) (MA : MSAlg) = {
+  var s : blot_state
+
+  proc astep(r : ar) : unit = {
+    var p;
+    p <$ AM.step s.`mb_am.`1 r;
+    s <- {| s with mb_am = (p.`1, p.`2, s.`mb_am.`3 - 1) |};
+  }
+  proc pstep(r : pr) : unit = {
+    var p;
+    p <$ PM.step s.`mb_pm.`1 r;
+    s <- {| s with mb_pm = (p.`1, p.`2, s.`mb_pm.`3 - 1) |};
+  }
+  proc xstep(r : rout) : unit = {
+    var p;
+    p <$ XM.step s.`mb_xm.`1 r;
+    s <- {| s with mb_xm = (p.`1, p.`2, s.`mb_xm.`3 - 1) |};
+  }
+  proc trace(q : rin, r : rout) : unit = {
+    if (ps_dom q) {
+      s <- {| s with mb_trace = s.`mb_trace ++ [(q, r)] |};
+    }
+  }
+  proc raw(q : rin, pc : int) : unit = {
+    var y;
+    match q with
+    | HQ _ => { s <- {| s with mb_query = q; mb_pc = pc + 10 |}; }
+    | OQ b => {
+        y <@ O.get(b);
+        trace(q, OR y);
+        if (pc = 0 \/ pc = 5) { xstep(OR y); }
+        if (pc = 1 \/ pc = 3) { astep(AROracle (OR y)); }
+        if (pc = 4) { pstep(PROracle (OR y)); }
+      }
+    end;
+  }
+  proc row_add(z : share option) : unit = {
+    s <- {| s with mb_row = s.`mb_row ++ [(oget s.`mb_vk.[s.`mb_i], z)];
+                   mb_j = s.`mb_j + 1; mb_pc = 30 |};
+  }
+
+  proc sign_row_begin(i : int, m : msg, vks : vk option list) : unit = {
+    s <- {| s with mb_i = i; mb_m = m; mb_vks = vks;
+                   mb_row = []; mb_j = 1; mb_pc = 30 |};
+  }
+
+  proc sign_row_finish() : STMS.row option = {
+    s <- {| s with mb_sgnd = s.`mb_sgnd.[(s.`mb_m.`1, s.`mb_vks) <-
+             STMS.signers s.`mb_sgnd s.`mb_m.`1 s.`mb_vks `|` fset1 s.`mb_i]; mb_pc = 3 |};
+    return Some s.`mb_row;
+  }
+
+  proc sign_start() : unit = {
+    var ca;
+          ca <- reg_commit s.`mb_p.`3 s.`mb_vks s.`mb_ws;
+          if (ca <> None /\ 1 <= s.`mb_i <= size s.`mb_vks /\
+              STMS.nth1 s.`mb_vks s.`mb_i <> None /\
+              mdom ((oget ca).`1, size s.`mb_vks, wtotal s.`mb_ws) s.`mb_m) {
+            s <- {| s with mb_ca = ca;
+              mb_th = theta (nth 0 s.`mb_ws (s.`mb_i - 1)) (wtotal s.`mb_ws); mb_pc = 31 |};
+          } else { row_add(None); }
+  }
+
+  proc sign_topic(o : sig option) : unit = {
+    var zf, l;
+
+      s <- {| s with mb_stop = oget o |};
+      zf <- MS.proj s.`mb_p.`1 s.`mb_stop;
+      l <- if zf = None then None else enc_lot (enc_top s.`mb_m.`1) s.`mb_j (oget zf);
+      if (l <> None) {
+        s <- {| s with mb_query = HQ (hq s.`mb_p.`2 (oget l)); mb_pc = 32 |};
+      } else { row_add(None); }
+  }
+
+  proc sign_hash(v : int) : unit = {
+    var opn;
+
+      trace(s.`mb_query, HR (v));
+      opn <- None;
+      if (v < s.`mb_th) {
+        opn <- VC.vopen s.`mb_p.`3 (oget s.`mb_ca).`1 (oget s.`mb_ca).`2 s.`mb_i;
+      }
+      if (opn <> None) {
+        s <- {| s with mb_open = oget opn; mb_pc = 33 |};
+      } else { row_add(None); }
+  }
+
+  proc sign_body(o : sig option) : unit = {
+
+      row_add(Some {| s_pos = s.`mb_i; s_idx = s.`mb_j;
+        s_vk = oget (STMS.nth1 s.`mb_vks s.`mb_i); s_th = s.`mb_th;
+        s_open = s.`mb_open; s_stop = s.`mb_stop; s_sig = oget o |});
+  }
+
+  proc relation_start() : unit = {
+    var b, ak, at;
+        b <- false;
+        ak <- None;
+        if (mdom s.`mb_rx.`1 s.`mb_rx.`2 /\ size s.`mb_rz = t /\
+            all share_ok s.`mb_rz /\ idx_sorted s.`mb_rz) {
+          ak <@ MA.akey(s.`mb_rp.`1, map (fun g => g.`s_vk) s.`mb_rz);
+          at <@ MA.asig(s.`mb_rp.`1, map (fun g => (g.`s_vk, g.`s_stop)) s.`mb_rz);
+          if (ak <> None /\ at <> None) {
+            b <@ MA.aver(s.`mb_rp.`1, oget ak, enc_top s.`mb_rx.`2.`1, oget at);
+          }
+        }
+        s <- {| s with mb_rak = ak; mb_rb = b; mb_ri = 0; mb_pc = 41 |};
+  }
+
+  proc relation_prepare() : unit = {
+    var g, l;
+
+        if (s.`mb_rb /\ s.`mb_ri < t) {
+          g <- nth witness s.`mb_rz s.`mb_ri;
+          l <- eligible_query s.`mb_rp s.`mb_rx.`1 s.`mb_rx.`2 g;
+          if (l <> None) {
+            s <- {| s with mb_slot = g; mb_query = HQ (hq s.`mb_rp.`2 (oget l)); mb_pc = 42 |};
+          } else { s <- {| s with mb_rb = false; mb_ri = s.`mb_ri + 1 |}; }
+        } else { s <- {| s with mb_pc = 43 |}; }
+  }
+
+  proc relation_hash(v : int) : unit = {
+
+      trace(s.`mb_query, HR (v));
+      s <- {| s with mb_rb = v < s.`mb_slot.`s_th; mb_ri = s.`mb_ri + 1; mb_pc = 41 |};
+  }
+
+  proc relation_finish() : bool = {
+    var b, at;
+
+        b <- false;
+        if (s.`mb_rb) {
+          at <@ MA.asig(s.`mb_rp.`1, map (fun g => (g.`s_vk, g.`s_sig)) s.`mb_rz);
+          if (at <> None) {
+            b <@ MA.aver(s.`mb_rp.`1, oget s.`mb_rak, enc_full s.`mb_rx.`2, oget at);
+          }
+        }
+    return b;
+  }
+
+  proc advance_step() : ustep option = {
+    var halted, out, aq0, pq0, ar0, xr, pr0, ap, pp, xp, ai, pi, xi;
+    var w, f, cu, b, pms, pvc, k, rwopt;
+    var qt : ps_pp * td;
+    halted <- false;
+    out <- UForge (witness, [], []);
+      if (s.`mb_pc = 0 \/ s.`mb_pc = 5) {
+        if (XM.asking s.`mb_xm.`2 /\ 0 < s.`mb_xm.`3) {
+          raw(XM.question s.`mb_xm.`2, s.`mb_pc);
+        } else {
+          xr <- XM.result s.`mb_xm.`2;
+          if (s.`mb_pc = 0) {
+            qt <- witness;
+            s <- {| s with mb_q = qt.`1; mb_td = qt.`2 |};
+            if (xr <> None) {
+              match oget xr with
+              | XParameters v => { s <- {| s with mb_q = v.`1; mb_td = v.`2 |}; }
+              | XWitness _ => { }
+              end;
+            }
+            ai <- ASetW (s.`mb_p, s.`mb_q);
+            ap <$ AM.start ai;
+            s <- {| s with mb_am = (ap.`1, ap.`2, max 0 (abudget ai)); mb_pc = 1 |};
+          } else {
+            if (xr <> None) {
+              match oget xr with
+              | XParameters _ => { }
+              | XWitness v => { s <- {| s with mb_z = v |}; }
+              end;
+            }
+            s <- {| s with mb_pc = 6 |};
+          }
+        }
+      } else { if (s.`mb_pc = 1 \/ s.`mb_pc = 3) {
+        if (AM.asking s.`mb_am.`2 /\ 0 < s.`mb_am.`3) {
+          aq0 <- AM.question s.`mb_am.`2;
+          match aq0 with
+          | AQOracle q => { raw(q, s.`mb_pc); }
+          | AQGen i => {
+              if (s.`mb_pc = 3 /\ 1 <= i <= s.`mb_nn) {
+                if (i \notin s.`mb_hon /\ i \notin s.`mb_cor) {
+                  s <- {| s with mb_i = i; mb_pc = 20 |};
+                } else { astep(ARGen s.`mb_vk.[i]); }
+              } else { astep(ARGen None); }
+            }
+          | AQCorrupt i => {
+              if (s.`mb_pc = 3 /\ 1 <= i <= s.`mb_nn) {
+                s <- {| s with mb_i = i; mb_cor = s.`mb_cor `|` fset1 i;
+                               mb_hon = s.`mb_hon `\` fset1 i; mb_pc = 21 |};
+              } else { astep(ARCorrupt None); }
+            }
+          | AQSign i m vks => {
+              if (s.`mb_pc = 3 /\ i \in s.`mb_hon /\
+                  STMS.nth1 vks i = s.`mb_vk.[i] /\ app_msp m) {
+                sign_row_begin(i, m, vks);
+              } else { astep(ARSign None); }
+            }
+          end;
+        } else {
+          ar0 <- AM.result s.`mb_am.`2;
+          s <- {| s with mb_as = (oget ar0).`1 |};
+          if (s.`mb_pc = 1) {
+            w <- [];
+            if (ar0 <> None) {
+              match (oget ar0).`2 with
+              | AWeights v => { w <- v; }
+              | AForgery _ => { }
+              end;
+            }
+            if (size w <= nmax /\ 0 < wtotal w <= wmax /\ all (fun v => 0 <= v) w) {
+              s <- {| s with mb_ws = w; mb_nn = size w; mb_ww = wtotal w |};
+            }
+            s <- {| s with mb_pc = 2 |};
+          } else {
+            f <- ([], witness, witness, witness);
+            if (ar0 <> None) {
+              match (oget ar0).`2 with
+              | AWeights _ => { }
+              | AForgery v => { f <- v; }
+              end;
+            }
+            s <- {| s with mb_output = f; mb_z = None; mb_pc = 6 |};
+            cu <- s.`mb_cor `|` STMS.substituted s.`mb_vk f.`1 s.`mb_nn
+                  `|` STMS.signers s.`mb_sgnd f.`3.`1 f.`1;
+            if (size f.`1 = s.`mb_nn /\
+                (STMS.stake s.`mb_ws cu)%r <= alpha * s.`mb_ww%r /\
+                app_msp f.`3 /\ acheck s.`mb_p.`3 f.`1 s.`mb_ws f.`2 /\
+                s.`mb_ww = f.`2.`3 /\ mdom f.`2 f.`3) {
+              pi <- PVerify s.`mb_q (f.`2, f.`3) f.`4;
+              pp <$ PM.start pi;
+              s <- {| s with mb_pm = (pp.`1, pp.`2, max 0 (pbudget pi)); mb_pc = 4 |};
+            }
+          }
+        }
+      } else { if (s.`mb_pc = 4) {
+        if (PM.asking s.`mb_pm.`2 /\ 0 < s.`mb_pm.`3) {
+          pq0 <- PM.question s.`mb_pm.`2;
+          match pq0 with
+          | PQOracle q => { raw(q, 4); }
+          | PQSetup => {
+              pms <@ MA.setup();
+              pvc <$ VC.dsetup;
+              k <$ lottery_keys;
+              pstep(PRSetup (pms, k, pvc));
+            }
+          | PQEval p x z => {
+              s <- {| s with mb_rp = p; mb_rx = x; mb_rz = z; mb_pc = 40 |};
+            }
+          end;
+        } else {
+          pr0 <- PM.result s.`mb_pm.`2;
+          b <- false;
+          if (pr0 <> None) {
+            match oget pr0 with
+            | PParameters _ => { }
+            | PProof _ => { }
+            | PAccept v => { b <- v; }
+            end;
+          }
+          s <- {| s with mb_pc = 6 |};
+          if (b) {
+            xi <- XExtract s.`mb_td s.`mb_q (s.`mb_output.`2, s.`mb_output.`3)
+                           s.`mb_output.`4 s.`mb_trace;
+            xp <$ XM.start xi;
+            s <- {| s with mb_xm = (xp.`1, xp.`2, max 0 (xbudget xi)); mb_pc = 5 |};
+          }
+        }
+      } else { if (s.`mb_pc = 30) {
+        if (s.`mb_j <= n) {
+          sign_start();
+        } else {
+          rwopt <@ sign_row_finish();
+          astep(ARSign rwopt);
+        }
+      } else { if (s.`mb_pc = 40) {
+        relation_start();
+      } else { if (s.`mb_pc = 41) {
+        relation_prepare();
+      } else { if (s.`mb_pc = 43) {
+        b <@ relation_finish();
+        pstep(PREval b);
+        s <- {| s with mb_pc = 4 |};
+      } else {
+        halted <- true;
+        if (s.`mb_pc = 2) { out <- USetW s.`mb_ws; }
+        if (s.`mb_pc = 6) {
+          out <- UForge (s.`mb_output.`3.`1.`2, s.`mb_output.`1, slots (odflt [] s.`mb_z));
+        }
+        if (s.`mb_pc = 10 \/ s.`mb_pc = 11 \/ s.`mb_pc = 13 \/
+            s.`mb_pc = 14 \/ s.`mb_pc = 15 \/ s.`mb_pc = 32 \/ s.`mb_pc = 42) {
+          match s.`mb_query with
+          | HQ a => { out <- UAsk (UQH a); }
+          | OQ _ => { }
+          end;
+        }
+        if (s.`mb_pc = 20) { out <- UAsk (UQGen s.`mb_i); }
+        if (s.`mb_pc = 21) { out <- UAsk (UQCor s.`mb_i); }
+        if (s.`mb_pc = 31) { out <- UAsk (UQRev (s.`mb_i, enc_top s.`mb_m.`1)); }
+        if (s.`mb_pc = 33) { out <- UAsk (UQRev (s.`mb_i, enc_full s.`mb_m)); }
+      } } } } } } }
+    return if halted then Some out else None;
+  }
+
+  proc advance() : ustep = {
+    var r;
+    r <- None;
+    while (r = None) {
+      r <@ advance_step();
+    }
+    return oget r;
+  }
+
+  proc init(pms : ms_pp, pvc : vc_pp, k : hk) : ustep = {
+    var p, r, x;
+    s <- blot_initial (pms, k, pvc);
+    x <- XSetup s.`mb_p;
+    p <$ XM.start x;
+    s <- {| s with mb_xm = (p.`1, p.`2, max 0 (xbudget x)) |};
+    r <@ advance();
+    return r;
+  }
+
+  proc resume(r : ur) : unit = {
+    var pc, ai, ap;
+    pc <- s.`mb_pc;
+    if (pc = 2) {
+      ai <- AForge s.`mb_as;
+      ap <$ AM.start ai;
+      s <- {| s with mb_am = (ap.`1, ap.`2, max 0 (abudget ai)); mb_pc = 3 |};
+    } else { if (pc = 10 \/ pc = 11 \/ pc = 13 \/ pc = 14 \/ pc = 15) {
+      trace(s.`mb_query, HR (ur_hash r));
+      s <- {| s with mb_pc = pc - 10 |};
+      if (pc = 10 \/ pc = 15) { xstep(HR (ur_hash r)); }
+      else { if (pc = 11 \/ pc = 13) { astep(AROracle (HR (ur_hash r))); }
+      else { if (pc = 14) { pstep(PROracle (HR (ur_hash r))); } } }
+    } else { if (pc = 20) {
+      s <- {| s with mb_vk = s.`mb_vk.[s.`mb_i <- oget (ur_gen r)];
+                     mb_hon = s.`mb_hon `|` fset1 s.`mb_i; mb_pc = 3 |};
+      astep(ARGen s.`mb_vk.[s.`mb_i]);
+    } else { if (pc = 21) {
+      astep(ARCorrupt (ur_cor r));
+      s <- {| s with mb_pc = 3 |};
+    } else { if (pc = 31) { sign_topic(ur_rev r); }
+    else { if (pc = 32) { sign_hash(ur_hash r); }
+    else { if (pc = 33) { sign_body(ur_rev r); }
+    else { if (pc = 42) { relation_hash(ur_hash r); } } } } } } } }
+  }
+
+  proc next(r : ur) : ustep = {
+    var out;
+    resume(r);
+    out <@ advance();
+    return out;
+  }
+
+  proc getState() : ustate = { return s; }
+  proc setState(st : ustate) : unit = { s <- st; }
+}.
+
+section Snapshot.
+declare module O <: FOracle.
+declare module MA <: MSAlg.
+
+lemma scheduler_trace (st : blot_state) q y :
+  phoare [BlotScheduler(O, MA).trace : BlotScheduler.s = st /\ arg = (q, y)
+    ==> BlotScheduler.s =
+      (if ps_dom q then {| st with mb_trace = st.`mb_trace ++ [(q, y)] |} else st)] = 1%r.
+proof. by proc; auto => />; smt(). qed.
+
+lemma scheduler_astep :
+  equiv [BlotScheduler(O, MA).astep ~ AM.Machine.next :
+    arg{1} = arg{2} /\
+    BlotScheduler.s{1}.`mb_am = (AM.Machine.st, AM.Machine.cmd, AM.Machine.fuel){2} /\
+    AM.asking AM.Machine.cmd{2} /\ 0 < AM.Machine.fuel{2}
+    ==> BlotScheduler.s{1}.`mb_am = (AM.Machine.st, AM.Machine.cmd, AM.Machine.fuel){2}].
+proof.
+proc; rcondt{2} 1; first by auto.
+rcondt{2} 1; first by auto.
+by auto => />; smt().
+qed.
+
+lemma scheduler_pstep :
+  equiv [BlotScheduler(O, MA).pstep ~ PM.Machine.next :
+    arg{1} = arg{2} /\
+    BlotScheduler.s{1}.`mb_pm = (PM.Machine.st, PM.Machine.cmd, PM.Machine.fuel){2} /\
+    PM.asking PM.Machine.cmd{2} /\ 0 < PM.Machine.fuel{2}
+    ==> BlotScheduler.s{1}.`mb_pm = (PM.Machine.st, PM.Machine.cmd, PM.Machine.fuel){2}].
+proof.
+proc; rcondt{2} 1; first by auto.
+rcondt{2} 1; first by auto.
+by auto => />; smt().
+qed.
+
+lemma scheduler_xstep :
+  equiv [BlotScheduler(O, MA).xstep ~ XM.Machine.next :
+    arg{1} = arg{2} /\
+    BlotScheduler.s{1}.`mb_xm = (XM.Machine.st, XM.Machine.cmd, XM.Machine.fuel){2} /\
+    XM.asking XM.Machine.cmd{2} /\ 0 < XM.Machine.fuel{2}
+    ==> BlotScheduler.s{1}.`mb_xm = (XM.Machine.st, XM.Machine.cmd, XM.Machine.fuel){2}].
+proof.
+proc; rcondt{2} 1; first by auto.
+rcondt{2} 1; first by auto.
+by auto => />; smt().
+qed.
+
+lemma scheduler_save (st : blot_state) :
+  phoare [BlotScheduler(O, MA).getState : BlotScheduler.s = st
+    ==> BlotScheduler.s = st /\ res = st] = 1%r.
+proof. by proc; auto. qed.
+
+lemma scheduler_restore (st : blot_state) :
+  phoare [BlotScheduler(O, MA).setState : arg = st
+    ==> BlotScheduler.s = st] = 1%r.
+proof. by proc; auto. qed.
+
+lemma scheduler_restore_ll : islossless BlotScheduler(O, MA).setState.
+proof. by proc; auto. qed.
+
+(* This is the actual rewindability premise of lottery_ro_bounds,
+   specialized to this adapter, rather than a state-serialization axiom. *)
+lemma scheduler_rewindable : exists (f : (glob BlotScheduler) -> ustate),
+  (forall (g : glob BlotScheduler),
+    phoare [BlotScheduler(O, MA).getState : (glob BlotScheduler) = g
+      ==> (glob BlotScheduler) = g /\ res = f g] = 1%r) /\
+  (forall (g : glob BlotScheduler),
+    phoare [BlotScheduler(O, MA).setState : arg = f g
+      ==> (glob BlotScheduler) = g] = 1%r) /\
+  islossless BlotScheduler(O, MA).setState.
+proof.
+exists (fun (g : glob BlotScheduler) => g).
+split; first by move=> g; proc; auto.
+split; first by move=> g; proc; auto.
+exact scheduler_restore_ll.
+qed.
+
+end section Snapshot.
+
+(* Oracle-parametric versions of the lottery component reductions.
+   The original reductions read Omega through OmO (the fixed FO table).
+   These versions forward those same reads through the supplied RO, so
+   Schnorr's challenge-query counter sees them. *)
+module BCanOracle (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : (vk * ms_msg * sig) list = {
+    var pv, s, u, vks, sl, x, r;
+
+    HE.f <$ dH;
+    pv <$ VC.dsetup;
+    s <@ UCore(As, OmR(RO), ALI(MSc, H, OmR(RO)), HE, UOL(ALI(MSc, H, OmR(RO)))).init2(pv, pp);
+    while (is_ask s) {
+      s <@ UCore(As, OmR(RO), ALI(MSc, H, OmR(RO)), HE, UOL(ALI(MSc, H, OmR(RO)))).next(RDeclare);
+    }
+    r <- [];
+    if (UCore.wn) {
+      (u, vks, sl) <- UCore.fo;
+      x <- enc_top (oget (akey UCore.pvc vks UCore.ws), u);
+      r <- map (fun (s : int * int * sig) => (oget (STMS.nth1 vks s.`2), x, s.`3)) sl;
+    }
+    return r;
+  }
+}.
+
+module BPFOracle (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : int * ms_msg * sproj = {
+    var pv, s;
+
+    HPP.cnt  <- 0;
+    UOP.stop <- false;
+    UOP.px   <- None;
+    UOP.out  <- witness;
+    pv <$ VC.dsetup;
+    s <@ UCore(As, OmR(RO), ALI(MSc, H, OmR(RO)), HPP, UOP(ALI(MSc, H, OmR(RO)), O)).init2(pv, pp);
+    while (is_ask s /\ ! UOP.stop) {
+      s <@ UCore(As, OmR(RO), ALI(MSc, H, OmR(RO)), HPP, UOP(ALI(MSc, H, OmR(RO)), O)).next(RDeclare);
+    }
+    return (h0, UOP.out.`1, UOP.out.`2);
+  }
+}.
+
+module BPPOracle (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : int * ms_msg * sproj = {
+    var r;
+
+    UOP.g  <$ [1 .. nN];
+    HPP.l0 <$ [1 .. qlot];
+    r <@ BPFOracle(MSc, H, As, RO, O).run(pp);
+    return r;
+  }
+}.
+
+section OracleForwarding.
+declare module MSc <: MS.Scheme {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO}.
+declare module H <: LH.Scheme {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO, -MSc}.
+declare module As <: Adv_UGS {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO, -MSc, -H}.
+declare module O <: MS.GOracles {-UCore, -UOL, -UOP, -HPP, -HE, -H, -As}.
+
+lemma bcan_oracle :
+  equiv [BCan(MSc, H, As, FO, O).run ~ BCanOracle(MSc, H, As, FO, O).run :
+    ={arg, glob MSc, glob H, glob As, FO.h}
+    ==> ={res, glob MSc, glob H, glob As, FO.h}].
+proof. proc; sim (: ={FO.h}); proc; inline *; auto. qed.
+
+lemma bpf_oracle :
+  equiv [BPF(MSc, H, As, FO, MS.MSO(MSc, FO)).run ~ BPFOracle(MSc, H, As, FO, MS.MSO(MSc, FO)).run :
+    ={arg, glob MSc, glob H, glob As, glob MS.MSO, FO.h, UOP.g, HPP.l0}
+    ==> ={res, glob MSc, glob H, glob As, glob MS.MSO, FO.h}].
+proof. proc; sim (: ={FO.h}); proc; inline *; auto. qed.
+
+lemma bpp_oracle :
+  equiv [BPP(MSc, H, As, FO, MS.MSO(MSc, FO)).run ~ BPPOracle(MSc, H, As, FO, MS.MSO(MSc, FO)).run :
+    ={arg, glob MSc, glob H, glob As, glob MS.MSO, FO.h}
+    ==> ={res, glob MSc, glob H, glob As, glob MS.MSO, FO.h}].
+proof. by proc; call bpf_oracle; auto. qed.
+
+end section OracleForwarding.
+
+section OracleForwardingGames.
+declare module MSc <: MS.Scheme {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO}.
+declare module H <: LH.Scheme {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO, -MSc}.
+declare module As <: Adv_UGS {-FO, -UCore, -UOL, -UOP, -HPP, -HE, -MS.MSO, -MSc, -H}.
+
+lemma bcan_oracle_game :
+  equiv [ProjCanon(MSc, BCan(MSc, H, As)).main ~
+         ProjCanon(MSc, BCanOracle(MSc, H, As)).main :
+    ={glob MSc, glob H, glob As} ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={b, l, FO.h, glob MSc, glob H, glob As, glob MS.MSO}).
+- call (bcan_oracle MSc H As (MS.MSO(MSc, FO))).
+  call (_ : ={glob MSc, FO.h} ==> ={glob MSc, FO.h, glob MS.MSO}); first by sim.
+  by inline FO.init; auto => />.
+by sim.
+qed.
+
+lemma bpp_oracle_game :
+  equiv [MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main ~
+         MS.ProjPred(MSc, FO, BPPOracle(MSc, H, As)).main :
+    ={glob MSc, glob H, glob As} ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={b, i, m, sf, FO.h, glob MSc, glob H, glob As, glob MS.MSO}).
+- call (bpp_oracle MSc H As).
+  call (_ : ={glob MSc, FO.h} ==> ={glob MSc, FO.h, glob MS.MSO}); first by sim.
+  by inline FO.init; auto => />.
+by sim.
+qed.
+
+end section OracleForwardingGames.

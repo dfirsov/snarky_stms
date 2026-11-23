@@ -46,21 +46,22 @@ by move: hc => /= ->.
 qed.
 
 op dec_top (x : ms_msg) : topic option =
-  if exists tp, enc_top tp = x
-  then Some (choiceb (fun tp => enc_top tp = x) witness)
+  if exists tp, topic_valid tp /\ enc_top tp = x
+  then Some (choiceb (fun tp => topic_valid tp /\ enc_top tp = x) witness)
   else None.
 
-lemma dec_top_enc tp : dec_top (enc_top tp) = Some tp.
+lemma dec_top_enc tp : topic_valid tp => dec_top (enc_top tp) = Some tp.
 proof.
-rewrite /dec_top (_ : exists tp', enc_top tp' = enc_top tp) /=; 1: by exists tp.
-have := choicebP (fun tp' => enc_top tp' = enc_top tp) witness _; 1: by exists tp.
-by move=> /= h; apply enc_top_inj.
+move=> hv.
+rewrite /dec_top (_ : exists tp', topic_valid tp' /\ enc_top tp' = enc_top tp) /=; 1: by exists tp.
+have := choicebP (fun tp' => topic_valid tp' /\ enc_top tp' = enc_top tp) witness _; 1: by exists tp.
+by move=> /= [_ h]; apply (enc_top_inj _ _ hv h).
 qed.
 
 lemma dec_topK x tp : dec_top x = Some tp => enc_top tp = x.
 proof.
-rewrite /dec_top; case: (exists tp, enc_top tp = x) => //= h htp.
-have := choicebP (fun tp => enc_top tp = x) witness h.
+rewrite /dec_top; case: (exists tp, topic_valid tp /\ enc_top tp = x) => //= h htp.
+have := choicebP (fun tp => topic_valid tp /\ enc_top tp = x) witness h.
 by move: htp => /= ->.
 qed.
 
@@ -477,6 +478,10 @@ module UCore (As : Adv_UGS) (O : FOracle) (AL : FAlgI) (HO : HOr) (UO : UOr) = {
     } else {
       if (ph = 2) {
         fin();
+        ph <- 3;
+      } else {
+        (* Reachable here with ph = 3.  Totalize malformed saved phases
+           as well: FRun.loop is required to terminate from any memory. *)
         ph <- 3;
       }
     }
@@ -1312,7 +1317,7 @@ proc; if => //.
   + by move=> i; wp; sp; if => //; call uol_gen_eq; auto.
   + by move=> i; wp; sp; if => //; call uol_cor_eq; auto.
   by move=> pr; wp; sp; if => //; call uol_rev_eq; auto.
-by if => //; wp; call fin_eq; auto.
+by if => //; [wp; call fin_eq; auto | auto].
 qed.
 
 lemma core_next_eq : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HO1, UOL(ALI(MSc, H, OmO))).next ~ UCore(As, OmO, ALI(MSc, H, OmO), HO2, UOL(ALI(MSc, H, OmO))).next : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ J (glob HO1){1} (glob HO2){2} UCore.lt{1} UCore.dc{1} UCore.hk{1} UCore.pms{1}].
@@ -1388,7 +1393,7 @@ lemma dcok_final pvc ws dc k decl fo lw yw :
   1 <= lw <= k /\ akey pvc yw.`1 yw.`2 = decl.[lw].
 proof.
 move=> hd [hc [hx [-> [-> _]]]] /=; have [ht [hk hdl]] := hd _ hx.
-split=> //; rewrite hdl /x1 dec_top_enc /=.
+split=> //; rewrite hdl /x1 (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hc)) /=.
 by move: hc; case: (akey pvc fo.`2 ws).
 qed.
 
@@ -3379,7 +3384,7 @@ proof.
 move=> hc; rewrite /l1of; case: (MS.proj pms (nth witness fo.`3 0).`3 = None) => //= hz.
 case _ : (enc_lot _ _ _) => // l hl _ /=.
 rewrite cellof_hq (dec_lot_enc _ _ _ _ hl) /wtq cellof_hq (dec_lot_enc _ _ _ _ hl) /= /x1.
-by rewrite dec_top_enc.
+by rewrite (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hc)).
 qed.
 
 local lemma fq_spec : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).fq : true ==>
@@ -3685,7 +3690,7 @@ proc; if.
   inline *; sp; if; last by auto => /> &hr; rewrite /l4c /#.
   wp; call (_ : true) => //; auto => /> &hr _ _ _ hsn _ _ _ _ _ _ hnw _ _.
   by split; [apply snapok_rv | move=> hw; have := hnw].
-if; last by auto.
+if; last by auto => /> &hr; rewrite /l4c /#.
 by wp; call fin_l4; auto => /> &hr; rewrite /l4c /chk1 /chk0 => /> /#.
 qed.
 
@@ -4061,7 +4066,7 @@ qed.
 local lemma complete_s b0 : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HGL, UOL(ALI(MSc, H, OmO))).complete : sinv HGL.g HGL.l HGL.cnt HGL.snap HGL.rec UCore.lt UOL.vk UOL.hon UOL.cor UCore.nn UCore.ph /\ (b0 => bad3 HGL.g HGL.rec UOL.vk UOL.cor (omega FO.h) UCore.pms) ==> sinv HGL.g HGL.l HGL.cnt HGL.snap HGL.rec UCore.lt UOL.vk UOL.hon UOL.cor UCore.nn UCore.ph /\ (b0 => bad3 HGL.g HGL.rec UOL.vk UOL.cor (omega FO.h) UCore.pms)].
 proof.
 proc; if; last first.
-- if; last by auto.
+- if; last by auto => /> &hr hs *; apply (sinv_ph _ _ _ _ _ _ _ _ _ _ _ _ hs).
   by wp; call (fin_s b0); auto => /> &hr _ _ cnt rec snap lt hs _; apply (sinv_ph _ _ _ _ _ _ _ _ _ _ 2).
 wp; call (_ : true) => //; sp; match.
 - by wp; call (hv_s b0); auto.
@@ -4198,7 +4203,10 @@ rewrite BRA.big_int_recr 1:/# /=.
 have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : exists v, 1 <= v <= n + 1 /\ P v HG.snap UOL.vk FO.h UCore.pms]
        <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : (exists v, 1 <= v <= n /\ P v HG.snap UOL.vk FO.h UCore.pms) \/ P (n + 1) HG.snap UOL.vk FO.h UCore.pms].
 - by rewrite Pr[mu_sub] /#.
-rewrite Pr[mu_or]; smt(mu_bounded).
+have hnonneg : 0%r <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m :
+  (exists v, 1 <= v <= n /\ P v HG.snap UOL.vk FO.h UCore.pms) /\
+  P (n + 1) HG.snap UOL.vk FO.h UCore.pms] by smt(mu_bounded).
+rewrite Pr[mu_or]; smt().
 qed.
 
 local lemma pred_union e &m :
@@ -4471,7 +4479,7 @@ proc; if => //.
   + by move=> i; wp; sp; if => //; call (uol_gen_pp g0 l0); auto.
   + by move=> i; wp; sp; if => //; call (uol_cor_pp g0 l0); auto.
   by move=> pr; wp; sp; if => //; call (uol_rev_pp g0 l0); auto.
-by if => //; wp; call (fin_pp g0 l0); auto.
+by if => //; [wp; call (fin_pp g0 l0); auto | auto].
 qed.
 
 local lemma core_next_pp g0 l0 : equiv [UCore(As, OmO, ALI(MSc, H, OmO), HGL, UOL(ALI(MSc, H, OmO))).next ~ UCore(As, OmO, ALI(MSc, H, OmO), HPP, UOP(ALI(MSc, H, OmO), MS.MSO(MSc, FO))).next : ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1} /\ HGL.g{1} = g0 /\ UOP.g{2} = g0 /\ HGL.l{1} = l0 /\ HPP.l0{2} = l0 /\ HGL.cnt{1} = HPP.cnt{2} /\ MS.MSO.pp{2} = UCore.pms{1} /\ ipp g0 l0 g0 l0 HGL.cnt{1} HGL.rec{1} g0 l0 HGL.cnt{1} UOP.stop{2} UOP.px{2} UOP.out{2} UOL.sk{1} UOL.sk{2} MS.MSO.sk{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sgnd{2} UCore.pms{1} UOL.vk{1} UOL.hon{1} UOL.cor{1} UOL.rvld{1} UCore.pms{1} FO.h{1} /\ ! UOP.stop{2} ==> ={res} /\ ={UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1} /\ HGL.g{1} = g0 /\ UOP.g{2} = g0 /\ HGL.l{1} = l0 /\ HPP.l0{2} = l0 /\ HGL.cnt{1} = HPP.cnt{2} /\ MS.MSO.pp{2} = UCore.pms{1} /\ ipp g0 l0 g0 l0 HGL.cnt{1} HGL.rec{1} g0 l0 HGL.cnt{1} UOP.stop{2} UOP.px{2} UOP.out{2} UOL.sk{1} UOL.sk{2} MS.MSO.sk{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sgnd{2} UCore.pms{1} UOL.vk{1} UOL.hon{1} UOL.cor{1} UOL.rvld{1} UCore.pms{1} FO.h{1}].
@@ -4773,7 +4781,7 @@ have hslot : forall s, s \in fo.`3 => s.`1 \in LC.covq mh caps x.
   + by exists (oget (enc_lot x s.`1 z)); move: hel; rewrite /z /x; case: (enc_lot _ _ _).
   have hcell : cellof hk (lslot pms hk x s) = Some (x, s.`1, z).
   + by rewrite /lslot -/z hle /= cellof_hq (dec_lot_enc _ _ _ _ hle).
-  have hwq : wtq hk (lslot pms hk x s) by rewrite /wtq hcell /= /x /x1 dec_top_enc.
+  have hwq : wtq hk (lslot pms hk x s) by rewrite /wtq hcell /= /x /x1 (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hak)).
   have [[hcm hmv] | ?] := J4 _ hin hwq; last by smt().
   rewrite hcell /= in hcm; rewrite hcell /= in hmv.
   have [_ [hxc [hm0 [hmM _]]]] := J3 _ hcm.

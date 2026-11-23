@@ -1,0 +1,136 @@
+(* Total behavior of the fixing driver at stopped or malformed phases. *)
+require import AllCore.
+require STMSMachineRelation.
+clone include STMSMachineRelation.
+
+section DriverStopped.
+declare module As <: Adv_UGS.
+declare module O <: FOracle.
+declare module AL <: FAlgI.
+declare module HO <: HOr.
+declare module UO <: UOr.
+
+lemma peek_stopped :
+  phoare [UCore(As, O, AL, HO, UO).peek : UCore.ph = 3 ==>
+    UCore.ph = 3 /\ !is_ask res] = 1%r.
+proof.
+proc.
+rcondf 1; first by auto.
+rcondf 1; first by auto.
+rcondf 2; first by auto.
+rcondf 2; first by auto.
+rcondt 2; first by auto.
+by auto.
+qed.
+
+lemma complete_inactive :
+  phoare [UCore(As, O, AL, HO, UO).complete :
+    UCore.ph <> 0 /\ UCore.ph <> 1 /\ UCore.ph <> 2 ==>
+    UCore.ph = 3] = 1%r.
+proof.
+proc.
+rcondf 1; first by auto => />; smt().
+rcondf 1; first by auto.
+by auto.
+qed.
+
+lemma next_inactive :
+  phoare [UCore(As, O, AL, HO, UO).next :
+    UCore.ph <> 0 /\ UCore.ph <> 1 /\ UCore.ph <> 2 ==>
+    UCore.ph = 3 /\ !is_ask res] = 1%r.
+proof.
+proc; call peek_stopped; call complete_inactive; auto.
+qed.
+end section DriverStopped.
+
+section RelationTermination.
+declare module MSc <: MS.Scheme {-BlotScheduler}.
+declare module O <: MS.Oracle {-BlotScheduler, -MSc}.
+declare axiom oracle_ll : islossless O.get.
+
+lemma relation_slot_progress (i : int) :
+  phoare [RelationSlotRun(MSc, O).run :
+    BlotScheduler.s.`mb_pc = 41 /\ BlotScheduler.s.`mb_rb /\
+    BlotScheduler.s.`mb_ri = i /\ i < t ==>
+    BlotScheduler.s.`mb_pc = 41 /\ BlotScheduler.s.`mb_ri = i + 1] = 1%r.
+proof.
+proc.
+inline BlotScheduler(OmR(O), MSc(O)).relation_prepare
+       BlotScheduler(OmR(O), MSc(O)).relation_hash
+       BlotScheduler(OmR(O), MSc(O)).trace.
+rcondt 1; first by auto => />; smt().
+sp; if.
+- wp; call oracle_ll; auto => />; smt().
+- by auto => />; smt().
+qed.
+
+declare axiom akey_ll : islossless MSc(O).akey.
+declare axiom asig_ll : islossless MSc(O).asig.
+declare axiom aver_ll : islossless MSc(O).aver.
+
+lemma relation_start_ready :
+  phoare [BlotScheduler(OmR(O), MSc(O)).relation_start : true ==>
+    BlotScheduler.s.`mb_pc = 41] = 1%r.
+proof.
+proc; wp; sp; if; last by auto.
+seq 2 : true => //; first by call asig_ll; call akey_ll; auto.
+by if; [call aver_ll | ]; auto.
+qed.
+
+lemma relation_finish_ll :
+  islossless BlotScheduler(OmR(O), MSc(O)).relation_finish.
+proof.
+proc; sp; if; last by auto.
+seq 1 : true => //; first by call asig_ll; auto.
+by if; [call aver_ll | ]; auto.
+qed.
+
+lemma relation_run_ll : islossless RelationRun(MSc, O).eval.
+proof.
+proc; wp; call relation_finish_ll.
+inline BlotScheduler(OmR(O), MSc(O)).relation_prepare; wp.
+while (BlotScheduler.s.`mb_pc = 41) (t - BlotScheduler.s.`mb_ri).
+- move=> z; exlim BlotScheduler.s.`mb_ri => i.
+  call (relation_slot_progress i); auto => />; smt().
+by call relation_start_ready; auto => />; smt().
+qed.
+end section RelationTermination.
+
+section SigningTermination.
+declare module MSc <: MS.Scheme {-PS.Traced, -BlotScheduler}.
+declare module UO <: UGOracles {-PS.Traced, -BlotScheduler}.
+declare module O <: MS.Oracle {-PS.Traced, -BlotScheduler, -UO}.
+declare axiom oracle_ll : islossless O.get.
+declare axiom reveal_ll : islossless UO.reveal.
+declare axiom lottery_not_ps (a : hin) : !ps_dom (HQ a).
+
+lemma signing_slot_ll : islossless SigningRun(MSc, O, UO).sig.
+proof. by proc; inline *; islossless; [exact reveal_ll | exact oracle_ll | exact reveal_ll]. qed.
+
+lemma signing_slot_total (base : blot_state) :
+  phoare [SigningRun(MSc, O, UO).sig :
+    BlotScheduler.s = base /\ PS.Traced.tr = base.`mb_trace /\
+    arg = ((base.`mb_p, base.`mb_q), base.`mb_vks, base.`mb_ws,
+           base.`mb_i, base.`mb_j, base.`mb_m)
+    ==> slot_done base BlotScheduler.s /\
+        BlotScheduler.s.`mb_trace = PS.Traced.tr] = 1%r.
+proof.
+by conseq signing_slot_ll (signing_slot_state MSc UO O lottery_not_ps base) => /#.
+qed.
+
+lemma signing_row_terminates :
+  phoare [SigningRowRun(MSc, O, UO).sign :
+    BlotScheduler.s.`mb_trace = PS.Traced.tr ==> true] = 1%r.
+proof.
+proc; sp; if; last by auto.
+inline BlotScheduler(OmR(O), MSc(O)).sign_row_finish; wp.
+while (BlotScheduler.s.`mb_i = i /\ BlotScheduler.s.`mb_m = m /\
+       BlotScheduler.s.`mb_vks = vks /\ BlotScheduler.s.`mb_trace = PS.Traced.tr)
+      (n - BlotScheduler.s.`mb_j + 1).
+- move=> z; exlim BlotScheduler.s => base.
+  call (signing_slot_total base).
+  auto => />; rewrite /slot_done /sign_frame /=; smt().
+inline BlotScheduler(OmR(O), MSc(O)).sign_row_begin.
+by auto => />; smt().
+qed.
+end section SigningTermination.

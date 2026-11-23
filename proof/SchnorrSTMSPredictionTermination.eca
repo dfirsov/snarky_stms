@@ -1,0 +1,128 @@
+(* Termination of the concrete prediction reduction from local losslessness and caps. *)
+require import AllCore List FSet FMap Distr DInterval.
+require SchnorrSTMSAggregateTermination.
+clone include SchnorrSTMSAggregateTermination.
+module RuntimeComponent (O:S.MS.Oracle) = T.OmR(RuntimeOracle(O)).
+module RuntimeCoreOracle (O:S.MS.Oracle) = T.OmW(RuntimeComponent(O)).
+module PredictionRuntimeCore (O:S.MS.Oracle) (Go:S.MS.GOracles) =
+ T.UCore(T.BlotScheduler,RuntimeComponent(O),T.ALI(Schnorr,Hash,RuntimeComponent(O)),T.HPP,
+ T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go)).
+section PredictionTermination.
+declare module O <: S.MS.Oracle {-SchnorrPrediction,-WithLottery,-S.WithAux}.
+declare module Go <: S.MS.GOracles {-SchnorrPrediction,-WithLottery,-S.WithAux}.
+declare axiom oracle_ll : islossless O.get.
+declare axiom gen_ll : islossless Go.gen.
+declare axiom corrupt_ll : islossless Go.corrupt.
+declare axiom sign_ll : islossless Go.sign.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.AM.start x).
+declare axiom astep_ll st a : is_lossless (T.AM.step st a).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll st a : is_lossless (T.PM.step st a).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll st a : is_lossless (T.XM.step st a).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.abudget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+lemma prediction_runtime_oracle_ll : islossless RuntimeOracle(O).get.
+proof.
+proc; sp; match; first by auto.
+inline S.WithAux(O).get; sp; match; last by auto.
+wp; call oracle_ll; auto.
+qed.
+lemma prediction_component_ll : islossless RuntimeComponent(O).get.
+proof. proc; wp; call prediction_runtime_oracle_ll; auto. qed.
+lemma prediction_core_oracle_ll : islossless RuntimeCoreOracle(O).get.
+proof. proc; sp; match; first by auto.
+wp; call prediction_component_ll; auto. qed.
+lemma prediction_game_gen_ll :
+ islossless T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go).gen.
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+if.
++ wp; call gen_ll; auto.
++ wp; call (schnorr_gen_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll); auto.
+qed.
+lemma prediction_game_corrupt_ll :
+ islossless T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go).corrupt.
+proof.
+proc; sp; if; last by auto.
+sp; if; [wp; call corrupt_ll | ]; auto.
+qed.
+lemma prediction_game_reveal_ll :
+ islossless T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go).reveal.
+proof.
+proc; sp; if; last by auto.
+sp; if.
++ wp; call sign_ll; auto.
++ wp; call (schnorr_sig_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll); auto.
+qed.
+lemma prediction_hash_ll : islossless T.HPP.h.
+proof. proc; auto => />; smt(dinter_ll T.M_ge2). qed.
+lemma prediction_game_init_ll :
+ islossless T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go).init.
+proof. proc; auto. qed.
+lemma prediction_core_next_total (base:T.blot_state) (p:int) :
+ phoare [PredictionRuntimeCore(O,Go).next :
+ T.BlotScheduler.s=base /\ T.UCore.ph=p /\ budget_state base /\ T.driver_ready p base ==>
+ budget_state T.BlotScheduler.s /\
+ (T.is_ask res => T.driver_ready T.UCore.ph T.BlotScheduler.s /\
+  budget_potential T.BlotScheduler.s<budget_potential base)] = 1%r.
+proof.
+exact (core_next_budget_total (T.ALI(Schnorr,Hash,RuntimeComponent(O))) (RuntimeComponent(O)) T.HPP
+ (T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap
+ prediction_component_ll
+ (schnorr_setup_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_akey_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_asig_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_aver_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_ver_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ prediction_hash_ll prediction_game_gen_ll prediction_game_corrupt_ll prediction_game_reveal_ll
+ keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ (concrete_hash_gen_ll keys_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ prediction_game_init_ll base p).
+qed.
+lemma prediction_core_init_total :
+ phoare [PredictionRuntimeCore(O,Go).init2 : true ==>
+ budget_state T.BlotScheduler.s /\ (T.is_ask res => T.driver_ready T.UCore.ph T.BlotScheduler.s)] = 1%r.
+proof.
+exact (core_init_budget_total (T.ALI(Schnorr,Hash,RuntimeComponent(O))) (RuntimeComponent(O)) T.HPP
+ (T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap
+ prediction_component_ll
+ (schnorr_setup_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_akey_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_asig_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_aver_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ (schnorr_ver_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ prediction_hash_ll prediction_game_gen_ll prediction_game_corrupt_ll prediction_game_reveal_ll
+ keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ (concrete_hash_gen_ll keys_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll)
+ prediction_game_init_ll).
+qed.
+lemma prediction_fixed_guesses_ll :
+ islossless T.BPFOracle(Schnorr,Hash,T.BlotScheduler,RuntimeOracle(O),Go).run.
+proof.
+proc; wp; while (budget_state T.BlotScheduler.s /\ (T.is_ask s => T.driver_ready T.UCore.ph T.BlotScheduler.s))
+ (if T.is_ask s /\ !T.UOP.stop then budget_potential T.BlotScheduler.s else 0).
++ move=> z; exlim T.BlotScheduler.s,T.UCore.ph => base p.
+  call (prediction_core_next_total base p); auto => />; smt(budget_potential_positive cap_nonnegative).
+call prediction_core_init_total; auto => />; smt(T.VC.dsetup_ll budget_potential_positive cap_nonnegative).
+qed.
+lemma prediction_reduction_ll :
+ 1<=T.nN => 1<=T.qlot => islossless SchnorrPrediction(RuntimeOracle(O),Go).run.
+proof.
+move=> hn hq; proc; call prediction_fixed_guesses_ll; auto => />; smt(dinter_ll).
+qed.
+lemma schnorr_prediction_adapter_ll :
+ 1<=T.nN => 1<=T.qlot =>
+ islossless S.PredWithAux(LiftPrediction(SchnorrPrediction),O,Go).run.
+proof.
+move=> hn hq; proc; inline LiftPrediction(SchnorrPrediction,S.WithAux(O),Go).run.
+wp; call (prediction_reduction_ll hn hq).
+inline WithLottery(S.WithAux(O)).init S.WithAux(O).init; auto => />; smt(runtime_lottery_distribution_ll S.dAux_ll).
+qed.
+end section PredictionTermination.
