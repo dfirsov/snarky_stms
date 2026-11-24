@@ -53,10 +53,8 @@ explicit kernels that stop at once, losslessness, the budget cap and the
 PS setup/setup-plus simulation. `combined_end_to_end` is the theorem
 instantiated in this model with no premise left, so its premises are
 jointly satisfiable. The models show consistency only: the group has
-order 2, so the instantiated bound is trivial, and the premise
-`t/n < phi(beta) - Nmax/M` of `coverage_tail` fails in all of them, so
-none tests the Chernoff bound (the bound itself was checked by hand, see
-"Coverage tail").
+order 2, so the instantiated bound is trivial. The coverage tail is a
+proved lemma, not an axiom, so it needs no model (see "Coverage tail").
 
 Each clone uses `proof *`, which turns every axiom into an obligation,
 and EasyCrypt refuses any later declaration while one is open. Every
@@ -98,9 +96,12 @@ theorem, `Consistency.ec` does not show them jointly satisfiable.
 
 ### Mathematical facts
 
-| Axiom | File | Why |
-|---|---|---|
-| `coverage_tail` | STMSCorr | the coverage bound of part (ii): [eq:stms-honest-coverage-tail], the lower Chernoff tail, with the product bound before it. See "Coverage tail" below |
+None. The coverage bound of part (ii) ([eq:stms-honest-coverage-tail],
+the lower Chernoff tail, with the product bound before it) was a global
+axiom and is now the proved lemma `coverage_tail` (see "Coverage tail"
+below). Like every proof here, it relies on EasyCrypt's standard
+library, whose exponential and logarithm (`RealExp`) are axiomatized
+there (`exp0`, `expD`, `exp_mono`, `le_ln_up`, ...).
 
 The oracle distribution of [thm:ro-hash-unpredictable-outputs] is a definition, not an axiom:
 `dh = dmap (dH * dO) combine` in `HashRandRO` (lemma `dh_split`), and its
@@ -286,7 +287,7 @@ input, so total hash evaluation ensures that it returns a range value"
   `[0..M-1]^n`. If the encoding failed at an index j, the real attempt
   loses at j and CHALLENGE returns ⊥ in both worlds instead of a uniform
   value, so B_rand would not bridge H_{K-1} and H_K;
-- tail bound: `coverage_tail` assumes every entry of every row uniform,
+- tail bound: `coverage_tail` is stated for rows with every entry uniform,
   which gives the per-index covering probability b-; an honest row losing
   by encoding failure invalidates that premise.
 
@@ -325,7 +326,7 @@ hash-randomness game RandExt(B_rand) to terminate.
 | `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand cannot answer the corruption of the reserved key (it does not know the key), so the coupling of B_rand with the hybrids is up to that event, which in pRHL requires termination of the remaining execution; also needed for termination of RandExt(B_rand) |
 | `A_qgen` | in the find stage, A makes at most `qgen` counted GEN queries, against any oracle and for any value of the counter's bound `CntO.nn` | the bound Q_gen of [eq:stms-modular-aggregate-correctness], which counts only GEN queries that run KGen ([thm:stms-modular-security]). The counter `CntO` counts GEN(i) when `1 <= i <= CntO.nn` and i was not queried before to GEN or CORRUPT. The precondition leaves `CntO.nn` free, so the hypothesis must hold for every registry size, including indices above the real N (where the game's GEN fails), and against every oracle, including ones that never fail. This is stronger than the paper's count, but only mildly: a paper adversary with budget Q_gen can be wrapped so that it stops after Q_gen fresh GEN(i) with `1 <= i <= |w|` (it knows `|w|` from its own SetW output); the wrapper behaves identically in the real game and satisfies `A_qgen`. The counter keeps its own record of the queried positions, so the hypothesis is a property of A's query pattern. The proof shows that the number of generations in the hybrids is at most this count |
 
-### Coverage tail (global axiom `coverage_tail`)
+### Coverage tail (lemma `coverage_tail`, `proof/STMSCorr.eca`)
 
 Independent uniform rows `dlist (dlist [0..M-1] n) |T|` for a set T of at
 most Nmax positions with stakes summing to at least `beta W`, thresholds
@@ -334,12 +335,20 @@ stakes, `W > 0`, and
 `t/n < b- := phi(beta) - Nmax/M`: the number of covered indices is below
 t with probability at most `exp(-eta n)`, `eta = (b- - t/n)^2/(2 b-)`.
 
-This is [eq:stms-honest-coverage-tail] of the paper and the product bound before it,
-combined: each index is
-covered with probability at least `1 - prod(1 - p_i) >= b-`, independently
-across indices, so coverage dominates Bin(n, b-), and the lower Chernoff
-tail applies. It is a true statement of probability theory, axiomatized
-to avoid formalizing the Chernoff bound (agreed scope decision).
+This is [eq:stms-honest-coverage-tail] of the paper and the product bound
+before it, combined. It was a global axiom; it is now proved, with the
+same statement, from the generic lemmas of `proof/Chernoff.ec`:
+
+| Step | EasyCrypt | Content |
+|---|---|---|
+| Independence across indices | `covered_dist` (with `dlist_dprod`) | the covered indices of the rows are i.i.d. Bernoulli(p), p = Pr[a column is hit] |
+| Per-index probability | `colhit_prob`, `mu_ge_thr` | p = 1 - prod_i (1 - theta_i/M) |
+| Product bound | `prod_perturb`, `prod_exp_nth` | prod_i (1 - theta_i/M) <= prod_i (1-f)^(w_i/W) + |T|/M <= (1-f)^beta + Nmax/M, so p >= b- |
+| Lower Chernoff tail | `binomial_lower_tail` (`bt_lower_mgf`, `expN_quad`) | Pr[Bin(n, p) < t] <= e^(l t) (1 - p + p e^(-l))^n <= exp(-eta n) for p >= b-, with l = 1 - t/(n b-) |
+
+The last step uses `e^(-l) <= 1 - l + l^2/2` for `l >= 0`, derived from
+`e^l >= (1 + l/m)^m` and the Archimedean property, since the standard
+library has only first-order bounds on `exp`.
 
 ### Advantage of B_rand
 

@@ -68,8 +68,9 @@ scheme itself, not only the adversary; the paper allows an arbitrary PS
 and extractor. The VC and the PS's kernel transition functions remain
 abstract. Cryptographic hardness remains
 expressed as reduction advantages; the theorem does not assert that those
-advantages are zero. The honest-coverage correctness axiom is not needed for
-this unforgeability composition.
+advantages are zero. The honest-coverage bound `coverage_tail`, now a
+proved lemma, belongs to correctness and is not used by this
+unforgeability composition.
 
 ## Looseness relative to the paper
 

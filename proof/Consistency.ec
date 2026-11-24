@@ -24,9 +24,8 @@
 (*    final theorem instantiated in this model with no premises left.   *)
 (*                                                                      *)
 (* All models show consistency only.  The parameters are small (group  *)
-(* order 2), so the instantiated bound is trivial, and the premise      *)
-(* t/n < phi(beta) - Nmax/M of coverage_tail fails in every model, so  *)
-(* none tests the Chernoff bound itself.                                *)
+(* order 2), so the instantiated bound is trivial.  (The coverage tail  *)
+(* is a proved lemma of STMSCorr, not an axiom, so it needs no model.)  *)
 (*                                                                      *)
 (* Every clone below uses "proof *", which turns all of its axioms     *)
 (* into obligations.  EasyCrypt refuses any later declaration while one *)
@@ -128,10 +127,6 @@ realize VC.verify_pos  by done.
 realize dO_ll by apply dunit_ll.
 
 realize HinFin.enum_spec by case.
-
-(* The premise t/n < phi(beta) - Nmax/M fails: 1 < 1/2 is false.        *)
-realize coverage_tail.
-proof. by move=> ws ww _ _; rewrite /bminus /=; smt(). qed.
 
 (* -------------------------------------------------------------------- *)
 (* SchnorrMS ([sec:schnorr-ms]): a separate theory, with its own global  *)
@@ -417,10 +412,6 @@ move=> hk {l12 l21}; move: hk; case: u1 u2 => [] [] /=.
 smt(Z2.ZModRing.asint_inj Combined.S.GP.ZModE.asint_inj).
 qed.
 realize T.enc_lex_trans by move=> e1 e2 e3; apply lexl_trans.
-
-(* The premise t/n < phi(beta) - Nmax/M fails: phi(1) < 1 = t/n.        *)
-realize T.coverage_tail.
-proof. by move=> ws ww _ _; rewrite /Combined.T.bminus /=; smt(exp_gt0). qed.
 
 
 (* The premises of schnorr_end_to_end_vc_ddh_security in this model.   *)

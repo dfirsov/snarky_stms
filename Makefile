@@ -6,7 +6,7 @@ DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
 SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
-       proof/STMSMachines.eca proof/STMSCorr.eca \
+       proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/HashRandRO.eca proof/LotteryCount.ec proof/LotteryRO.eca \
        proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \

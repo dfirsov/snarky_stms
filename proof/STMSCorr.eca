@@ -8,7 +8,7 @@
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr DBool DInterval DList RealExp StdBigop.
 import Bigint.
-require STMSMachines TotalProb.
+require STMSMachines TotalProb Chernoff LotteryCount.
 clone include STMSMachines.
 
 (* ==================================================================== *)
@@ -429,9 +429,12 @@ op tailb  = exp (- eta_ * n%r).
 
 (* Independent uniform rows for a set of at most Nmax positions holding *)
 (* at least beta W stake cover fewer than t of the n indices with       *)
-(* probability at most exp(-eta n): each index is covered with          *)
-(* probability at least b-, and the lower Chernoff tail of Bin(n, b-).  *)
-axiom coverage_tail (ws : int list) (ww : int) :
+(* probability at most exp(-eta n).  The covered indices are           *)
+(* independent (Chernoff.covered_dist); each is covered with           *)
+(* probability 1 - prod_i (1 - theta_i/M) >= 1 - (1-f)^beta - Nmax/M    *)
+(* = b- (the product bound); and Pr[Bin(n, p) < t] <= exp(-eta n) for   *)
+(* p >= b- (the lower Chernoff tail, Chernoff.binomial_lower_tail).     *)
+lemma coverage_tail (ws : int list) (ww : int) :
   0%r < f < 1%r =>
   phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
   t%r / n%r < bminus =>
@@ -440,6 +443,90 @@ axiom coverage_tail (ws : int list) (ww : int) :
   mu (dlist (dlist [0 .. M - 1] n) (size ws))
      (fun rows => cover (map (fun w => theta w ww) ws) rows < t)
   <= exp (- eta_ * n%r).
+proof.
+move=> hf hphi hb hww hws hsz hst.
+pose ths := map (fun w => theta w ww) ws.
+have hk : size ths = size ws by rewrite /ths size_map.
+pose L := ln (1%r - f).
+have hL : L < 0%r.
+- by rewrite /L -ln1; apply ln_mono_ltr => /#.
+have hM : 0%r < M%r by smt(ge2_M).
+have hn : 1 <= n by smt(ge1_t t_le_n).
+have hll : is_lossless [0 .. M - 1] by apply dinter_ll; smt(ge2_M).
+(* thresholds of nonnegative stakes *)
+have hth : forall w, 0 <= w =>
+  0 <= theta w ww < M /\ (theta w ww)%r > M%r * (1%r - exp (w%r / ww%r * L)) - 1%r.
+- move=> w hw; rewrite /theta hphi /= -/L.
+  have hr : 0%r <= w%r / ww%r by apply StdOrder.RealOrder.divr_ge0; smt().
+  have he1 : exp (w%r / ww%r * L) <= 1%r.
+  + by rewrite -exp0 exp_mono; smt(StdOrder.RealOrder.mulr_ge0_le0).
+  have he0 := exp_gt0 (w%r / ww%r * L).
+  have := floor_le (M%r * (1%r - exp (w%r / ww%r * L))).
+  have := floor_gt (M%r * (1%r - exp (w%r / ww%r * L))).
+  have : 0%r <= M%r * (1%r - exp (w%r / ww%r * L)) by smt(StdOrder.RealOrder.mulr_ge0).
+  have : M%r * (1%r - exp (w%r / ww%r * L)) < M%r by smt().
+  smt().
+have hths : forall c, c \in ths => 0 <= c <= M.
+- move=> c /mapP [w [hw ->]]; have := hth w _; 2: smt().
+  by move: hws; rewrite allP => /(_ w hw).
+pose p := mu (dlist [0 .. M - 1] (size ths)) (Chernoff.colhit ths).
+(* the coverage count is binomial *)
+have e1 : mu (dlist (dlist [0 .. M - 1] n) (size ws))
+             (fun rows => cover ths rows < t)
+        = 1%r - LotteryCount.bt n p t.
+- have hc := Chernoff.covered_dist [0 .. M - 1] ths n hll _; 1: smt().
+  have -> : mu (dlist (dlist [0 .. M - 1] n) (size ws)) (fun rows => cover ths rows < t)
+          = mu (dmap (dlist (dlist [0 .. M - 1] n) (size ths))
+                     (fun rows => map (Chernoff.covered_rows ths rows) (range 0 n)))
+               (fun bs => count idfun bs < t).
+  + rewrite dmapE hk; apply mu_eq => rows.
+    by rewrite /(\o) /cover /= count_map /preim /covered /Chernoff.covered_rows.
+  rewrite hc /LotteryCount.bt.
+  have := mu_not (dlist (Biased.dbiased p) n) (fun bs => t <= count idfun bs).
+  rewrite dlist_ll 1:Biased.dbiased_ll => <-.
+  by apply mu_eq => bs; rewrite /predC /= /#.
+(* the hit probability is at least b- *)
+have hp : bminus <= p.
+- rewrite /p (Chernoff.colhit_prob M) 1:#smt:(ge2_M) // hk.
+  pose F := fun i => 1%r - (nth 0 ths i)%r / M%r.
+  pose G := fun i => exp ((nth 0 ws i)%r * (L / ww%r)).
+  have h1 := Chernoff.prod_perturb F G (1%r / M%r) (range 0 (size ws)) _ _.
+  + by apply StdOrder.RealOrder.divr_ge0; smt().
+  + move=> i /mem_range hi; rewrite /F /G.
+    have hw : 0 <= nth 0 ws i by move: hws; rewrite allP => /(_ _ (mem_nth 0 ws i _)) /#.
+    rewrite /ths (nth_map 0 0) 1:/# /=.
+    have [[h0 hM'] hgt] := hth _ hw.
+    have -> : (nth 0 ws i)%r * (L / ww%r) = (nth 0 ws i)%r / ww%r * L by field; smt().
+    have he1 : exp ((nth 0 ws i)%r / ww%r * L) <= 1%r.
+    * by rewrite -exp0 exp_mono; smt(StdOrder.RealOrder.mulr_ge0_le0 StdOrder.RealOrder.divr_ge0).
+    have he0 := exp_gt0 ((nth 0 ws i)%r / ww%r * L).
+    have hq0 : 0%r <= (theta (nth 0 ws i) ww)%r / M%r by apply StdOrder.RealOrder.divr_ge0; smt().
+    have hq1 : (theta (nth 0 ws i) ww)%r / M%r <= 1%r by rewrite StdOrder.RealOrder.ler_pdivr_mulr 1:// /#.
+    split; 1: smt().
+    split; 1: smt().
+    have : (theta (nth 0 ws i) ww)%r / M%r
+           > 1%r - exp ((nth 0 ws i)%r / ww%r * L) - 1%r / M%r.
+    * by rewrite StdOrder.RealOrder.ltr_pdivl_mulr 1:// /#.
+    smt().
+  have h2 : Bigreal.BRM.bigi predT G 0 (size ws) = exp ((sumz ws)%r * (L / ww%r)).
+  + by rewrite /G Chernoff.prod_exp_nth.
+  have h3 : exp ((sumz ws)%r * (L / ww%r)) <= exp (beta_ * L).
+  + rewrite exp_mono.
+    have hbs : beta_ <= (sumz ws)%r / ww%r by rewrite StdOrder.RealOrder.ler_pdivl_mulr /#.
+    have -> : (sumz ws)%r * (L / ww%r) = (sumz ws)%r / ww%r * L by field; smt().
+    have : ((sumz ws)%r / ww%r - beta_) * L <= 0%r by apply StdOrder.RealOrder.mulr_ge0_le0 => /#.
+    smt().
+  have h4 : (size (range 0 (size ws)))%r * (1%r / M%r) <= nmax%r / M%r.
+  + rewrite size_range (_ : max 0 (size ws - 0) = size ws) 1:#smt:(size_ge0).
+    rewrite (_ : (size ws)%r * (1%r / M%r) = (size ws)%r * inv M%r) 1:/#.
+    by apply StdOrder.RealOrder.ler_wpmul2r; smt(StdOrder.RealOrder.invr_ge0).
+  have h5 : phi beta_ = 1%r - exp (beta_ * L) by rewrite hphi.
+  move: h1; rewrite /bminus h5; smt().
+(* Chernoff *)
+have ht : 0%r < t%r / n%r by apply StdOrder.RealOrder.divr_gt0; smt(ge1_t).
+rewrite e1 /eta_.
+by apply (Chernoff.binomial_lower_tail n t p bminus) => //; smt(le1_mu).
+qed.
 
 (* Loop sampling of uniform rows and of row matrices.                    *)
 clone DList.Program as PI with type t <- int, op d <- [0 .. M - 1] proof *.
