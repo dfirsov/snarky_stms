@@ -3,28 +3,43 @@
 (*                                                                      *)
 (* A global axiom is assumed by every theorem of the development, so    *)
 (* contradictory global axioms would make all of them vacuous.  This    *)
-(* file clones LotteryBounds, the top theory of the STMS chain, which  *)
-(* includes all the other STMS theories, and the separate theory        *)
-(* SchnorrMS, with concrete parameters, and proves every global axiom   *)
-(* of the development (see HYPOTHESES.md, "Global axioms") for them.    *)
-(* The final SInputModel supplies the additional finite Schnorr-input  *)
-(* enumeration required by SchnorrOracle.                              *)
-(* Hence the axioms have a model.                                       *)
+(* file gives three models.                                             *)
 (*                                                                      *)
-(* EasyCrypt does not report the axioms that a clone leaves unproved,   *)
-(* so the list below was compiled by hand: the axioms and [lossless]    *)
-(* operators of proof/*.eca, and of the library theories they clone     *)
-(* (only FinType has one).  The section hypotheses (declare axiom) are  *)
-(* premises of the theorems and are not covered here.                   *)
+(* 1. Model clones LotteryBounds, the top theory of the generic STMS    *)
+(*    chain.  It is degenerate: n = t = Nmax = W_max = 1, M = 2, phi    *)
+(*    the identity, a VC that never commits.                            *)
+(* 2. SModel clones SchnorrMS over the group Z_2; SInputModel supplies  *)
+(*    the finite Schnorr-input enumeration required by SchnorrOracle.  *)
+(* 3. Combined clones SchnorrSTMSFinal, the top of the end-to-end       *)
+(*    Schnorr STMS chain.  It contains SchnorrProduct (hence SchnorrMS) *)
+(*    as S and STMSMachineFinalize (hence LotteryBounds) as T, over     *)
+(*    shared types, with the encoding axioms relating them.  So it      *)
+(*    subsumes 1 and 2.  Besides its global axioms, the model satisfies *)
+(*    every premise of schnorr_end_to_end_vc_ddh_security: phi is the   *)
+(*    paper's phi(r) = 1 - (1-f)^r with f = 1/2, W_max <= f(1-f)M,      *)
+(*    the VC is perfectly correct, the lottery encoding parses, the     *)
+(*    counts satisfy schnorr_count_parameters, and the explicit         *)
+(*    adversary, PS and extractor kernels satisfy the losslessness,     *)
+(*    budget and setup-simulation premises.  combined_end_to_end is the *)
+(*    final theorem instantiated in this model with no premises left.   *)
 (*                                                                      *)
-(* The model is degenerate: n = t = Nmax = W_max = 1, M = 2, phi the     *)
-(* identity.                                                            *)
-(* It shows consistency only.  In particular the premise                *)
-(* t/n < phi(beta) - Nmax/M of coverage_tail fails, so this model does  *)
-(* not test the Chernoff bound itself.                                  *)
+(* All models show consistency only.  The parameters are small (group  *)
+(* order 2), so the instantiated bound is trivial, and the premise      *)
+(* t/n < phi(beta) - Nmax/M of coverage_tail fails in every model, so  *)
+(* none tests the Chernoff bound itself.                                *)
+(*                                                                      *)
+(* Every clone below uses "proof *", which turns all of its axioms     *)
+(* into obligations.  EasyCrypt refuses any later declaration while one *)
+(* is open ("cannot process ... inside a proof script"); only at the    *)
+(* end of a file would an open obligation pass silently.  Each clone    *)
+(* here is followed by further declarations, so a missing realize      *)
+(* fails compilation.  (easycrypt cli lists open obligations as         *)
+(* "Remaining lemmas to prove".)  The section hypotheses (declare      *)
+(* axiom) are premises of the theorems, not global axioms; for the      *)
+(* final theorem they are discharged in model 3.                        *)
 (* ==================================================================== *)
-require import AllCore List Distr.
-require LotteryBounds SchnorrMS FinType.
+require import AllCore List Distr RealExp.
+require LotteryBounds SchnorrMS SchnorrSTMSFinal FinType.
 require (*--*) Group.
 
 (* MS messages: tagged topics and tagged full messages.                 *)
@@ -187,4 +202,284 @@ proof.
 move=> x; rewrite count_uniq_mem.
 - by apply undup_uniq.
 by rewrite schnorr_inputs_full.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The combined Schnorr STMS theory (SchnorrSTMSFinal).                 *)
+(*                                                                      *)
+(* Group Z_2 (as above), projections are group elements, hash keys     *)
+(* unit.  STMS: n = t = Nmax = W_max = 1, M = 4, f = 1/2, so           *)
+(* W_max = f(1-f)M.  Commitments, openings, tags and bodies are unit,   *)
+(* so valid topics and messages are finite; the four MS messages tag   *)
+(* valid and malformed topics and full messages.  The VC accepts every  *)
+(* position in [1..Nmax]: perfectly correct, not binding (binding      *)
+(* enters the theorem only as a reduction advantage).  The lottery     *)
+(* domain is message * projection (j = 1 is the only index), with a     *)
+(* unit lottery key.  The kernels stop immediately; the PS and the     *)
+(* extractor output the same (default) parameters.  Query capacities    *)
+(* are the least values meeting schnorr_count_parameters for            *)
+(* kernel_cap = 0.                                                      *)
+(* -------------------------------------------------------------------- *)
+type smsg = [ TopOk | TopBad | FullOk | FullBad ].
+op smsgs = [TopOk; TopBad; FullOk; FullBad].
+op zs = map Z2.ZModRing.inzmod (range 0 2).
+
+lemma smsgs_full m : m \in smsgs.
+proof. by case: m. qed.
+
+lemma b2i_true (b : bool) : b => b2i b = 1.
+proof. by move=> ->. qed.
+
+lemma zs_full (z : Z2.zmod) : z \in zs.
+proof. by rewrite -has_pred1 has_count; have := Z2.ZModC.elems_spec z; rewrite /zs => ->. qed.
+
+(* Lexicographic order on integer lists; enc_lex compares the integer *)
+(* fields of a share and the residues of its group/exponent fields.   *)
+op lexl (a b : int list) : bool =
+  with a = [] => true
+  with a = x :: xs => b <> [] /\ (x < head 0 b \/ x = head 0 b /\ lexl xs (behead b)).
+
+lemma lexl_total a b : lexl a b \/ lexl b a.
+proof. by elim: a b => [|x xs ih] [|y ys] //=; smt(). qed.
+lemma lexl_anti a b : lexl a b => lexl b a => a = b.
+proof. by elim: a b => [|x xs ih] [|y ys] //=; smt(). qed.
+lemma lexl_trans a b c : lexl a b => lexl b c => lexl a c.
+proof. by elim: a b c => [|x xs ih] [|y ys] [|z zs'] //=; smt(). qed.
+
+op trs = flatten (map (fun m => map (fun (xs : Z2.zmod list) =>
+  (m, nth witness xs 0, nth witness xs 1, nth witness xs 2,
+      nth witness xs 3, nth witness xs 4, nth witness xs 5))
+  (alltuples 6 zs)) smsgs).
+
+clone SchnorrSTMSFinal as Combined with
+  type S.G.group <- Z2.zmod,
+  op   S.G.elems <- map Z2.ZModRing.inzmod (range 0 2),
+  op   S.G.e     <- Z2.ZModC.e,
+  op   S.G.( * ) <- Z2.ZModC.( * ),
+  op   S.G.inv   <- Z2.ZModC.inv,
+  op   S.G.g     <- Z2.ZModC.g,
+  type S.msg     <- smsg,
+  type S.hk      <- unit,
+  type S.sproj   <- Z2.zmod,
+  type S.aux_in  <- unit,
+  type S.aux_out <- unit,
+  op   S.msp_dom <- predT,
+  op   S.dhk     <- dunit tt,
+  op   S.enc     <- (fun (x : Z2.zmod) => x),
+  op   S.dh      <- dunit witness,
+  op   S.dAux    <- dunit witness,
+  op   S.InputFin.enum <- undup (map (Combined.S.Q1 tt) smsgs ++ map (Combined.S.Q2 tt) trs),
+  op   S.qchal   <- 1604,
+  op   S.qsign   <- 399,
+  op   S.qgen    <- 1,
+  op   S.kout    <- 1,
+  type hin           <- smsg * Z2.zmod,
+  type lottery_key   <- unit,
+  type lottery_input <- smsg * Z2.zmod,
+  op   lottery_encode <- (fun (_ : unit) (z : smsg * Z2.zmod) => z),
+  op   ps_aux    <- predT,
+  op   kernel_cap <- 0,
+  type T.com     <- unit,
+  type T.aux     <- unit,
+  type T.opening <- unit,
+  type T.vc_pp   <- unit,
+  type T.utag    <- unit,
+  type T.body    <- unit,
+  type T.astate  <- unit,
+  type T.pstate  <- unit,
+  type T.xstate  <- unit,
+  op   T.n       <- 1,
+  op   T.t       <- 1,
+  op   T.nmax    <- 1,
+  op   T.wmax    <- 1,
+  op   T.M       <- 4,
+  op   T.f       <- inv 2%r,
+  op   T.phi     <- (fun r => 1%r - exp (r * ln (1%r - inv 2%r))),
+  op   T.alpha   <- 0%r,
+  op   T.beta_   <- 1%r,
+  op   T.qgen    <- 1,
+  op   T.qlot    <- 400,
+  op   T.nN      <- 1,
+  op   T.enc_top  <- (fun (x : Combined.T.topic) =>
+                       if 1 <= x.`1.`2 <= 1 /\ 0 < x.`1.`3 <= 1 then TopOk else TopBad),
+  op   T.enc_full <- (fun (m : Combined.T.msg) =>
+                       if 1 <= m.`1.`1.`2 <= 1 /\ 0 < m.`1.`1.`3 <= 1 then FullOk else FullBad),
+  op   T.enc_lot  <- (fun (x : smsg) (j : int) (z : Z2.zmod) =>
+                       if j = 1 then Some (x, z) else None),
+  op   T.app_msp  <- predT,
+  op   T.enc_lex  = (fun (e1 e2 : Combined.T.share_enc) => lexl
+         [e1.`1; e1.`2; Z2.ZModRing.asint e1.`3; e1.`4;
+          Z2.ZModRing.asint e1.`6.`1; Combined.S.GP.ZModE.asint e1.`6.`2; Combined.S.GP.ZModE.asint e1.`6.`3;
+          Z2.ZModRing.asint e1.`7.`1; Combined.S.GP.ZModE.asint e1.`7.`2; Combined.S.GP.ZModE.asint e1.`7.`3]
+         [e2.`1; e2.`2; Z2.ZModRing.asint e2.`3; e2.`4;
+          Z2.ZModRing.asint e2.`6.`1; Combined.S.GP.ZModE.asint e2.`6.`2; Combined.S.GP.ZModE.asint e2.`6.`3;
+          Z2.ZModRing.asint e2.`7.`1; Combined.S.GP.ZModE.asint e2.`7.`2; Combined.S.GP.ZModE.asint e2.`7.`3]),
+  op   T.VC.dsetup <- dunit tt,
+  op   T.VC.commit <- (fun (_ : unit) (y : Combined.T.entry list) =>
+                         if 1 <= size y <= 1 then Some (tt, tt) else None),
+  op   T.VC.vopen  <- (fun (_ _ _ : unit) (_ : int) => Some tt),
+  op   T.VC.verify <- (fun (_ _ : unit) (i : int) (_ : Combined.T.entry) (_ : unit) => 1 <= i <= 1),
+  op   T.HinFin.enum <- undup (allpairs (fun (m : smsg) (z : Z2.zmod) => (m, z)) smsgs zs),
+  op   T.hpar    <- (fun (h : smsg * Z2.zmod) => Some (tt, h)),
+  op   T.lottery_keys <- dunit tt,
+  op   T.abudget <- (fun _ => 0),
+  op   T.pbudget <- (fun _ => 0),
+  op   T.xbudget <- (fun _ => 0),
+  op   T.AM.start <- (fun _ => dunit (tt, Combined.T.AM.Done None)),
+  op   T.AM.step  <- (fun _ _ => dunit (tt, Combined.T.AM.Done None)),
+  op   T.PM.start <- (fun _ => dunit (tt, Combined.T.PM.Done (Some (Combined.T.PParameters witness)))),
+  op   T.PM.step  <- (fun _ _ => dunit (tt, Combined.T.PM.Done None)),
+  op   T.XM.start <- (fun _ => dunit (tt, Combined.T.XM.Done (Some (Combined.T.XParameters (witness, witness))))),
+  op   T.XM.step  <- (fun _ _ => dunit (tt, Combined.T.XM.Done None))
+proof *.
+
+
+realize S.G.elems_spec by apply Z2.ZModC.elems_spec.
+realize S.G.mulcC      by apply Z2.ZModC.mulcC.
+realize S.G.mul1c      by apply Z2.ZModC.mul1c.
+realize S.G.mulcA      by apply Z2.ZModC.mulcA.
+realize S.G.mulVc      by apply Z2.ZModC.mulVc.
+realize S.G.monogenous by apply Z2.ZModC.monogenous.
+realize S.prime_order.
+proof.
+have -> : Combined.S.G.order = 2 by rewrite /Combined.S.G.order size_map size_range.
+by apply IntDiv.prime2.
+qed.
+realize S.dhk_ll  by apply dunit_ll.
+realize S.enc_inj by done.
+realize S.dh_ll   by apply dunit_ll.
+realize S.dAux_ll by apply dunit_ll.
+realize S.InputFin.enum_spec.
+proof.
+move=> x; rewrite count_uniq_mem 1:undup_uniq mem_undup mem_cat; apply b2i_true.
+case: x => [k m | k tr]; case: k.
+- by left; apply/mapP; exists m; rewrite smsgs_full.
+right; apply/mapP; exists tr => /=; rewrite /trs -flatten_mapP.
+case: tr => m a b c d e f; exists m; rewrite smsgs_full /=.
+apply/mapP; exists [a; b; c; d; e; f] => /=.
+by rewrite alltuplesP /= !zs_full.
+qed.
+
+realize T.M_ge2     by done.
+realize T.ge1_t     by done.
+realize T.t_le_n    by done.
+realize T.ge1_nmax  by done.
+realize T.ge1_wmax  by done.
+realize T.ge1_qgen  by done.
+realize T.alpha_bounds by done.
+realize T.beta_bounds  by done.
+
+realize T.HinFin.enum_spec.
+proof.
+move=> [m z]; rewrite count_uniq_mem 1:undup_uniq mem_undup allpairsP; apply b2i_true.
+by exists (m, z); rewrite smsgs_full zs_full.
+qed.
+
+(* phi(r) = 1 - (1/2)^r maps [0,1] into [0,1/2]. *)
+realize T.phi_range.
+proof.
+move=> r [h0 h1].
+have hl : ln (1%r - inv 2%r) < 0%r.
+- have -> : 1%r - inv 2%r = inv 2%r by smt().
+  by rewrite lnV //; smt(ln_gt0).
+have hm : r * ln (1%r - inv 2%r) <= 0%r by smt().
+have : exp (r * ln (1%r - inv 2%r)) <= 1%r.
+- by have := exp_mono (r * ln (1%r - inv 2%r)) 0%r; rewrite exp0 /#.
+smt(exp_gt0).
+qed.
+
+realize T.VC.dsetup_ll   by apply dunit_ll.
+realize T.VC.commit_size by move=> pp y /=; case: (1 <= size y <= 1).
+realize T.VC.verify_pos  by done.
+
+realize T.enc_top_inj.
+proof.
+move=> [[c a b] u] [[c' a' b'] u']; rewrite /Combined.T.topic_valid /=.
+by case: c c' u u' => [] [] [] [] /=; smt().
+qed.
+realize T.enc_full_inj.
+proof.
+move=> [[[c a b] u] v] [[[c' a' b'] u'] v']; rewrite /Combined.T.topic_valid /=.
+by case: c c' u u' v v' => [] [] [] [] [] [] /=; smt().
+qed.
+realize T.enc_top_full by move=> x m /=; smt().
+realize T.enc_lot_idx  by move=> x j z /=; case: (j = 1).
+realize T.enc_lot_inj  by move=> x j z x' j' z' /=; case: (j = 1); case: (j' = 1).
+realize T.app_msp_ms   by done.
+
+realize T.enc_lex_total by move=> e1 e2; apply lexl_total.
+realize T.enc_lex_anti.
+proof.
+move=> [a1 b1 c1 d1 u1 [g1 x1 y1] [h1 v1 w1]] [a2 b2 c2 d2 u2 [g2 x2 y2] [h2 v2 w2]].
+rewrite /Combined.T.enc_lex => l12 l21; have /= := lexl_anti _ _ l12 l21.
+move=> hk {l12 l21}; move: hk; case: u1 u2 => [] [] /=.
+smt(Z2.ZModRing.asint_inj Combined.S.GP.ZModE.asint_inj).
+qed.
+realize T.enc_lex_trans by move=> e1 e2 e3; apply lexl_trans.
+
+(* The premise t/n < phi(beta) - Nmax/M fails: phi(1) < 1 = t/n.        *)
+realize T.coverage_tail.
+proof. by move=> ws ww _ _; rewrite /Combined.T.bminus /=; smt(exp_gt0). qed.
+
+
+(* The premises of schnorr_end_to_end_vc_ddh_security in this model.   *)
+lemma combined_phi_exp : Combined.T.phi_exp.
+proof. by rewrite /Combined.T.phi_exp /=; smt(). qed.
+
+lemma combined_threshold : 1%r <= inv 2%r * (1%r - inv 2%r) * 4%r.
+proof. by smt(). qed.
+
+lemma combined_vc_correct : Combined.T.VC.perfectly_correct.
+proof. by rewrite /Combined.T.VC.perfectly_correct => pp y i _ hy hi; exists tt tt tt => /= /#. qed.
+
+lemma combined_counts : Combined.schnorr_count_parameters.
+proof.
+by rewrite /Combined.schnorr_count_parameters /Combined.aggregate_challenge_bound /Combined.lottery_challenge_bound
+  /Combined.query_step_cost /Combined.budget_stride /Combined.T.run_astride /Combined.T.run_pstride /Combined.proof_query_cost.
+qed.
+
+lemma combined_qlot : 7 * Combined.budget_stride + max 0 1 <= 400.
+proof. by rewrite /Combined.budget_stride /Combined.T.run_astride /Combined.T.run_pstride. qed.
+
+lemma combined_setup_sim :
+  equiv [Combined.T.MachinePS(Combined.T.RS(Combined.Schnorr,Combined.Hash,Combined.T.FO),Combined.T.FO).setup ~
+         Combined.T.Extractor(Combined.T.PS.Traced(Combined.T.FO)).setup_plus :
+    ={arg,Combined.T.FO.h,glob Combined.T.MachinePS,glob Combined.Schnorr,glob Combined.Hash} ==>
+    res{1}=res{2}.`1 /\ ={Combined.T.FO.h,glob Combined.T.MachinePS,glob Combined.Schnorr,glob Combined.Hash}].
+proof.
+proc; inline *.
+rcondf{1} 6; 1: by auto.
+rcondf{2} 6; 1: by auto.
+rcondt{1} 8; 1: by auto => /> ? /supp_dunit ->.
+rcondt{2} 8; 1: by auto => /> ? /supp_dunit ->.
+match PParameters {1} 8; 1: by auto => /> ? /supp_dunit -> /=; exists witness.
+match XParameters {2} 8; 1: by auto => /> ? /supp_dunit -> /=; exists (witness, witness).
+wp; rnd{2}; rnd{1}; auto => />.
+split; 1: exact dunit_ll.
+move=> _ ? /supp_dunit -> /=; split; 1: exact dunit_ll.
+by move=> _ ? /supp_dunit ->.
+qed.
+
+(* [cor:public-ro-revisited] as mechanized: the final theorem applies   *)
+(* to this model with every premise discharged.                         *)
+lemma combined_end_to_end &m :
+ Pr[Combined.T.STMS.UF(Combined.T.STMSc(Combined.Schnorr,Combined.Hash,Combined.T.MachinePS),Combined.T.FO,Combined.T.Adversary).main() @ &m : res]
+ <= Pr[Combined.T.PS.Extract(Combined.T.RS(Combined.Schnorr,Combined.Hash),Combined.T.MachinePS,Combined.T.Extractor,Combined.T.FO,
+      Combined.T.BPS(Combined.Schnorr,Combined.Hash,Combined.T.MachinePS,Combined.T.Adversary)).main() @ &m : res]
+  + Pr[Combined.T.VC.Binding(Combined.T.BBind(Combined.Schnorr,Combined.Hash,Combined.T.MachinePS,Combined.T.FO,
+      Combined.T.BAvk(Combined.Schnorr,Combined.Hash,Combined.T.MachinePS,Combined.T.Adversary))).main() @ &m : res]
+  + Pr[Combined.T.VC.Binding(Combined.T.BVC(Combined.Schnorr,Combined.Hash,Combined.T.MachinePS,Combined.T.Extractor,Combined.T.Adversary)).main() @ &m : res]
+  + Combined.schnorr_aggregate_error
+     (`|Pr[Combined.S.DDH1(Combined.S.B(Combined.S.CA(Combined.S.AggWithAux(Combined.LiftAggregate(Combined.SchnorrAggregate))))).main() @ &m : res]
+      -Pr[Combined.S.DDH0(Combined.S.B(Combined.S.CA(Combined.S.AggWithAux(Combined.LiftAggregate(Combined.SchnorrAggregate))))).main() @ &m : res]|)
+  + sqrt(400%r * Pr[Combined.T.VC.Binding(Combined.RegistryBindingVC(Combined.T.CFix(Combined.T.ALI(Combined.Schnorr,Combined.Hash),Combined.T.BFix(Combined.T.BlotScheduler)))).main() @ &m : res])
+  + (1604+1)%r/Combined.S.G.order%r
+  + (1*400)%r * Combined.schnorr_prediction_error
+     (`|Pr[Combined.S.DDH1(Combined.S.BP(Combined.S.PredWithAux(Combined.LiftPrediction(Combined.SchnorrPrediction)))).main() @ &m : res]
+      -Pr[Combined.S.DDH0(Combined.S.BP(Combined.S.PredWithAux(Combined.LiftPrediction(Combined.SchnorrPrediction)))).main() @ &m : res]|)
+  + 400%r * LotteryCount.bt 1 (1%r - exp (0%r * ln (1%r - inv 2%r))) 1.
+proof.
+apply (Combined.schnorr_end_to_end_vc_ddh_security _ _ _ _ _ _ _ _ _ _ _ _ _
+  combined_phi_exp combined_setup_sim &m combined_threshold combined_vc_correct
+  combined_counts combined_qlot _) => //; by move=> *; apply dunit_ll.
 qed.

@@ -24,23 +24,45 @@ drawn once from an arbitrary distribution `dh` ([sec:basic-conventions], [sec:ra
 ## Global axioms
 
 Global axioms are assumed by every theorem, so the file
-`proof/Consistency.ec` checks that they have a model. It clones
-`LotteryBounds`, the top theory of the STMS chain (it includes all the
-other STMS theories), with concrete parameters, and proves every axiom
-below for them. It also clones `SchnorrMS`, a separate theory, over the
-cyclic group Z_2 (see the Schnorr section). The STMS model is degenerate
-(`n = t = Nmax = 1`, `M = 2`, `phi` the identity, a VC that never
-commits) and shows consistency only. In particular, the premise
-`t/n < phi(beta) - Nmax/M` of `coverage_tail` fails in it, so it does not
-test the Chernoff bound (the bound itself was checked by hand, see
-"Coverage tail"). EasyCrypt does not report the axioms that a clone
-leaves unproved (deleting a `realize` line still compiles), so the list
-was compiled by hand from `proof/*` and from the library theories they
-clone (only `FinType` contributes one).
+`proof/Consistency.ec` checks that they have a model. It gives three:
 
-The section hypotheses (`declare axiom`) are premises of the theorems,
-not global axioms, and `Consistency.ec` does not show them jointly
-satisfiable; the degenerate VC, for example, is not perfectly correct.
+- `Model` clones `LotteryBounds`, the top theory of the generic STMS
+  chain, with degenerate parameters (`n = t = Nmax = 1`, `M = 2`, `phi`
+  the identity, a VC that never commits).
+- `SModel` clones `SchnorrMS` over the cyclic group Z_2 (see the Schnorr
+  section); `SInputModel` gives the finite Schnorr-input enumeration of
+  `SchnorrOracle`.
+- `Combined` clones `SchnorrSTMSFinal`, the top of the end-to-end Schnorr
+  STMS chain. It contains `SchnorrProduct` (hence `SchnorrMS`) and
+  `STMSMachineFinalize` (hence `LotteryBounds`) over shared types, with
+  the encoding axioms that relate them, so it subsumes the other two.
+  Parameters: group Z_2, `n = t = Nmax = W_max = 1`, `M = 4`, and the
+  paper's `phi(r) = 1 - (1-f)^r` with `f = 1/2`; commitments, openings,
+  topic tags and bodies are unit, so the MS message type is finite.
+
+`Combined` also satisfies every premise of the final theorem
+`schnorr_end_to_end_vc_ddh_security`: `phi_exp`, `W_max <= f(1-f)M`, a
+perfectly correct VC, lottery-encoding parsing, the topic domain,
+`schnorr_count_parameters` and the `qlot`/`nN` capacities, and, for
+explicit kernels that stop at once, losslessness, the budget cap and the
+PS setup/setup-plus simulation. `combined_end_to_end` is the theorem
+instantiated in this model with no premise left, so its premises are
+jointly satisfiable. The models show consistency only: the group has
+order 2, so the instantiated bound is trivial, and the premise
+`t/n < phi(beta) - Nmax/M` of `coverage_tail` fails in all of them, so
+none tests the Chernoff bound (the bound itself was checked by hand, see
+"Coverage tail").
+
+Each clone uses `proof *`, which turns every axiom into an obligation,
+and EasyCrypt refuses any later declaration while one is open. Every
+clone in `Consistency.ec` is followed by further declarations, so a
+missing `realize` fails compilation. (Only at the end of a file would an
+open obligation pass silently; `easycrypt cli` lists open obligations as
+"Remaining lemmas to prove".)
+
+The other section hypotheses (`declare axiom`) are premises of
+individual theorems, not global axioms. Apart from those of the final
+theorem, `Consistency.ec` does not show them jointly satisfiable.
 
 ### Constraints on the parameters
 
@@ -694,7 +716,8 @@ assumption): verification recomputes the commitments of the signer
 The projection half of part (i), that every honest signature has the
 projection `enc(H_1(m)^sk)`, is `schnorr_sig_proj`. The group is fixed
 rather than drawn by `GrpGen`. `proof/Consistency.ec` instantiates the
-theory axioms with the additive group Z_2.
+theory axioms with the additive group Z_2, both alone and inside the
+combined Schnorr STMS theory.
 
 ## [thm:schnorr-ms-security] (vi): projection uniqueness (`schnorr_proj_unique`, `proof/SchnorrROM.eca`)
 

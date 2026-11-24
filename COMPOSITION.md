@@ -111,7 +111,16 @@ The final theorem and every new supporting proof passed individual EasyCrypt
 checks. The complete 115-target `make check` regression also passed with exit
 status 0 using EasyCrypt r2026.09 on 2026-11-23. This includes the final
 VC/DDH theorem and `Consistency.ec`. No admitted proofs occur in the new
-Schnorr composition files. `git diff --check` passes.
+Schnorr composition files.
+
+`Consistency.ec` clones `SchnorrSTMSFinal` with concrete parameters,
+proves all of its global axioms, and discharges every premise of the
+final theorem in that model (`combined_end_to_end`): the exponential
+`phi`, `wmax <= f*(1-f)*M`, perfect VC correctness, the count and
+capacity inequalities, and the kernel, budget and PS setup-simulation
+premises. The model is small (group order 2), so it shows that the
+axioms and premises are jointly satisfiable, not that the bound is
+meaningful there. `git diff --check` passes.
 
 The build retains the existing OCaml 5.2.1 garbage-collector warning and
 the existing `BrandK.guess` uninitialized-local warning. Neither is a new
