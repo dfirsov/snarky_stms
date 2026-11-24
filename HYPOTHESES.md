@@ -5,17 +5,22 @@ section, which becomes a premise of the generalized theorem, or a global
 `axiom`) of the formalization of [thm:stms-modular-security],
 [thm:ro-hash-unpredictable-outputs], [lem:akey-commitment],
 [lem:fixing-from-binding], [eq:public-cumulative-lottery],
-[thm:lottery-ro-fixing] and [thm:lottery-ro-bounds], with the place in
-the paper it comes from and the reason the proof needs it. Theorems are
-named after their labels (`stms_modular_security_i` to `_iv`,
-`ro_hash_unpredictable_outputs`, `akey_commitment`,
-`fixing_from_binding`, `public_cumulative_lottery`,
-`lottery_ro_fixing`, `lottery_ro_bounds`). The global
-axioms have a model (see "Global axioms").
+[thm:lottery-ro-fixing], [thm:lottery-ro-bounds] and
+[thm:schnorr-ms-security], and of the end-to-end Schnorr STMS theorem,
+with the place in the paper it comes from and the reason the proof
+needs it. Theorems are named after their labels
+(`stms_modular_security_i` to `_iv`, `ro_hash_unpredictable_outputs`,
+`akey_commitment`, `fixing_from_binding`, `public_cumulative_lottery`,
+`lottery_ro_fixing`, `lottery_ro_bounds`, `schnorr_*` for the Schnorr
+parts), except the end-to-end theorem
+`schnorr_end_to_end_vc_ddh_security` (see `COMPOSITION.md` and
+"Completed Schnorr end-to-end instantiation"). The global axioms have a
+model (see "Global axioms").
 
 Paper references are LaTeX labels of the paper source (the Overleaf
 project cloned at `papers/overleaf`), written `[label]`. The model
-follows Overleaf commit e6d7938; "Notes on the paper" lists the
+follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23),
+which changes no mechanized statement; "Notes on the paper" lists the
 remaining differences.
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
@@ -565,6 +570,17 @@ Differences from the paper's definition:
   the interface. The composition with [thm:lottery-ro-fixing] takes the UnGrind
   adversary stoppable and rewindable in the same way, because B_fix
   declares at a lottery query inside A's run and the replay resumes there.
+- **Saved-state type.** Saved states have the type
+  `fstate = ustate * bvars` (`LotteryRO.eca`), and `B_rew` requires B's
+  state to be encoded into it. `ustate` is fixed to the scheduler record
+  `blot_state` of the explicit composition (`STMSMachines.eca`), which is
+  generic only through its abstract adversary-state field (`astate`).
+  The proofs never inspect `ustate`, so they would hold for any type, but
+  the stated `fixing_from_binding`, `lottery_ro_fixing` and
+  `lottery_ro_bounds` are for this type. Since `B_rew` restores `g` from
+  `f g`, B's state must embed injectively into `fstate`. `astate` is a
+  clone parameter, so any state can be embedded by choosing it; the
+  generality now comes from that parameter rather than from `ustate`.
 - **B_fix samples H itself.** The paper's B_fix answers each distinct
   lottery query with `SAMPLE(M)`. The formal B_fix (`LotteryBounds.eca`,
   `HL`) samples the answers internally, lazily, one per distinct query,
@@ -924,8 +940,9 @@ challenge, signing, and distinct-key budgets as the original Schnorr
 bounds, now stated on the explicit `*WithAux` reductions. Those reductions
 sample the auxiliary function themselves, including inside the final DDH
 experiments. No inequality about an average of absolute DDH advantages
-is assumed. These generic component bounds are not yet instantiated with
-the actual STMS reductions.
+is assumed. `SchnorrSTMSEndToEnd` instantiates these component bounds
+with the actual STMS reductions and proves their count and termination
+premises (see "Completed Schnorr end-to-end instantiation").
 
 `Resumable` has no new global axioms. `start` and `step` are abstract
 transition distributions. Their losslessness and the handler's
@@ -950,8 +967,9 @@ complete `blot_state` record. It proves the actual rewindability interface
 and kernel-step refinements, without a serialization axiom. The lottery
 hash uses `lottery_keys`; losslessness of this distribution is an explicit
 section premise for its termination lemma. The scheduler's full execution
-equivalence and whole-game query bounds remain
-open. Its raw-oracle forwarding versions of the lottery component
+equivalence is proved for Schnorr in `SchnorrSTMSExecution`
+(`schnorr_machine_driver_probability`), and the whole-game query counts in
+`SchnorrSTMSComponentCounts` through `SchnorrSTMSPredictionQueries`. Its raw-oracle forwarding versions of the lottery component
 reductions are needed so challenge counters see the simulation's reads
 of the auxiliary oracle; the original `OmO` reads bypass that interface.
 
@@ -1013,8 +1031,9 @@ the reduction's initialization before verification. The proofs include
 fuel exhaustion and unexpected result constructors, preserve the trace
 and unrelated state, and add no losslessness assumptions. Separate
 lemmas check the suspended hash request and final forgery output.
-These phase runners do not yet prove equivalence of the whole `Drive`
-execution or its batching of control steps through `advance`.
+These phase runners do not by themselves prove equivalence of the whole
+`Drive` execution or its batching of control steps through `advance`;
+`SchnorrSTMSExecution` proves both for Schnorr.
 
 `STMSMachineWeights.weights_phase` connects ordinary `Adversary.setw`
 and `STMSO.setw` calls to a scheduler phase runner. It covers all four
@@ -1071,7 +1090,8 @@ setup exit, not run adversary initialization twice.
 
 ## Notes on the paper
 
-- The model follows the paper at Overleaf commit e6d7938 (2026-11-20):
+- The model follows the paper at Overleaf commit e6d7938 (2026-11-20),
+  rechecked against 1b9e455 (2026-11-23):
   registry entries `(vk, theta)`, the stake bound `W_max`, the lottery
   encoding without the key, and the premises of part (iv). Remaining
   differences:
@@ -1156,9 +1176,10 @@ Schnorr product experiments, including challenger registry calls and
 finalizers. The aggregate and prediction DDH reductions include independent
 lottery and auxiliary sampling. Its component bounds retain explicit
 challenge-query, signing-query, generated-key, output-size, and termination
-premises for the lifted adversaries. Applying those bounds to the complete
-STMS reductions still requires proving those premises; the final STMS
-security inequality has not been assumed.
+premises for the lifted adversaries. For the complete STMS reductions
+these premises are proved in `SchnorrSTMSComponentCounts` through
+`SchnorrSTMSPredictionTermination`, and `SchnorrSTMSEndToEnd` applies the
+bounds; no STMS security inequality is assumed.
 
 ## Forge-execution composition checkpoint
 
@@ -1212,3 +1233,18 @@ losslessness, lottery encoding/topic validity, and PS setup simulation remain
 explicit premises. No execution equality or security inequality is axiomatized.
 The scope is the ordinary runners of explicit resumable kernels, with abstract
 VC and PS implementations, rather than all possible EasyCrypt modules.
+The PS and the extractor are also such kernels (`MachinePS`, `Extractor`):
+stateless, one query per step, budgets at most `kernel_cap`. For the PS this
+restricts the scheme, not only the adversary.
+
+Two differences from [cor:public-ro-revisited] make the bound looser, not
+wrong; see "Looseness relative to the paper" in `COMPOSITION.md`.
+
+- One set of capacities `S.qchal`, `S.qsign`, `S.qgen` bounds both the
+  aggregate and the prediction reductions (`schnorr_count_parameters`).
+  The prediction term `schnorr_prediction_error` therefore multiplies its
+  DDH and `3/q` parts by `S.qgen >= kernel_cap`, although
+  `schnorr_prediction_key_count` proves that the prediction reduction
+  generates at most one key (the paper uses `Q_gen = 1` there).
+- The capacities are explicit polynomials in `kernel_cap`, `n` and `t`
+  that bound the reductions' counts, not the counts themselves.

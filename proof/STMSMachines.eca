@@ -1,7 +1,9 @@
 (* Typed explicit-state models for the modules used by Blot.
-   Their ordinary runners satisfy the existing interfaces.  This is not
-   yet a proof that Blot with these runners is a Drive adversary: the
-   signing and relation handlers must also be made resumable. *)
+   Their ordinary runners satisfy the existing interfaces.  This file
+   does not relate Blot with these runners to a Drive adversary; the
+   scheduler (STMSMachineBridge onwards) makes the signing and relation
+   handlers resumable, and SchnorrSTMSExecution proves the equivalence
+   for Schnorr. *)
 require import AllCore List FSet FMap Distr.
 require STMSUF Resumable.
 clone include STMSUF.

@@ -12,7 +12,8 @@ brackets, e.g. `[thm:stms-modular-security](ii)` or
 `[eq:stms-modular-aggregate-correctness]`. Labels stay fixed when the
 numbering changes. The source is the Overleaf project, cloned (gitignored)
 at `papers/overleaf`. The model follows the paper at Overleaf commit
-e6d7938 (2026-11-20); the remaining differences are listed under
+e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23), which
+changes no mechanized statement; the remaining differences are listed under
 "Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).
 
 ## Scope (from the paper)
@@ -43,6 +44,11 @@ e6d7938 (2026-11-20); the remaining differences are listed under
   stated on Game UnGrind itself. Both are mechanized for the commitment
   `Com = STMS.AKey` and for adversaries that are stoppable machines run by
   `Drive`.
+- **Schnorr multisignature** ([thm:schnorr-ms-security] (i)–(viii)): the
+  perfect parts (i), (ii), (viii) for every oracle function, and the
+  computational parts (iii)–(vii) in the random-oracle model, with the
+  paper's bounds term for term. The group is fixed and the DDH advantage
+  is the absolute difference of the two DDH experiments.
 - **End-to-end Schnorr composition:** `SchnorrSTMSFinal.schnorr_end_to_end_vc_ddh_security`
   combines the original STMS game, its concrete scheduler execution, lottery
   security, and all three Schnorr component bounds. It derives the exact
@@ -80,7 +86,7 @@ e6d7938 (2026-11-20); the remaining differences are listed under
 | `proof/SchnorrCanon.eca` | [lem:ms-projection-canonicity] (ii) | Schnorr canonicity for lists of adversarial keys, bound `(Q_chal + k)/q`; equivalence with an oracle-only finalizer |
 | `proof/SchnorrOracle.eca` | composition support | Whole-experiment finite eager/lazy oracle equivalence; aggregate-unforgeability, projection-prediction, and canonicity bounds for `Fixed` |
 | `proof/Resumable.ec` | composition support | Explicit-state bounded execution, exact snapshots, ordinary/resumable execution equivalence, and termination including resumed execution |
-| `proof/STMSMachines.eca` | composition support | Typed ordinary runners for explicit-state adversary, PS, and extractor models; `MachineBlot` instantiation and termination lemmas; no `Blot`/`Drive` equivalence yet |
+| `proof/STMSMachines.eca` | composition support | Typed ordinary runners for explicit-state adversary, PS, and extractor models; `MachineBlot` instantiation and termination lemmas; the `Blot`/`Drive` equivalence is proved for Schnorr in `SchnorrSTMSExecution` |
 | `proof/STMSMachineBridge.eca` | composition support | Concrete nested scheduler, kernel refinements and rewindability; lottery-reduction oracle forwarding; full Schnorr execution equivalence proved in SchnorrSTMSExecution |
 | `proof/STMSMachineSigning.eca` | composition support | Signing-slot and complete signing-row refinements, with registry and trace preservation |
 | `proof/STMSMachineRelation.eca` | composition support | Complete raw-oracle relation-evaluation refinement |

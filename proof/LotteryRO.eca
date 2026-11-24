@@ -116,9 +116,10 @@ type bvars = {
 }.
 
 (* Saved states of a fixing adversary: an adversary state and the        *)
-(* variables above.  Lemma [lem:fixing-from-binding] holds for any type  *)
-(* of saved states; this one is what the bound of                        *)
-(* [thm:lottery-ro-bounds] uses.                                         *)
+(* variables above.  The proof of [lem:fixing-from-binding] does not     *)
+(* depend on the adversary state type, but [ustate] is now fixed to the   *)
+(* scheduler state [blot_state] (generic only through its abstract       *)
+(* [astate] field), the type the bound of [thm:lottery-ro-bounds] uses.  *)
 type fstate = ustate * bvars.
 
 op omega (h : rin -> rout) : oin -> oout = fun b => ofOR (h (OQ b)).

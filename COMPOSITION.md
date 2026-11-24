@@ -56,10 +56,28 @@ contracts of the component theories. Its additional premises are:
 
 The agreed scope is the ordinary runners of explicit resumable models.
 This is not a representation theorem for arbitrary EasyCrypt modules.
-VC and PS implementations remain abstract. Cryptographic hardness remains
+The proof system and the extractor are such models too (`MachinePS`,
+`Extractor` in `STMSMachines`): stateless kernels that make one query per
+step, with budgets at most `kernel_cap`. For the PS this restricts the
+scheme itself, not only the adversary; the paper allows an arbitrary PS
+and extractor. The VC and the PS's kernel transition functions remain
+abstract. Cryptographic hardness remains
 expressed as reduction advantages; the theorem does not assert that those
 advantages are zero. The honest-coverage correctness axiom is not needed for
 this unforgeability composition.
+
+## Looseness relative to the paper
+
+The bound is sound but weaker than [cor:public-ro-revisited]:
+
+- One set of capacities (`S.qchal`, `S.qsign`, `S.qgen`) bounds both the
+  aggregate and the prediction reductions. `Pred` therefore multiplies
+  its DDH and `3/q` parts by `G >= kernel_cap`, although
+  `SchnorrSTMSComponentCounts.schnorr_prediction_key_count` proves that
+  the prediction reduction generates at most one key; the paper uses
+  `Q_gen = 1` there. Its `S*(C+S)/q` part also uses the shared counts.
+- The capacities below are explicit polynomials that bound the
+  reductions' counts, not the reductions' actual counts.
 
 ## Derived counts
 
@@ -107,10 +125,9 @@ lemmas, as listed above.
 ## Validation
 
 All files are registered in `make check`, which checks proof bodies directly.
-The final theorem and every new supporting proof passed individual EasyCrypt
-checks. The complete 115-target `make check` regression also passed with exit
-status 0 using EasyCrypt r2026.09 on 2026-11-23. This includes the final
-VC/DDH theorem and `Consistency.ec`. No admitted proofs occur in the new
+The complete 115-target `make check` regression passed with exit status 0
+using EasyCrypt r2026.09 on 2026-11-24, including the final VC/DDH theorem
+and `Consistency.ec` with the combined model. No admitted proofs occur in the new
 Schnorr composition files.
 
 `Consistency.ec` clones `SchnorrSTMSFinal` with concrete parameters,
