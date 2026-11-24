@@ -3302,6 +3302,14 @@ end section AggUFBound.
 (* only needs H_1(m).                                                    *)
 (* ==================================================================== *)
 
+(* Query budgets of the Proj-Pred adversary.  (vii) has its own        *)
+(* signing and key-generation budgets, so that a composition can use   *)
+(* its actual counts (the paper's prediction adversary generates one  *)
+(* key).  The H_2 budget [qchal] is shared with (iii)-(v): the guarded *)
+(* key oracles KO2/KOB, reused here, test it.                           *)
+op qsign_pred : int.
+op qgen_pred  : int.
+
 (* G_1 of (vii): encoded H_1 entries and keyless signing.               *)
 module PP2 (A : MS.Adv_HMP) = {
   var fi : int
@@ -3342,7 +3350,7 @@ module PP3 (A : MS.Adv_HMP) = {
     var b;
 
     b <@ PP2(A).main();
-    RS.jg <$ [0 .. qgen - 1];
+    RS.jg <$ [0 .. qgen_pred - 1];
     return b /\ RS.gi.[RS.jg] = Some PP2.fi;
   }
 }.
@@ -3354,7 +3362,7 @@ module BP (A : MS.Adv_HMP) : Adv_DDH = {
   proc guess(gx gy gz : group) : bool = {
     var b, h, ab;
 
-    RS.jg <$ [0 .. qgen - 1];
+    RS.jg <$ [0 .. qgen_pred - 1];
     b <- false;
     SRO.init();
     Cnt.c <- 0;
@@ -3670,15 +3678,15 @@ declare axiom ge0_qchal : 0 <= qchal.
 declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
   hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
 
-declare axiom ge0_qsign : 0 <= qsign.
+declare axiom ge0_qsign : 0 <= qsign_pred.
 
 declare axiom A_qsign (P <: POr {-A, -CntG}) :
-  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign_pred].
 
-declare axiom ge1_qgen : 1 <= qgen.
+declare axiom ge1_qgen : 1 <= qgen_pred.
 
 declare axiom A_qgen (P <: POr {-A, -CntG}) :
-  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen_pred].
 
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
@@ -3787,39 +3795,39 @@ proc (={Cnt.c, SRO.m, glob RS, glob MS.MSO, glob CntG}) => //.
 by proc; inline *; sim.
 qed.
 
-local lemma A_qsign2 : hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+local lemma A_qsign2 : hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ns = 0 ==> CntG.ns <= qsign_pred].
 proof. by conseq pk_eq (A_qsign PK) => /#. qed.
 
 local lemma A_qgen2 :
-  hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+  hoare [A(Cnt(ERO), CntG(KO2)).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen_pred].
 proof. by conseq pk_eq (A_qgen PK) => /#. qed.
 
 local lemma a2_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
   RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0 /\ Cnt.c = 0
-  ==> RS.ns <= qsign /\ ! RS.bado].
+  ==> RS.ns <= qsign_pred /\ ! RS.bado].
 proof.
 have h1 : hoare [A(Cnt(ERO), CntG(KO2)).run :
   RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns = 0
-  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns <= qsign].
+  ==> RS.ns <= CntG.ns /\ (RS.bado => qchal < RS.cq) /\ RS.cq = Cnt.c /\ CntG.ns <= qsign_pred].
 - by conseq a2_inv A_qsign2.
 by conseq h1 (A_qchal ERO (CntG(KO2))) => /> /#.
 qed.
 
-local lemma pp2_post : hoare [PP2(A).main : true ==> ! RS.bado /\ RS.ns <= qsign].
+local lemma pp2_post : hoare [PP2(A).main : true ==> ! RS.bado /\ RS.ns <= qsign_pred].
 proof.
 proc.
 seq 16 : (! RS.bado /\ RS.ns = 0 /\ CntG.ns = 0 /\ Cnt.c = 0 /\ RS.cq = 0); 1: by inline *; auto.
-seq 1 : (! RS.bado /\ RS.ns <= qsign); 1: by call a2_run; auto.
+seq 1 : (! RS.bado /\ RS.ns <= qsign_pred); 1: by call a2_run; auto.
 if; 2: by auto.
-inline *; seq 4 : (! RS.bado /\ RS.ns <= qsign); 1: by auto.
+inline *; seq 4 : (! RS.bado /\ RS.ns <= qsign_pred); 1: by auto.
 by wp; if; [if; auto | auto].
 qed.
 
 local lemma pp2_fel &m :
-  Pr[PP2(A).main() @ &m : RS.badp /\ RS.ns <= qsign]
-  <= qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+  Pr[PP2(A).main() @ &m : RS.badp /\ RS.ns <= qsign_pred]
+  <= qsign_pred%r * ((qchal + qsign_pred)%r * (1%r / order%r)).
 proof.
-fel 16 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
+fel 16 RS.ns (fun _ => (qchal + qsign_pred)%r * (1%r / order%r)) qsign_pred RS.badp
   [KO2.sign : (i \in MS.MSO.hon /\ msp_dom m); ERO.get : false]
   (nq2 SRO.m <= RS.cq + RS.ns) => //.
 - rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt(ge0_qsign).
@@ -3829,11 +3837,11 @@ fel 16 RS.ns (fun _ => (qchal + qsign)%r * (1%r / order%r)) qsign RS.badp
   by auto => /> /#.
 - proc; rcondt 2; 1: by auto.
   inline Schnorr(ERO).h1 ERO.get.
-  seq 9 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
-          1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+  seq 9 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign_pred)
+          1%r ((qchal + qsign_pred)%r * (1%r / order%r)) 0%r 0%r => //.
   + swap 2 -1.
-    seq 1 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign)
-            1%r ((qchal + qsign)%r * (1%r / order%r)) 0%r 0%r => //.
+    seq 1 : (! RS.badp /\ nq2 SRO.m <= RS.cq + RS.ns /\ 0 <= RS.ns < qsign_pred)
+            1%r ((qchal + qsign_pred)%r * (1%r / order%r)) 0%r 0%r => //.
     * wp; rnd (fun sg => Q2 MS.MSO.pp.`2 (m, g, h, oget MS.MSO.vk.[i], u, h ^ sg / u ^ c,
                                            g ^ sg / oget MS.MSO.vk.[i] ^ c) \in SRO.m /\ RS.cq <= qchal).
       auto => /> &hr hb hn h0 hq.
@@ -3853,14 +3861,14 @@ qed.
 (* Hop G_0 -> G_1 ([app:schnorr-ms-proofs], (vii), G_1).                *)
 local lemma hop_prog &m :
   Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
-  <= Pr[PP2(A).main() @ &m : res] + qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+  <= Pr[PP2(A).main() @ &m : res] + qsign_pred%r * ((qchal + qsign_pred)%r * (1%r / order%r)).
 proof.
 have h1 : Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
           <= Pr[PP2(A).main() @ &m : res \/ (RS.badp \/ RS.bado)].
 - by byequiv pp_pp2 => // /#.
 have h2 : Pr[PP2(A).main() @ &m : res \/ (RS.badp \/ RS.bado)]
-          <= Pr[PP2(A).main() @ &m : res \/ (RS.badp /\ RS.ns <= qsign)].
-- byequiv (_ : ={glob A} ==> ={res, RS.badp, RS.bado, RS.ns} /\ ! RS.bado{1} /\ RS.ns{1} <= qsign) => //; 2: smt().
+          <= Pr[PP2(A).main() @ &m : res \/ (RS.badp /\ RS.ns <= qsign_pred)].
+- byequiv (_ : ={glob A} ==> ={res, RS.badp, RS.bado, RS.ns} /\ ! RS.bado{1} /\ RS.ns{1} <= qsign_pred) => //; 2: smt().
   conseq (_ : ={glob A} ==> ={res, RS.badp, RS.bado, RS.ns}) pp2_post _ => //.
   by proc; sim.
 apply (ler_trans _ _ _ h1); apply (ler_trans _ _ _ h2); rewrite Pr[mu_or].
@@ -3893,44 +3901,44 @@ qed.
 local lemma a2_gen_run : hoare [A(Cnt(ERO), CntG(KO2)).run :
   ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor /\ 0 <= RS.ng
   /\ CntG.ng = 0 /\ CntG.seen = fset0
-  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen].
+  ==> ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen_pred].
 proof. by conseq a2_gen A_qgen2 => /> /#. qed.
 
 local lemma pp2_guess : hoare [PP2(A).main : true ==>
-  res => exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi].
+  res => exists j, 0 <= j < qgen_pred /\ RS.gi.[j] = Some PP2.fi].
 proof.
 proc.
 seq 16 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= CntG.ng /\ CntG.seen \subset MS.MSO.hon `|` MS.MSO.cor
           /\ 0 <= RS.ng /\ CntG.ng = 0 /\ CntG.seen = fset0 /\ ! b).
 - by inline *; auto => />; smt(in_fset0 sub0set).
-seq 1 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen /\ ! b); 1: by call a2_gen_run; auto.
+seq 1 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen_pred /\ ! b); 1: by call a2_gen_run; auto.
 if; 2: by auto.
-inline *; seq 4 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen /\ PP2.fi \in MS.MSO.hon); 1: by auto.
+inline *; seq 4 : (ginv MS.MSO.hon RS.gi RS.ng /\ RS.ng <= qgen_pred /\ PP2.fi \in MS.MSO.hon); 1: by auto.
 by wp; if; [if; auto => />; smt() | auto => />; smt()].
 qed.
 
 (* Hop G_1 -> G_2 ([app:schnorr-ms-proofs], (vii), G_2).                *)
 local lemma hop_guess &m :
-  Pr[PP2(A).main() @ &m : res] <= qgen%r * Pr[PP3(A).main() @ &m : res].
+  Pr[PP2(A).main() @ &m : res] <= qgen_pred%r * Pr[PP3(A).main() @ &m : res].
 proof.
-have h : Pr[PP2(A).main() @ &m : res] * (1%r / qgen%r) <= Pr[PP3(A).main() @ &m : res].
+have h : Pr[PP2(A).main() @ &m : res] * (1%r / qgen_pred%r) <= Pr[PP3(A).main() @ &m : res].
 - byphoare (_ : (glob A) = (glob A){m} ==> res) => //.
   proc.
-  seq 1 : (b /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi)
-          (Pr[PP2(A).main() @ &m : res]) (1%r / qgen%r) _ 0%r => //.
-  + call (_ : (glob A) = (glob A){m} ==> res /\ exists j, 0 <= j < qgen /\ RS.gi.[j] = Some PP2.fi); 2: by auto.
+  seq 1 : (b /\ exists j, 0 <= j < qgen_pred /\ RS.gi.[j] = Some PP2.fi)
+          (Pr[PP2(A).main() @ &m : res]) (1%r / qgen_pred%r) _ 0%r => //.
+  + call (_ : (glob A) = (glob A){m} ==> res /\ exists j, 0 <= j < qgen_pred /\ RS.gi.[j] = Some PP2.fi); 2: by auto.
     bypr => &m0 hg.
     have <- : Pr[PP2(A).main() @ &m0 : res] = Pr[PP2(A).main() @ &m : res].
     * by byequiv (_ : ={glob A} ==> ={res}) => //; proc; sim.
     byequiv (_ : ={glob A} ==> ={res, RS.gi, PP2.fi}
-                 /\ (res{1} => exists j, 0 <= j < qgen /\ RS.gi{1}.[j] = Some PP2.fi{1})) => //; 2: smt().
+                 /\ (res{1} => exists j, 0 <= j < qgen_pred /\ RS.gi{1}.[j] = Some PP2.fi{1})) => //; 2: smt().
     by conseq (_ : ={glob A} ==> ={res, RS.gi, PP2.fi}) pp2_guess _ => //; proc; sim.
   + rnd (fun j => RS.gi.[j] = Some PP2.fi); skip => /> &hr hb j hj0 hj1 hgj.
-    apply (ler_trans (mu1 (DInterval.dinter 0 (qgen - 1)) j)).
+    apply (ler_trans (mu1 (DInterval.dinter 0 (qgen_pred - 1)) j)).
     * by rewrite DInterval.dinter1E; smt().
     by apply mu_sub => x /= ->.
-have h1 : 0%r < qgen%r by smt(ge1_qgen).
-have -> : Pr[PP2(A).main() @ &m : res] = qgen%r * (Pr[PP2(A).main() @ &m : res] * (1%r / qgen%r)).
+have h1 : 0%r < qgen_pred%r by smt(ge1_qgen).
+have -> : Pr[PP2(A).main() @ &m : res] = qgen_pred%r * (Pr[PP2(A).main() @ &m : res] * (1%r / qgen_pred%r)).
 - by field; smt().
 by apply ler_wpmul2l; smt().
 qed.
@@ -3940,7 +3948,7 @@ local module D3p (XO : XRO.RO) = {
   proc distinguish(x : unit) : bool = {
     var b, h;
 
-    RS.jg <$ [0 .. qgen - 1];
+    RS.jg <$ [0 .. qgen_pred - 1];
     b <- false;
     SRO.init();
     Cnt.c <- 0;
@@ -4146,7 +4154,7 @@ local module DE (AO : ARO.RO) = {
     ES.xv <$ dZqs;
     RS.yv <$ dZqs;
     ES.zv <$ dt;
-    RS.jg <$ [0 .. qgen - 1];
+    RS.jg <$ [0 .. qgen_pred - 1];
     b <- false;
     SRO.init();
     Cnt.c <- 0;
@@ -4275,8 +4283,8 @@ qed.
 (* [thm:schnorr-ms-security] (vii): projection unpredictability under DDH. *)
 lemma schnorr_proj_pred &m :
   Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
-  <= (qsign * (qchal + qsign))%r / order%r
-     + qgen%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
                  + 3%r / order%r).
 proof.
 have h1 := hop_prog &m.
@@ -4300,11 +4308,11 @@ have h7 : 1%r / order%r + 1%r / (order - 1)%r <= 3%r / order%r.
   have : 0%r <= (order - 2)%r / (order%r * (order - 1)%r).
   + by apply divr_ge0; smt().
   smt().
-have hq : 0%r <= qgen%r by smt(ge1_qgen).
+have hq : 0%r <= qgen_pred%r by smt(ge1_qgen).
 have h5 : Pr[PP3(A).main() @ &m : res]
           <= `|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]| + 3%r / order%r by smt().
 have h8 := ler_wpmul2l _ hq _ _ h5.
-have -> : (qsign * (qchal + qsign))%r / order%r = qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
+have -> : (qsign_pred * (qchal + qsign_pred))%r / order%r = qsign_pred%r * ((qchal + qsign_pred)%r * (1%r / order%r)).
 - by rewrite fromintM; field; smt(gt0_order).
 smt().
 qed.

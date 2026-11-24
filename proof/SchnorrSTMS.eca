@@ -2,7 +2,11 @@
    The security composition is developed separately from this realization. *)
 require import AllCore List FMap Distr DMap.
 require SchnorrProduct STMSMachineFinalize.
-clone SchnorrProduct as S.
+(* The prediction reduction of the composition generates one key, so  *)
+(* its key budget is the paper's Q_gen = 1 ([thm:schnorr-ms-security]  *)
+(* (vii), end of its proof).                                            *)
+clone SchnorrProduct as S with
+  op qgen_pred = 1.
 import S.G S.GP S.FD S.GP.ZModE.
 
 type hin, lottery_key, lottery_input.

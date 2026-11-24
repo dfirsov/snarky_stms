@@ -272,15 +272,15 @@ declare axiom ge0_qchal : 0 <= qchal.
 declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
   hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
 
-declare axiom ge0_qsign : 0 <= qsign.
+declare axiom ge0_qsign : 0 <= qsign_pred.
 
 declare axiom A_qsign (P <: POr {-A, -CntG}) :
-  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign_pred].
 
-declare axiom ge1_qgen : 1 <= qgen.
+declare axiom ge1_qgen : 1 <= qgen_pred.
 
 declare axiom A_qgen (P <: POr {-A, -CntG}) :
-  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+  hoare [A(ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen_pred].
 
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
@@ -288,8 +288,8 @@ declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
 
 lemma schnorr_proj_pred_fixed &m :
   Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]
-  <= (qsign * (qchal + qsign))%r / order%r
-     + qgen%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
                  + 3%r / order%r).
 proof.
 rewrite (schnorr_pred_eager_lazy A &m).

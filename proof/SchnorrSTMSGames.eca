@@ -451,8 +451,8 @@ declare module A <: T.MS.Adv_HMP
    -S.MS.MSO, -S.RS, -S.UF2, -S.PP2, -S.XRO.RO, -S.XRO.FRO,
    -S.ES, -S.ARO.RO, -S.ARO.FRO}.
 declare axiom ge0_qchal : 0 <= S.qchal.
-declare axiom ge0_qsign : 0 <= S.qsign.
-declare axiom ge1_qgen : 1 <= S.qgen.
+declare axiom ge0_qsign : 0 <= S.qsign_pred.
+declare axiom ge1_qgen : 1 <= S.qgen_pred.
 declare axiom A_qchal
   (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux, -S.Cnt})
   (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux, -S.Cnt}) :
@@ -460,10 +460,10 @@ declare axiom A_qchal
     S.Cnt.c = 0 ==> S.Cnt.c <= S.qchal].
 declare axiom A_qsign (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
   hoare [S.PredWithAux(LiftPrediction(A),S.ROv(P),S.CntG(S.GOv(P))).run :
-    S.CntG.ns = 0 ==> S.CntG.ns <= S.qsign].
+    S.CntG.ns = 0 ==> S.CntG.ns <= S.qsign_pred].
 declare axiom A_qgen (P <: S.POr {-A, -WithLottery, -S.WithAux, -S.CntG}) :
   hoare [S.PredWithAux(LiftPrediction(A),S.ROv(P),S.CntG(S.GOv(P))).run :
-    S.CntG.ng = 0 /\ S.CntG.seen = FSet.fset0 ==> S.CntG.ng <= S.qgen].
+    S.CntG.ng = 0 /\ S.CntG.seen = FSet.fset0 ==> S.CntG.ng <= S.qgen_pred].
 declare axiom A_ll
   (O <: S.MS.Oracle {-A, -WithLottery, -S.WithAux})
   (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux}) :
@@ -472,8 +472,8 @@ declare axiom A_ll
 
 lemma schnorr_stms_prediction_bound &m :
   Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res]
-  <= (S.qsign * (S.qchal + S.qsign))%r / S.G.order%r
-    + S.qgen%r * (`|Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]
+  <= (S.qsign_pred * (S.qchal + S.qsign_pred))%r / S.G.order%r
+    + S.qgen_pred%r * (`|Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]
                     - Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]|
                   + 3%r / S.G.order%r).
 proof.

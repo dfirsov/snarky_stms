@@ -371,15 +371,15 @@ declare axiom ge0_qchal : 0 <= qchal.
 declare axiom A_qchal (O <: MS.Oracle {-A, -WithAux, -Cnt}) (Go <: MS.GOracles {-A, -WithAux, -Cnt}) :
   hoare [PredWithAux(A, Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
 
-declare axiom ge0_qsign : 0 <= qsign.
+declare axiom ge0_qsign : 0 <= qsign_pred.
 
 declare axiom A_qsign (P <: POr {-A, -WithAux, -CntG}) :
-  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign].
+  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ns = 0 ==> CntG.ns <= qsign_pred].
 
-declare axiom ge1_qgen : 1 <= qgen.
+declare axiom ge1_qgen : 1 <= qgen_pred.
 
 declare axiom A_qgen (P <: POr {-A, -WithAux, -CntG}) :
-  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen].
+  hoare [PredWithAux(A, ROv(P), CntG(GOv(P))).run : CntG.ng = 0 /\ CntG.seen = fset0 ==> CntG.ng <= qgen_pred].
 
 declare axiom A_ll (O <: MS.Oracle {-A, -WithAux}) (Go <: MS.GOracles {-A, -WithAux}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
@@ -403,8 +403,8 @@ qed.
 
 lemma schnorr_proj_pred_product &m :
   Pr[JointRun(ProductPred(A)).main() @ &m : res]
-  <= (qsign * (qchal + qsign))%r / G.order%r
-     + qgen%r * (`|Pr[DDH1(BP(PredWithAux(A))).main() @ &m : res] - Pr[DDH0(BP(PredWithAux(A))).main() @ &m : res]|
+  <= (qsign_pred * (qchal + qsign_pred))%r / G.order%r
+     + qgen_pred%r * (`|Pr[DDH1(BP(PredWithAux(A))).main() @ &m : res] - Pr[DDH0(BP(PredWithAux(A))).main() @ &m : res]|
                  + 3%r / G.order%r).
 proof.
 have -> : Pr[JointRun(ProductPred(A)).main() @ &m : res] =

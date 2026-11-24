@@ -16,12 +16,17 @@ and the paper's threshold-injectivity condition.
 ## Quantitative bound
 
 Write `q` for the Schnorr group order, `C = qchal`, `S = qsign`, `G = qgen`,
-`k = kout`, `L = qlot`, and `N = nN`. Let
+`S' = qsign_pred`, `k = kout`, `L = qlot`, and `N = nN`. Let
 
 ```
 Agg(d)  = (C + 1 + S*(C+S))/q + G*(d + (C+2)/q)
-Pred(d) = S*(C+S)/q + G*(d + 3/q).
+Pred(d) = S'*(C+S')/q + d + 3/q.
 ```
+
+`Agg` is the bound of [thm:schnorr-ms-security] (v) at the aggregate
+reduction's capacities. `Pred` is the bound of (vii) at the prediction
+reduction's capacities, with `Q_gen = 1` (`S.qgen_pred`, fixed by the
+clone), as in the paper.
 
 The final bound has the form
 
@@ -68,16 +73,21 @@ this unforgeability composition.
 
 ## Looseness relative to the paper
 
-The bound is sound but weaker than [cor:public-ro-revisited]:
+The bound has the terms of [cor:public-ro-revisited], with every MS
+term replaced by its Schnorr bound. It is weaker only in its constants:
 
-- One set of capacities (`S.qchal`, `S.qsign`, `S.qgen`) bounds both the
-  aggregate and the prediction reductions. `Pred` therefore multiplies
-  its DDH and `3/q` parts by `G >= kernel_cap`, although
-  `SchnorrSTMSComponentCounts.schnorr_prediction_key_count` proves that
-  the prediction reduction generates at most one key; the paper uses
-  `Q_gen = 1` there. Its `S*(C+S)/q` part also uses the shared counts.
+- The H_2 capacity `C` and the output bound `k` are shared by the
+  aggregate, canonicity and prediction reductions; the signing and
+  key-generation capacities are per reduction. Sharing `C` costs nothing
+  on `Pred` and the canonicity term, because the prediction and
+  canonicity requirement `K*(7*D+2)` always exceeds the aggregate one
+  `(4+P)*B`; it only gives `Agg` a larger `C`. (`C` is shared because the
+  key oracles of the (iii) proof, reused by (vii), test it.)
 - The capacities below are explicit polynomials that bound the
   reductions' counts, not the reductions' actual counts.
+- Each DDH term is the absolute advantage for the fixed group, not
+  averaged over group descriptions (see `HYPOTHESES.md`, Schnorr
+  section).
 
 ## Derived counts
 
@@ -88,8 +98,10 @@ The final theorem requires:
 | Capacity | Sufficient bound |
 | --- | --- |
 | `qchal` | at least `(4+P)*B` and `K*(7*D+2)` |
-| `qsign` | at least `2*max(0,n)*B` and `7*D` |
-| `qgen` | at least `B` and `1` |
+| `qsign` (aggregate) | at least `2*max(0,n)*B` |
+| `qsign_pred` (prediction) | at least `7*D` |
+| `qgen` (aggregate) | at least `B` and `1` |
+| `qgen_pred` (prediction) | fixed to `1` |
 | `kout` | at least `max(0,t)` |
 | `qlot` | at least `7*D+max(0,t)` |
 | `nN` | at least `nmax` |

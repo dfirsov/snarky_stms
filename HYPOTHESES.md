@@ -717,7 +717,13 @@ shows that the two games have the same winning probability.
 The scheme follows [sec:schnorr-ms]. Parameters are the two hash keys;
 the group family is fixed (a cyclic group of prime order with generator
 g, EasyCrypt's `CyclicGroup` and `PowZMod`), as the theorem fixes q by
-the family. `Hash_i.Eval(hk_i, x)` queries the component oracle at
+the family. The DDH terms of (iii)–(v) and (vii) are therefore
+`|Pr[DDH1] - Pr[DDH0]|` for this one group. The paper's GrpGen also
+draws the group description; averaging the EasyCrypt bound over
+descriptions gives the expected absolute difference, which can exceed
+the paper's absolute expected difference. The proofs establish the
+signed difference before taking the absolute value, so this is a matter
+of statement form, not of the argument. `Hash_i.Eval(hk_i, x)` queries the component oracle at
 `<hk_i, x>`, with the two domains separated (`Q1`, `Q2`).
 
 | Hypothesis | Statement | Why |
@@ -906,7 +912,13 @@ The last row follows the paper's final argument, in three steps:
    matches the prediction with probability at most 1/(q-1)
    (`pred_fresh`).
 
-The hypotheses are those of (iii).
+The hypotheses are those of (iii), with the signing and key-generation
+budgets of the Proj-Pred adversary: in EasyCrypt they are the separate
+constants `qsign_pred` and `qgen_pred` (premises `ge0_qsign`, `A_qsign`,
+`ge1_qgen`, `A_qgen` of this section), while `Q_chal` is the shared
+`qchal`. A composition can therefore apply (iii)–(v) and (vii) to
+different adversaries with their own counts. Q_chal stays shared because
+the key oracles of (iii), reused here, test it.
 
 ## Modelling conventions
 
@@ -1237,14 +1249,14 @@ The PS and the extractor are also such kernels (`MachinePS`, `Extractor`):
 stateless, one query per step, budgets at most `kernel_cap`. For the PS this
 restricts the scheme, not only the adversary.
 
-Two differences from [cor:public-ro-revisited] make the bound looser, not
-wrong; see "Looseness relative to the paper" in `COMPOSITION.md`.
+The aggregate and prediction reductions have separate signing and
+key-generation capacities (`S.qsign`/`S.qgen` and `S.qsign_pred`). The
+clone fixes the prediction key budget `S.qgen_pred = 1`, the paper's
+`Q_gen = 1`, which `schnorr_prediction_key_count` justifies. Two
+differences from [cor:public-ro-revisited] remain (see "Looseness
+relative to the paper" in `COMPOSITION.md`):
 
-- One set of capacities `S.qchal`, `S.qsign`, `S.qgen` bounds both the
-  aggregate and the prediction reductions (`schnorr_count_parameters`).
-  The prediction term `schnorr_prediction_error` therefore multiplies its
-  DDH and `3/q` parts by `S.qgen >= kernel_cap`, although
-  `schnorr_prediction_key_count` proves that the prediction reduction
-  generates at most one key (the paper uses `Q_gen = 1` there).
+- The H_2 capacity `S.qchal` and the output bound `S.kout` are shared by
+  the aggregate, canonicity and prediction reductions.
 - The capacities are explicit polynomials in `kernel_cap`, `n` and `t`
   that bound the reductions' counts, not the counts themselves.

@@ -3,17 +3,20 @@
 require import AllCore List FSet FMap Distr RealExp.
 require SchnorrSTMSPredictionTermination.
 clone include SchnorrSTMSPredictionTermination.
+(* Capacities: S.qchal and S.kout are shared; S.qsign/S.qgen bound the *)
+(* aggregate reduction and S.qsign_pred the prediction reduction, whose *)
+(* key budget S.qgen_pred is 1.                                          *)
 op schnorr_count_parameters =
- 0<=S.qchal /\ 0<=S.qsign /\ 0<=S.kout /\ 1<=S.qgen /\
+ 0<=S.qchal /\ 0<=S.qsign /\ 0<=S.qsign_pred /\ 0<=S.kout /\ 1<=S.qgen /\
  aggregate_challenge_bound<=S.qchal /\ lottery_challenge_bound<=S.qchal /\
- 2*max 0 T.n*kernel_cap<=S.qsign /\ 7*budget_stride<=S.qsign /\
+ 2*max 0 T.n*kernel_cap<=S.qsign /\ 7*budget_stride<=S.qsign_pred /\
  kernel_cap<=S.qgen /\ max 0 T.t<=S.kout.
 op schnorr_aggregate_error (ddh:real) =
  (S.qchal+1+S.qsign*(S.qchal+S.qsign))%r/S.G.order%r
  +S.qgen%r*(ddh+(S.qchal+2)%r/S.G.order%r).
 op schnorr_prediction_error (ddh:real) =
- (S.qsign*(S.qchal+S.qsign))%r/S.G.order%r
- +S.qgen%r*(ddh+3%r/S.G.order%r).
+ (S.qsign_pred*(S.qchal+S.qsign_pred))%r/S.G.order%r
+ +(ddh+3%r/S.G.order%r).
 section EndToEndSecurity.
 declare axiom keys_ll : is_lossless T.lottery_keys.
 declare axiom astart_ll x : is_lossless (T.AM.start x).
@@ -77,6 +80,8 @@ lemma schnorr_prediction_instantiated &m : schnorr_count_parameters => 1<=T.nN =
  -Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]|).
 proof.
 move=> hp hn hq; rewrite /schnorr_prediction_error.
+have qgen1 : forall (y:real), y = S.qgen_pred%r * y by move=> y; rewrite /S.qgen_pred.
+rewrite (qgen1 (_ + 3%r/S.G.order%r)).
 have -> : Pr[T.MS.ProjPred(Schnorr,T.FO,T.BPP(Schnorr,Hash,T.BlotScheduler)).main() @ &m : res]
  = Pr[T.MS.ProjPred(Schnorr,T.FO,SchnorrPrediction).main() @ &m : res]
  by byequiv (T.bpp_oracle_game Schnorr Hash T.BlotScheduler).
