@@ -18,6 +18,14 @@ e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23) and 178485c
 
 ## Scope (from the paper)
 
+The mechanized statements are restricted in a few ways: the
+random-oracle hash-randomness and lottery theorems are proved for the
+construction's MS, encoding and commitment rather than generically; the
+lottery theorems and the end-to-end Schnorr theorem cover explicit
+stoppable or resumable machines; the VC queries no oracle; and running
+time is not formalized. See "Scope of the mechanization" in
+[`HYPOTHESES.md`](HYPOTHESES.md).
+
 - **STMS syntax and games** ([sec:stms-model], [app:stms-model-details]): adaptive game with `SetW`, `Gen`,
   `Corrupt`, `Sign`; finalizers `α-UF-CMA`, `β-AGG-CORR`, `AVK-CORR`, `AVK-CR`.
 - **Modular construction** `STMS[MS, Hash, VC, PS]` ([sec:stms-construction]): projected

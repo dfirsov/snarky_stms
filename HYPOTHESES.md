@@ -23,6 +23,38 @@ follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23)
 and 178485c (2026-11-25), neither of which changes a mechanized statement; "Notes on the paper" lists the
 remaining differences.
 
+## Scope of the mechanization
+
+The theorems listed above are mechanized with the following
+restrictions. None of them changes a bound; each narrows the class of
+schemes or adversaries a theorem covers.
+
+- **Specialized, not generic.** [thm:ro-hash-unpredictable-outputs],
+  [lem:fixing-from-binding], [thm:lottery-ro-fixing] and
+  [thm:lottery-ro-bounds] are stated in the paper for a generic hashing
+  scheme, commitment and MS. `HashRandRO`, `LotteryRO` and `LotteryBounds`
+  extend (`clone include`) the theory of the construction, so they are
+  proved for its MS, its lottery encoding (premise `enc_pub`, see "Notes
+  on the paper") and the commitment `Com = STMS.AKey`. MS, Hash and VC
+  remain abstract.
+- **Adversary class of the lottery theorems.** They cover UnGrind
+  adversaries of the form `Drive(MSc, As)` (stoppable machines), not every
+  module of the interface (see "The adversary").
+- **End-to-end Schnorr theorem.** It covers the ordinary runners of
+  explicit resumable kernels. The proof system and the extractor are such
+  kernels too: stateless, one query per step, with budgets at most
+  `kernel_cap`. For the PS this restricts the scheme, not only the
+  adversary (see "End-to-end ROM scope" and `COMPOSITION.md`).
+- **VC class.** VC operators query no oracle (see "VC class"), so the
+  random-oracle Merkle VC of [cor:public-ro-merkle] is not covered.
+- **Unrestricted.** Parts (i)–(iv) of [thm:stms-modular-security],
+  [lem:akey-commitment], [eq:public-cumulative-lottery] and the parts of
+  [thm:schnorr-ms-security] quantify over all adversary modules of their
+  interfaces, subject to their stated query budgets.
+- **Running time.** EasyCrypt has no notion of polynomial time. The
+  reductions are explicit modules and the query counts of the end-to-end
+  theorem are derived, but running times are not formalized.
+
 Oracle model throughout: the component oracle is a fixed function `FO.h`
 drawn once from an arbitrary distribution `dh` ([sec:basic-conventions], [sec:random-oracle-model]).
 
@@ -1086,9 +1118,11 @@ setup exit, not run adversary initialization twice.
   as the paper's counts.
 - **VC class.** `commit`, `vopen` and `verify` are operators that query no
   oracle, and `aux` is deterministic. Perfect correctness quantifies over
-  every entry list (there is no entry domain 𝒴). This covers Merkle trees
-  over keyed collision-resistant hashes, the paper's realization, but not
-  a VC that queries the random oracle or has randomized `aux`.
+  every entry list (there is no entry domain 𝒴). This covers the Merkle
+  VC over keyed hashing schemes of [thm:merkle-vc-security], but not a VC
+  that queries a random oracle or has randomized `aux`. In particular it
+  does not cover the Merkle VC with random-oracle hashes of
+  [lem:merkle-fixing] and [cor:public-ro-merkle].
 - **MS projection and message space.** `MS.Proj` and `MS.Msp` are
   operators ("deterministic relative to the public parameters and
   oracle" in the paper); this holds for Schnorr and BLS.
