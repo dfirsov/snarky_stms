@@ -138,8 +138,8 @@ lemmas, as listed above.
 ## Validation
 
 All files are registered in `make check`, which checks proof bodies directly.
-The complete 115-target `make check` regression passed with exit status 0
-using EasyCrypt r2026.09 on 2026-11-24, including the final VC/DDH theorem
+The complete 116-target `make check` regression passed with exit status 0
+using EasyCrypt r2026.09 on 2026-11-25, including the final VC/DDH theorem
 and `Consistency.ec` with the combined model. No admitted proofs occur in the new
 Schnorr composition files.
 

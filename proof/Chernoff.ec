@@ -1,7 +1,8 @@
 (* ==================================================================== *)
 (* The lower Chernoff tail of the binomial distribution, and generic    *)
-(* facts used to prove the coverage tail ([eq:stms-honest-coverage-tail] *)
-(* and the product bound before it) in STMSCorr.                        *)
+(* facts used to prove the coverage tail                                *)
+(* ([eq:stms-honest-coverage-tail] and the product bound before it) in  *)
+(* STMSCorr.                                                            *)
 (* ==================================================================== *)
 require import AllCore List Distr DBool DInterval DList RealExp StdOrder StdBigop.
 require import LotteryCount.
@@ -21,7 +22,7 @@ elim: m => [|m hm ih]; 1: by rewrite RField.expr0 (_ : 0%r * a = 0%r) 1:/# exp0.
 rewrite RField.exprS // ih -expD; congr; rewrite fromintD; ring.
 qed.
 
-(* (1 + x)^m >= 1 + m x + m (m - 1)/2 x^2 for x >= 0.                  *)
+(* (1 + x)^m >= 1 + m x + m (m - 1)/2 x^2 for x >= 0.                   *)
 lemma binom2 (x : real) (m : int) : 0%r <= x => 0 <= m =>
   1%r + m%r * x + m%r * (m%r - 1%r) / 2%r * (x * x) <= (1%r + x) ^ m.
 proof.
@@ -41,7 +42,7 @@ have -> : 1%r + (m%r + 1%r) * x + (m%r + 1%r) * (m%r + 1%r - 1%r) / 2%r * (x * x
 smt().
 qed.
 
-(* e^l >= 1 + l + l^2/2 for l >= 0, from (1 + l/m)^m and the           *)
+(* e^l >= 1 + l + l^2/2 for l >= 0, from (1 + l/m)^m and the            *)
 (* Archimedean property.                                                *)
 lemma exp_quad (l : real) : 0%r <= l => 1%r + l + l * l / 2%r <= exp l.
 proof.
@@ -121,7 +122,7 @@ have -> : exp (l * T%r) * (q * Q)
 smt().
 qed.
 
-(* Pr[Bin(m, p) < T] <= exp(-(b - T/m)^2/(2b) m) for 0 < b <= p and    *)
+(* Pr[Bin(m, p) < T] <= exp(-(b - T/m)^2/(2b) m) for 0 < b <= p and     *)
 (* T/m < b: the lower Chernoff tail, with l = 1 - T/(m b) in the        *)
 (* Markov bound above.                                                  *)
 lemma binomial_lower_tail (m T : int) (p b : real) :
@@ -268,7 +269,7 @@ apply eq_iff; split => -[i [hi hlt]]; exists i; split => //.
 by rewrite hn //= hj.
 qed.
 
-(* The covered indices of independent rows are independent, each with  *)
+(* The covered indices of independent rows are independent, each with   *)
 (* the probability that one column is hit.                              *)
 lemma covered_dist (d : int distr) (ths : int list) (m : int) :
   is_lossless d => 0 <= m =>

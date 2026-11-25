@@ -19,8 +19,8 @@ model (see "Global axioms").
 
 Paper references are LaTeX labels of the paper source (the Overleaf
 project cloned at `papers/overleaf`), written `[label]`. The model
-follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23),
-which changes no mechanized statement; "Notes on the paper" lists the
+follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23)
+and 178485c (2026-11-25), neither of which changes a mechanized statement; "Notes on the paper" lists the
 remaining differences.
 
 Oracle model throughout: the component oracle is a fixed function `FO.h`
@@ -77,6 +77,7 @@ theorem, `Consistency.ec` does not show them jointly satisfiable.
 | `ge2_M` | STMSConstruction (given by `M_ge2` in HashRandRO) | the hash range `[0..M-1]` has at least two values |
 | `phi_range` | STMSConstruction | the stake function maps `[0,1]` to `[0,1]` ([sec:stms-construction], "Fix a stake function phi : [0,1] -> [0,1]"); honest thresholds `floor(M phi(w/W))` therefore lie in `{0..M}` and pass share parsing |
 | `alpha_bounds`, `beta_bounds` | STMSDef, STMSConstruction | `0 <= alpha < 1`, `0 < beta <= 1` ([sec:stms-model]) |
+| `ge1_n`, `t_bnd`, `ge1_M` | LotteryCount (theory `Counting`) | `1 <= t <= n`, `M >= 1` for the counting bound; `LotteryBounds` discharges them where it clones `Counting` (from `ge1_t`, `t_le_n`, `ge2_M`) |
 | `ge1_qgen` | STMSCorr | `Q_gen >= 1` in [eq:stms-modular-aggregate-correctness] |
 | `op [lossless] VC.dsetup` | VectorCommitment | VC setup terminates |
 | `op [lossless] dO` | HashRandRO | the auxiliary oracles Omega are always defined |
@@ -87,6 +88,7 @@ theorem, `Consistency.ec` does not show them jointly satisfiable.
 |---|---|---|
 | `enc_top_inj`, `enc_full_inj`, `enc_top_full` | STMSConstruction | valid topics (`1 <= N <= Nmax`, `0 < W <= Wmax`) and their full messages have unique encoding preimages; the topic/body tags are disjoint. Malformed integer fields may share a rejection encoding |
 | `enc_lot_idx`, `enc_lot_inj` | STMSConstruction | the lottery encoding `<x, j, z>_L` (encoded topic, index, projection; no key) fails outside `j in [1..n]` and is injective where defined ([app:stms-construction-conventions], "Encodings") |
+| `mdom_msp` | STMSDef | messages admissible for an aggregate key are in the message space ([sec:stms-model]); `STMSConstruction` discharges it, since its `mdom` is defined to imply `msp` |
 | `app_msp_ms` | STMSConstruction | encoded application messages are admissible MS messages |
 | `enc_lex_total`, `enc_lex_anti`, `enc_lex_trans` | STMSConstruction | the lexicographic order on canonical share encodings is a total order; the canonical encoding is injective on the tuple of share fields (`share_fields`), so the order is stated on these tuples. It breaks ties among candidates at the same index ([app:stms-construction-conventions], "Enumeration in aggregation") |
 | `VC.commit_size`, `VC.verify_pos` | VectorCommitment | Commit takes vectors of length `1..Nmax`; Verify rejects positions outside `[1..Nmax]` ([app:primitive-details] (VC)) |
@@ -1112,7 +1114,7 @@ setup exit, not run adversary initialization twice.
 ## Notes on the paper
 
 - The model follows the paper at Overleaf commit e6d7938 (2026-11-20),
-  rechecked against 1b9e455 (2026-11-23):
+  rechecked against 1b9e455 (2026-11-23) and 178485c (2026-11-25):
   registry entries `(vk, theta)`, the stake bound `W_max`, the lottery
   encoding without the key, and the premises of part (iv). Remaining
   differences:

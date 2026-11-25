@@ -12,8 +12,8 @@ brackets, e.g. `[thm:stms-modular-security](ii)` or
 `[eq:stms-modular-aggregate-correctness]`. Labels stay fixed when the
 numbering changes. The source is the Overleaf project, cloned (gitignored)
 at `papers/overleaf`. The model follows the paper at Overleaf commit
-e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23), which
-changes no mechanized statement; the remaining differences are listed under
+e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23) and 178485c
+(2026-11-25), neither of which changes a mechanized statement; the remaining differences are listed under
 "Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).
 
 ## Scope (from the paper)

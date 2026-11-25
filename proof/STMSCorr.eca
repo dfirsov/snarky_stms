@@ -429,8 +429,8 @@ op tailb  = exp (- eta_ * n%r).
 
 (* Independent uniform rows for a set of at most Nmax positions holding *)
 (* at least beta W stake cover fewer than t of the n indices with       *)
-(* probability at most exp(-eta n).  The covered indices are           *)
-(* independent (Chernoff.covered_dist); each is covered with           *)
+(* probability at most exp(-eta n).  The covered indices are            *)
+(* independent (Chernoff.covered_dist); each is covered with            *)
 (* probability 1 - prod_i (1 - theta_i/M) >= 1 - (1-f)^beta - Nmax/M    *)
 (* = b- (the product bound); and Pr[Bin(n, p) < t] <= exp(-eta n) for   *)
 (* p >= b- (the lower Chernoff tail, Chernoff.binomial_lower_tail).     *)
