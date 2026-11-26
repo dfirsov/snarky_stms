@@ -4,14 +4,12 @@ Machine-checked formalization in [EasyCrypt](https://github.com/EasyCrypt/easycr
 of the modular stake-based threshold multisignature (STMS) construction from the
 manuscript *Every Draw Counts: Modular and Adaptively Secure Stake-Based
 Threshold Multisignatures* (earlier titles: *Snarky Stakes*, and *Modular
-Stake-Based Threshold Multisignatures with Adaptive Security*,
-`papers/Snarky_STMS.pdf`).
+Stake-Based Threshold Multisignatures with Adaptive Security*).
 
 References to the paper are the LaTeX labels of its source, written in
 brackets, e.g. `[thm:stms-modular-security](ii)` or
 `[eq:stms-modular-aggregate-correctness]`. Labels stay fixed when the
-numbering changes. The source is the Overleaf project, cloned (gitignored)
-at `papers/overleaf`. The model follows the paper at Overleaf commit
+numbering changes. The source is the paper's Overleaf project. The model follows the paper at Overleaf commit
 e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23) and 178485c
 (2026-11-25), neither of which changes a mechanized statement; the remaining differences are listed under
 "Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).

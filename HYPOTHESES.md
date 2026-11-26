@@ -17,8 +17,8 @@ parts), except the end-to-end theorem
 "Completed Schnorr end-to-end instantiation"). The global axioms have a
 model (see "Global axioms").
 
-Paper references are LaTeX labels of the paper source (the Overleaf
-project cloned at `papers/overleaf`), written `[label]`. The model
+Paper references are LaTeX labels of the paper source (its Overleaf
+project), written `[label]`. The model
 follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23)
 and 178485c (2026-11-25), neither of which changes a mechanized statement; "Notes on the paper" lists the
 remaining differences.
