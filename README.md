@@ -233,8 +233,9 @@ reason the proof needs it, is listed in [`HYPOTHESES.md`](HYPOTHESES.md).
   order (`enc_lex`).
 - Positions are one-based, as in the paper.
 - **Message space.** Sign checks that the message is well formed
-  (`msp pp m`), as the paper's Sign parses it; the AGG-CORR finalizer
-  checks `m ∈ M_avk` (`mdom`), the paper's `Msp(pp, m, avk)`. The UF-CMA
+  (`msp pp m`); in the paper, the algorithms other than Msp implicitly
+  reject inadmissible messages. The AGG-CORR finalizer checks
+  `mdom pp avk m`, the paper's `Msp(pp, m, avk)`. The UF-CMA
   finalizer checks only `msp pp m`, which is weaker than the paper's
   `Msp(pp, m, avk)`, so `stms_modular_security_iii` also bounds the paper's game; see
   "Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).
@@ -258,12 +259,66 @@ hash-randomness adversary MS and Hash. This is how B_rand of part (ii)
 becomes an adversary of [thm:ro-hash-unpredictable-outputs] (`Brand2`). See
 [`HYPOTHESES.md`](HYPOTHESES.md).
 
+## Installation
+
+The proofs are checked in this configuration (Linux, x86-64):
+
+| Tool | Version |
+|------|---------|
+| OCaml | 5.2.1 (opam switch) |
+| EasyCrypt | tag `r2026.09` |
+| Why3 | 1.8.2 (installed with EasyCrypt) |
+| Alt-Ergo | 2.6.3 |
+| Z3 | 4.12.6 |
+| CVC4 | 1.8 |
+
+The tested EasyCrypt build is commit `311ba5d`. It differs from `r2026.09`
+only in EasyCrypt's Dockerfile.
+
+The proofs call `smt` without naming a prover, so EasyCrypt runs its
+default provers: Z3, CVC4 and Alt-Ergo, and also E and Yices if they are
+installed. CVC5 is not among them, so these proofs need CVC4, even though
+EasyCrypt's own README recommends CVC5. Other solver versions, or only
+some of the three solvers, may make `smt` calls fail.
+
+```sh
+# OCaml switch
+opam switch create ec ocaml-base-compiler.5.2.1
+eval $(opam env --switch=ec)
+
+# EasyCrypt r2026.09 and Alt-Ergo 2.6.3
+opam pin -yn add easycrypt https://github.com/EasyCrypt/easycrypt.git#r2026.09
+opam install alt-ergo.2.6.3 easycrypt
+
+# Z3 4.12.6 (the z3-solver package installs the z3 binary)
+uv tool install z3-solver==4.12.6.0   # or: pipx install z3-solver==4.12.6.0
+
+# CVC4 1.8: download cvc4-1.8-x86_64-linux-opt from
+# https://github.com/CVC4/CVC4/releases/tag/1.8 and put it on PATH as cvc4
+
+# Register the solvers with Why3
+easycrypt why3config
+easycrypt config   # should list Alt-Ergo@2.6.3, CVC4@1.8.0, Z3@4.12.6
+```
+
+The rewinding library in `deps/rewinding` (Firsov and Unruh; see its
+README) is vendored, with a small change for `r2026.09`. It is used for
+[lem:fixing-from-binding].
+
 ## Checking
 
 ```
-make check
+make check                          # easycrypt on PATH
+make check EC=/path/to/easycrypt    # otherwise
 ```
 
-Developed against EasyCrypt `r2026.09`. `make check` also compiles the
-rewinding library in `deps/rewinding` (Firsov and Unruh; see its README),
-used for [lem:fixing-from-binding].
+`make check` compiles 116 files in dependency order: the rewinding
+library and `proof/FixMath.ec`, then the files of `proof/` in the order
+of `SRC` in the `Makefile`. It stops at the first file that fails. The
+check passed when make exits with status 0. EasyCrypt prints warnings
+along the way that are expected: "these procedures may use uninitialized
+local variables", and Alt-Ergo's "unrecognized prover answer".
+
+For interactive work (e.g. Proof General), `easycrypt.project` puts
+`proof` and `deps/rewinding` on the load path, so a file opened in
+`proof/` finds its dependencies.

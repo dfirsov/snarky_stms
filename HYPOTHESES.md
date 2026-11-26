@@ -1159,11 +1159,12 @@ setup exit, not run adversary initialization twice.
   - The proof of [eq:public-cumulative-lottery] is now a finite
     induction with a binomial thinning identity (the Poisson coupling is
     gone), so it can be mechanized for [thm:lottery-ro-fixing].
-- Message space. In the current paper, Sign only parses `m`, and the
-  UF-CMA and AGG-CORR finalizers check `Msp(pp, m, avk)`, that is
-  `m ∈ M_avk`. The model checks `msp pp m` (well formed) in Sign and in
-  the UF-CMA finalizer, and `mdom pp avk m` (= `m ∈ M_avk`) in the
-  AGG-CORR finalizer.
+- Message space. In the current paper, the algorithms other than Msp
+  do not call it but implicitly reject inadmissible messages, and the
+  UF-CMA and AGG-CORR finalizers check `Msp(pp, m, avk)`. The model
+  checks `msp pp m` (well formed) in Sign and in the UF-CMA finalizer,
+  and `mdom pp avk m` (the paper's `Msp(pp, m, avk)`) in the AGG-CORR
+  finalizer.
   - Sign and AGG-CORR: as in the paper.
   - UF-CMA finalizer: the paper's check is stronger, on the same
     execution, so its winning event is contained in the model's, and
