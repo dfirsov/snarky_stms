@@ -155,6 +155,11 @@ module ExtractedAggregate (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:L
  }
 }.
 
+op aligned_handles (pp:rpp*ps_pp) (vk1:(int,vk) fmap) (hon1 cor1:int fset)
+ (pm:ms_pp) (vk2:(int,vk) fmap) (hon2 cor2:int fset) =
+ pm=pp.`1.`1 /\ vk2=vk1 /\ hon2=hon1 /\ cor2=cor1 /\
+ (forall i, vk1.[i]<>None => i \in hon1 \/ i \in cor1).
+
 section Forward.
 declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO}.
 declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V}.
@@ -230,6 +235,121 @@ if; first by auto => /> /#.
         by auto => />.
       by auto => />.
     by auto => />.
+  by auto => />.
+by auto => />.
+qed.
+
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module SO = STMS.STMSO(S,Log).
+local module ByMSHandle = HandleOracles(V,J,MSc,H,P,FO,MO).
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+local lemma forward_gen h : equiv [SO.gen ~ ByMSHandle.gen :
+ ={i} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}].
+proof.
+proc; inline{1} S(Log).kgen; inline{2} MO.gen.
+sp; if; first by auto => />.
++ if; first by auto => />.
+  - rcondt{2} 2; first by auto => />; rewrite /aligned_handles; smt().
+    wp; call gen_trace; auto => />; rewrite /aligned_handles.
+    move=> &1 &2 *; rewrite !get_set_sameE /=; smt(get_setE in_fsetU in_fset1).
+  by auto => />.
+by auto => />.
+qed.
+local lemma forward_corrupt h : equiv [SO.corrupt ~ ByMSHandle.corrupt :
+ ={i} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}].
+proof.
+proc; inline{2} MO.corrupt.
+auto => />; rewrite /aligned_handles; smt(in_fsetU in_fsetD in_fset1).
+qed.
+local lemma forward_sign h : equiv [SO.sign ~ ByMSHandle.sign :
+ ={i,m,vks} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}].
+proof.
+proc; sp; if; first by auto => />.
++ wp; while (={i,m,vks,j,rw} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ i{2} \in STMS.STMSO.hon{2} /\ app_msp m{2} /\
+ pending_signature h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2} i{2} m{2}.`1 vks{2}).
+  - wp; exlim i{2},m{2},vks{2},STMS.STMSO.pp{2},STMS.STMSO.ws{2},j{2},STMS.STMSO.sgnd{2} => i0 m0 ks0 par ws0 j0 sg0.
+    call (signing_share_forward h par ks0 ws0 i0 j0 m0 sg0).
+    by auto => />; rewrite /aligned_handles; smt().
+  auto => />; smt(signing_log_pend pending_signature_inv).
+by auto => />.
+qed.
+
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V,-J,-MSc,-H,-P}.
+local module B = ForgePrefix(S,A,Log).
+local module BF = HandlePrefix(V,J,MSc,H,P,A,FO,MO).
+
+lemma forwarding_prefix h (par:rpp*ps_pp) :
+ equiv [ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,PS.Traced(FO)).run ~
+ HandlePrefix(V,J,MSc,H,P,A,FO,MS.MSO(MSc,FO)).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,PS.Traced.tr} /\
+ arg{1}=par /\ FO.h{1}=h /\ setup_ok h par.`1.`3 /\ MS.MSO.pp{2}=par.`1.`1 /\
+ MS.MSO.sk{2}=empty /\ MS.MSO.vk{2}=empty /\ MS.MSO.hon{2}=fset0 /\ MS.MSO.cor{2}=fset0 /\ MS.MSO.sgnd{2}=empty ==>
+ ={res,glob P} /\ STMS.STMSO.pp{1}=par /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}].
+proof.
+proc; seq 12 12 : (={ok,r,p,q,glob A,glob P} /\ STMS.STMSO.pp{1}=par /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}).
++ inline SO.setw; wp; call (: ={FO.h,PS.Traced.tr}); first by sim.
+  auto => />; rewrite /aligned_handles; smt(signing_log_empty emptyE).
+if; first by auto => />.
++ seq 1 1 : (#pre /\ ={ks,a,m,pi}).
+  - call (: ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}).
+    * by conseq (forward_gen h).
+    * by conseq (forward_corrupt h).
+    * by conseq (forward_sign h).
+    * by proc; inline *; auto.
+    by auto => />.
+  sp; if; first by auto => /> /#.
+  - seq 1 1 : (={ok,r,ks,a,m,pi,glob P} /\ STMS.STMSO.pp{1}=par /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=MS.MSO.sk{2} /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}).
+    * call (_ : ={arg,glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}); first by sim.
+      by auto => />.
+    by auto => /> /#.
   by auto => />.
 by auto => />.
 qed.
