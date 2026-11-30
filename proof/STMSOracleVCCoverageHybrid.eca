@@ -1,0 +1,214 @@
+(* Replace honest lottery rows in the order of the successful GEN calls.
+   Only the scorer reads the oracle table. The adversary gets its usual oracles. *)
+require import AllCore List FSet FMap Distr DList DInterval RealExp.
+require STMSOracleVCCorrectnessLottery.
+clone include STMSOracleVCCorrectnessLottery.
+
+module GenerationOrder (S:STMS.Scheme) (O:MS.Oracle) = {
+ var ids : int list
+ proc gen(i:int) : vk option = {
+   var v;
+   if (1<=i<=STMS.STMSO.nn /\ !(i \in STMS.STMSO.hon) /\ !(i \in STMS.STMSO.cor)) {
+     ids <- ids ++ [i];
+   }
+   v <@ STMS.STMSO(S,O).gen(i);
+   return v;
+ }
+ proc corrupt = STMS.STMSO(S,O).corrupt
+ proc sign = STMS.STMSO(S,O).sign
+}.
+module RankedPrefix (S:STMS.Scheme) (A:STMS.Adv_AggCorr) (O:MS.Oracle) = CorrPrefix(S,A,O) with {
+ proc run [
+   1 + ^ { GenerationOrder.ids <- []; }
+   ^w<@ ~ { w <@ A(O,GenerationOrder(S,O)).setw(STMS.STMSO.pp); }
+   ^if.^v<@ ~ { v <@ A(O,GenerationOrder(S,O)).find(); }
+ ]
+}.
+
+op real_row h (p:rpp) (v:corr_output) (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (i:int) =
+ lrow h p.`1 p.`2 (oget skm.[i]) (oget vkm.[i]) (enc_top v.`3.`1).
+op merge_rows k ids (row:int->int list) (eligible:int list) (coins:int list list) =
+ map (fun (e:int * int list) => if index e.`1 ids < k then e.`2 else row e.`1) (zip eligible coins).
+
+lemma real_rows ids row eligible coins : size eligible=size coins =>
+ merge_rows 0 ids row eligible coins=map row eligible.
+proof.
+move=> sz; rewrite /merge_rows -{2}(unzip1_zip eligible coins) 1:/# -map_comp.
+apply eq_in_map => x hx /=; smt(index_ge0).
+qed.
+lemma uniform_rows k ids row eligible coins :
+ size eligible=size coins => size ids<=k =>
+ (forall i, i \in eligible => i \in ids) =>
+ merge_rows k ids row eligible coins=coins.
+proof.
+move=> sz hk hm; rewrite /merge_rows -{2}(unzip2_zip eligible coins) 1:/#.
+apply eq_in_map => x hx /=.
+have := mem_zip_fst eligible coins x hx; smt(index_mem).
+qed.
+
+module CoverageHybrid (S:STMS.Scheme) (A:STMS.Adv_AggCorr) = {
+ proc main(k:int) : bool = {
+   var pp,r,v,tt,coins,rows,b;
+   FO.init(); pp <@ S(FO).setup();
+   r <@ RankedPrefix(S,A,FO).run(pp);
+   v <- oget r;
+   tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v.`1 v.`3 v.`4;
+   b <- false;
+   if (r<>None /\ terminal_pass FO.h pp.`1 v.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww v.`2 v.`3 tt /\
+       !has (matches FO.h pp.`1.`3 STMS.STMSO.ws v.`2 v.`1) (logged STMS.STMSO.sgnd)) {
+     coins <$ dlist (dlist [0 .. M-1] n) (card tt);
+     rows <- merge_rows k GenerationOrder.ids (real_row FO.h pp.`1 v STMS.STMSO.sk STMS.STMSO.vk) (elems tt) coins;
+     b <- cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows<t;
+   }
+   return b;
+ }
+}.
+
+section Endpoints.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-GenerationOrder}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-GenerationOrder,-S}.
+local module RP = RankedPrefix(S,A,FO).
+local lemma rank_transparent : equiv [CorrPrefix(S,A,FO).run ~ RP.run :
+ ={arg,glob S,glob A,glob STMS.STMSO,glob FO} ==> ={res,glob S,glob A,glob STMS.STMSO,glob FO}].
+proof.
+proc; seq 12 13 : (={glob S,glob A,glob STMS.STMSO,glob FO,ok,r}).
++ call (_ : ={arg,glob STMS.STMSO} ==> ={res,glob STMS.STMSO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  by auto.
+if; [by auto | | by auto].
+wp; call (: ={glob FO,glob S,glob STMS.STMSO}).
++ proc*; inline{2} GenerationOrder(S,FO).gen; wp.
+  call (_ : ={arg,glob FO,glob S,glob STMS.STMSO} ==> ={res,glob FO,glob S,glob STMS.STMSO}); first by sim.
+  sp 0 1; if{2}; by auto.
++ by sim.
++ by sim.
++ by sim.
+by auto.
+qed.
+
+lemma coverage_hybrid_zero &m :
+ Pr[CorrRows(S,A).main() @ &m : res.`1 /\ !res.`2] =
+ Pr[CoverageHybrid(S,A).main(0) @ &m : res].
+proof.
+byequiv (: ={glob FO,glob S,glob A,glob STMS.STMSO} /\ k{2}=0 ==> (res{1}.`1 /\ !res{1}.`2) = res{2}) => //; proc.
+seq 3 3 : (={glob FO,glob STMS.STMSO,r,pp} /\ k{2}=0).
++ call rank_transparent; call (_ : ={glob FO,glob S} ==> ={res,glob FO,glob S}); first by sim.
+  by inline FO.init; auto.
+sp; if{2}; last by auto => />; rewrite /corr_short; smt().
+wp; rnd{2}; skip => /> &1 &2 *; split.
++ apply dlist_ll; apply dlist_ll; apply dinter_ll; smt(ge1_M).
+move=> _ coins hc.
+have sz := supp_dlist_size _ _ _ (fcard_ge0 _) hc.
+rewrite real_rows; first by rewrite -cardE; smt().
+rewrite /real_row /corr_short /short_real /terminal_pass; smt().
+qed.
+
+local op ranked (hon:int fset) (nn:int) (ids:int list) = forall i, i \in hon => 1<=i<=nn /\ i \in ids.
+local lemma honest_ranked : hoare [A(FO,GenerationOrder(S,FO)).find :
+ ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids ==>
+ ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids].
+proof.
+proc (ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids) => //.
++ proc; inline STMS.STMSO(S,FO).gen; sp.
+  case (1<=i<=STMS.STMSO.nn /\ i \notin STMS.STMSO.hon /\ i \notin STMS.STMSO.cor).
+  - rcondt 1; first by auto.
+    rcondt 1; first by auto => /> /#.
+    wp; call (_ : true ==> true); first by hoare.
+    by auto => />; rewrite /ranked; smt(in_fsetU in_fset1 mem_cat mem_seq1).
+  if; last by auto => />; rewrite /ranked; smt(mem_cat).
+  rcondf 1; first by auto => /> /#.
+  by auto => />; rewrite /ranked; smt(mem_cat).
++ by proc; auto => />; rewrite /ranked; smt(in_fsetD).
++ proc; sp 1; if; last by auto.
+  wp; while (ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids); last by auto.
+  wp; call (_ : true ==> true); first by hoare.
+  by auto.
+by proc; auto.
+qed.
+local lemma prefix_valid : hoare [RP.run : true ==> res<>None =>
+  0<STMS.STMSO.ww /\ all (fun w=>0<=w) STMS.STMSO.ws /\ STMS.STMSO.nn<=nmax /\
+  ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids].
+proof.
+proc; seq 13 : ((ok => 0<STMS.STMSO.ww /\ all (fun w=>0<=w) STMS.STMSO.ws /\ STMS.STMSO.nn<=nmax) /\
+ ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids /\ r=None).
++ inline STMS.STMSO(S,FO).setw; wp; call (_ : true ==> true); first by hoare.
+  by auto => />; rewrite /ranked; smt(in_fset0).
+if; last by auto.
+wp; call honest_ranked; by auto => /> /#.
+qed.
+
+lemma coverage_terminal_tail q &m :
+ 0%r<f<1%r => phi=(fun r=>1%r-exp(r*ln(1%r-f))) => t%r/n%r<bminus =>
+ Pr[CoverageHybrid(S,A).main(q) @ &m : res /\ size GenerationOrder.ids<=q] <= tailb.
+proof.
+move=> hf hp hb; byphoare (: arg=q ==> _) => //; proc.
+seq 3 : (k=q /\ (r<>None => 0<STMS.STMSO.ww /\ all (fun w=>0<=w) STMS.STMSO.ws /\
+ STMS.STMSO.nn<=nmax /\ ranked STMS.STMSO.hon STMS.STMSO.nn GenerationOrder.ids))
+ 1%r tailb 0%r 1%r => //.
+sp 3; if; last by hoare; [rewrite /tailb; smt(exp_gt0) | auto].
+wp; rnd (fun cs=>cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) cs<t); skip.
+move=> &hr hpre.
+have hh : 0<STMS.STMSO.ww{hr} /\ all (fun w=>0<=w) STMS.STMSO.ws{hr} /\ STMS.STMSO.nn{hr}<=nmax /\ ranked STMS.STMSO.hon{hr} STMS.STMSO.nn{hr} GenerationOrder.ids{hr} by smt().
+move: hh => [hww [hws [hnn hrank]]].
+have hi : forall i, i \in tt{hr} => 1<=i<=STMS.STMSO.nn{hr} /\ i \in GenerationOrder.ids{hr}.
++ move=> i hi; have hm : i \in tset STMS.STMSO.hon{hr} STMS.STMSO.vk{hr} STMS.STMSO.sgnd{hr} v{hr}.`1 v{hr}.`3 v{hr}.`4 by smt().
+  move: hm; rewrite /tset in_filter; move: hrank; rewrite /ranked; smt().
+split; last first.
+move=> _ cs hc [hbad hbound].
+have sz := supp_dlist_size _ _ _ (fcard_ge0 _) hc.
+have he : forall i, i \in elems tt{hr} => i \in GenerationOrder.ids{hr} by move=> i; rewrite -memE; smt().
+have hk : size GenerationOrder.ids{hr}<=k{hr} by smt().
+have hsz : size (elems tt{hr})=size cs by rewrite -cardE sz.
+by move: hbad; rewrite (uniform_rows _ _ _ _ _ hsz hk he).
+
+pose wt := map (fun i=>nth 0 STMS.STMSO.ws{hr} (i-1)) (elems tt{hr}).
+have wpos : all (fun w=>0<=w) wt.
++ apply/allP => w /mapP [i [_ ->]] /=.
+  case: (0<=i-1<size STMS.STMSO.ws{hr}) => hh; last by rewrite nth_out.
+  by move/allP: hws => /(_ (nth 0 STMS.STMSO.ws{hr} (i-1)) (mem_nth 0 _ _ hh)).
+have cap : card tt{hr}<=STMS.STMSO.nn{hr}.
++ apply card_le_range; last by smt().
+  move: hpre; rewrite /terminal_pass; smt(size_ge0).
+have htau := coverage_tail wt STMS.STMSO.ww{hr} hf hp hb hww wpos _ _.
++ by rewrite /wt size_map -cardE /#.
++ move: hpre; rewrite /terminal_pass /STMS.stake /wt; smt().
+move: htau; rewrite /wt size_map -cardE /ths_of -map_comp /tailb; done.
+hoare; call prefix_valid; call (_ : true ==> true); first by hoare.
+by inline FO.init; auto.
+qed.
+
+end section Endpoints.
+
+module GenerationCount (S:STMS.Scheme) (A:STMS.Adv_AggCorr) = {
+ proc main() : int = {
+   var pp,r;
+   FO.init(); pp <@ S(FO).setup();
+   r <@ RankedPrefix(S,A,FO).run(pp);
+   return size GenerationOrder.ids;
+ }
+}.
+section RealBudget.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-GenerationOrder}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-GenerationOrder,-S}.
+lemma generation_count q k &m :
+ Pr[CoverageHybrid(S,A).main(k) @ &m : q<size GenerationOrder.ids] =
+ Pr[GenerationCount(S,A).main() @ &m : q<res].
+proof.
+byequiv (: ={glob S,glob A,glob STMS.STMSO,glob FO,GenerationOrder.ids} ==> size GenerationOrder.ids{1}=res{2}) => //; proc.
+seq 3 3 : (={GenerationOrder.ids}).
++ by sim.
+sp; if{1}; last by auto.
+wp; rnd{1}; skip => /> *; apply dlist_ll; apply dlist_ll; apply dinter_ll; smt(ge1_M).
+qed.
+lemma coverage_budget_tail q &m :
+ 0%r<f<1%r => phi=(fun r=>1%r-exp(r*ln(1%r-f))) => t%r/n%r<bminus =>
+ Pr[GenerationCount(S,A).main() @ &m : q<res]=0%r =>
+ Pr[CoverageHybrid(S,A).main(q) @ &m : res] <= tailb.
+proof.
+move=> hf hp hb hg; have ht := coverage_terminal_tail S A q &m hf hp hb.
+have hz := generation_count q q &m.
+have hsub : Pr[CoverageHybrid(S,A).main(q) @ &m : res /\ !(size GenerationOrder.ids<=q)]
+ <= Pr[CoverageHybrid(S,A).main(q) @ &m : q<size GenerationOrder.ids] by rewrite Pr[mu_sub] /#.
+rewrite Pr[mu_split size GenerationOrder.ids<=q]; smt().
+qed.
+end section RealBudget.
