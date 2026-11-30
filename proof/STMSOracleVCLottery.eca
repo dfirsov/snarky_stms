@@ -197,3 +197,296 @@ wp; call (make_value V h par.`3 ks0 ws0 (commitment h)).
 by auto => />; rewrite /charged /xx /#.
 qed.
 end section Check.
+
+module RevealMS (U:UGOracles) = {
+ proc gen(i:int) : vk = { var k; k <@ U.gen(i); return oget k; }
+ proc corrupt = U.corrupt
+ proc sign = U.reveal
+}.
+op log_pair h pv ws sg rv i tp ks =
+ pending_signature h pv ws sg rv i tp ks /\ reveal_log h pv ws sg rv.
+op has_reveal h pv ws rv i (tp:topic) ks =
+ keyval h pv ks ws=Some tp.`1 => i \in MS.signed_on rv (enc_top tp).
+op add_reveal (rv:(ms_msg,int fset) fmap) x i = rv.[x <- MS.signed_on rv x `|` fset1 i].
+lemma reveal_topic h pv ws sg rv i tp ks :
+ log_pair h pv ws sg rv i tp ks => keyval h pv ks ws=Some tp.`1 =>
+ let rv'=add_reveal rv (enc_top tp) i in
+ log_pair h pv ws sg rv' i tp ks /\ has_reveal h pv ws rv' i tp ks.
+proof.
+rewrite /log_pair /has_reveal /add_reveal => -[pend down] key /=.
+split; first by split; [apply pending_signature_top | apply reveal_log_grow].
+by rewrite /MS.signed_on get_set_sameE /= in_fsetU in_fset1.
+qed.
+lemma reveal_body h pv ws sg rv i tp ks m :
+ log_pair h pv ws sg rv i tp ks => has_reveal h pv ws rv i tp ks =>
+ let rv'=add_reveal rv (enc_full m) i in
+ log_pair h pv ws sg rv' i tp ks /\ has_reveal h pv ws rv' i tp ks.
+proof.
+rewrite /log_pair /has_reveal /add_reveal => -[pend down] did /=.
+split; first by split; [apply pending_signature_full | apply reveal_log_grow].
+by move=> hk; apply signed_on_grow; exact: (did hk).
+qed.
+
+lemma omap_present ['a 'b] (f:'a->'b) (o:'a option) :
+ o<>None => omap f o=Some (f (oget o)).
+proof. by case: o. qed.
+
+module SlotContext = { var trap : td }.
+module LotteryStages (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (GO:STMS.GOracles) = {
+ proc prepare(pm:ms_pp,pv:vc_pp,k:hk) : int list = {
+   var pp,q,w,ok;
+   PS.Traced(O).init(); pp <- (pm,k,pv);
+   (q,SlotContext.trap) <@ X(PS.Traced(O)).setup_plus(pp);
+   STMS.STMSO.ws <- []; STMS.STMSO.nn <- 0; STMS.STMSO.ww <- 0;
+   STMS.STMSO.sk <- empty; STMS.STMSO.vk <- empty; STMS.STMSO.hon <- fset0;
+   STMS.STMSO.cor <- fset0; STMS.STMSO.sgnd <- empty; STMS.STMSO.pp <- (pp,q);
+   w <@ A(PS.Traced(O),GO).setw(STMS.STMSO.pp);
+   ok <@ STMS.STMSO(OracleSTMS(V,J,MSc,H,P),PS.Traced(O)).setw(w);
+   return if ok then w else [];
+ }
+ proc candidate() : candidate option = {
+   var ks,a,m,pi,u,r,ok; r <- None;
+   (ks,a,m,pi) <@ A(PS.Traced(O),GO).forge();
+   u <- STMS.STMSO.cor `|` STMS.substituted STMS.STMSO.vk ks STMS.STMSO.nn
+                         `|` STMS.signers STMS.STMSO.sgnd m.`1 ks;
+   if (size ks=STMS.STMSO.nn /\ (STMS.stake STMS.STMSO.ws u)%r<=alpha*STMS.STMSO.ww%r /\ app_msp m) {
+     ok <@ OracleSTMS(V,J,MSc,H,P,PS.Traced(O)).acheck(STMS.STMSO.pp,ks,STMS.STMSO.ws,a);
+     if (ok /\ STMS.STMSO.ww=a.`3 /\ mdom a m) { r <- Some (ks,a,m,pi); }
+   }
+   return r;
+ }
+ proc recover(r:candidate option) : recovered = {
+   var x,pi,acc,z,ok,e;
+   (x,pi) <- submitted r;
+   acc <@ P(OracleRS(V,J,MSc,H,PS.Traced(O)),PS.Traced(O)).verify(STMS.STMSO.pp.`2,x,pi);
+   e <- None;
+   if (acc) {
+     z <@ X(PS.Traced(O)).extract(SlotContext.trap,STMS.STMSO.pp.`2,x,pi,PS.Traced.tr);
+     if (z<>None) {
+       ok <@ OracleRS(V,J,MSc,H,O).eval(STMS.STMSO.pp.`1,x,oget z);
+       if (r<>None /\ ok) { e <- Some (oget r,oget z); }
+     }
+   }
+   return e;
+ }
+}.
+op slot_submission (e:recovered) = ((oget e).`1.`3.`1.`2,(oget e).`1.`1,slots (oget e).`2).
+module ExtractedSlots (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (U:UGOracles) = {
+ module Stages = LotteryStages(V,J,MSc,H,P,X,A,O,HandleOracles(V,J,MSc,H,P,O,RevealMS(U)))
+ proc setw = Stages.prepare
+ proc forge() : utag * vk option list * (int*int*sig) list = {
+   var r,e; r <@ Stages.candidate(); e <@ Stages.recover(r); return slot_submission e;
+ }
+}.
+module StagedLotteryTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
+ module GO = STMS.STMSO(OracleSTMS(V,J,MSc,H,P),PS.Traced(FO))
+ module Stages = LotteryStages(V,J,MSc,H,P,X,A,FO,GO)
+ proc main() : recovered = {
+   var p,w,r,e; FO.init(); p <@ OracleRS(V,J,MSc,H,FO).setup();
+   w <@ Stages.prepare(p.`1,p.`3,p.`2); r <- None;
+   if (0<wtotal w /\ all (fun x => 0<=x) w) { r <@ Stages.candidate(); }
+   e <@ Stages.recover(r); return e;
+ }
+}.
+
+section RevealForward.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H}.
+local module Log = PS.Traced(FO).
+local module U = UGO(MSc,FO).
+local module MO = RevealMS(U).
+local module ActualSigner = SignatureAlgorithms(V,J,MSc,H,P,Log).
+local module Fwd = HandleSig(V,J,MSc,H,P,FO,MO).
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+local lemma traced_commit h p y : hoare [V(Log).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+proof.
+have eqv : equiv [V(Log).commit ~ V(FO).commit : ={arg,glob V,FO.h} ==> ={res}]
+ by proc (={FO.h}) => //; proc; inline *; auto.
+conseq eqv (commit_value h p y) => //.
+move=> &1 [#] ha hh ho hy; by exists (glob V){1} FO.h{1} arg{1}.
+qed.
+
+local lemma reveal_query i0 x rv0 :
+ equiv [MSc(Log).sig ~ ByHandle(MO).sign :
+ ={glob MSc,FO.h,PS.Traced.tr} /\ arg{1}=(UGO.pms{2},oget UGO.sk{2}.[i0],x) /\
+ arg{2}=(i0,x) /\ i0 \in UGO.hon{2} /\ MS.msp UGO.pms{2} x /\ UGO.rvld{2}=rv0 ==>
+ ={res,glob MSc,FO.h,PS.Traced.tr} /\ UGO.rvld{2}=add_reveal rv0 x i0].
+proof.
+proc*; inline{2} ByHandle(MO).sign U.reveal; sp; rcondt{2} 1; first by auto => /> /#.
+wp; call sign_trace; by auto => />; rewrite /add_reveal /MS.signed_on.
+qed.
+lemma signing_share_reveal h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
+ equiv [SignatureAlgorithms(V,J,MSc,H,P,PS.Traced(FO)).sig ~ HandleSig(V,J,MSc,H,P,FO,RevealMS(UGO(MSc,FO))).sig :
+ ={pp,vks,ws,i,j,m,glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr} /\
+ (pp,vks,ws,i,j,m){1}=(par,ks0,ws0,i0,j0,m0) /\ FO.h{1}=h /\ setup_ok h par.`1.`3 /\
+ app_msp m0 /\ STMS.nth1 ks0 i0<>None /\
+ s{1}=oget UGO.sk{2}.[i0] /\ i0 \in UGO.hon{2} /\ UGO.pms{2}=par.`1.`1 /\
+ log_pair h par.`1.`3 ws0 sg UGO.rvld{2} i0 m0.`1 ks0 ==>
+ ={res,glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr} /\
+ log_pair h par.`1.`3 ws0 sg UGO.rvld{2} i0 m0.`1 ks0 /\ has_reveal h par.`1.`3 ws0 UGO.rvld{2} i0 m0.`1 ks0].
+proof.
+proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1 /\
+ keyval h par.`1.`3 ks0 ws0=omap (fun (t:com*aux) => (t.`1,size ks0,wtotal ws0)) ca{1}).
++ sp; if; first by auto => />.
+  - call (_ : ={arg,glob V,FO.h,PS.Traced.tr} /\ arg{1}=(par.`1.`3,registry ks0 ws0) /\ FO.h{1}=h /\
+       setup_ok h par.`1.`3 /\ admissible (registry ks0 ws0) ==>
+       ={res,glob V,FO.h,PS.Traced.tr} /\ res{1}<>None /\ (oget res{1}).`1=cv h par.`1.`3 (registry ks0 ws0)).
+    * conseq (_ : ={arg,glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}) (traced_commit h par.`1.`3 (registry ks0 ws0)) _ => //; by sim.
+    auto => />; rewrite /keyval; smt(valid_registry omap_present).
+  by auto => />; rewrite /keyval /#.
+if; first by auto => /> /#.
++ sp; if; first by auto => /> /#.
+  - sp; seq 1 1 : (#pre /\ ={stop} /\ has_reveal h par.`1.`3 ws0 UGO.rvld{2} i0 m0.`1 ks0).
+    * exlim UGO.rvld{2} => rv0; call (reveal_query i0 (enc_top m0.`1) rv0).
+      auto => />; rewrite /mdom; smt(app_msp_ms reveal_topic omap_present).
+    seq 1 1 : (#pre /\ ={zf}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+    sp; if; first by auto => /> /#.
+    * seq 1 1 : (#pre /\ ={v}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+      if; first by auto => /> /#.
+      + seq 1 1 : (#pre /\ ={p}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+        if; first by auto => /> /#.
+        - exlim UGO.rvld{2} => rv0; wp; call (reveal_query i0 (enc_full m0) rv0).
+          auto => />; rewrite /mdom; smt(app_msp_ms reveal_body).
+        by auto => />.
+      by auto => />.
+    by auto => />.
+  by auto => />; rewrite /has_reveal /mdom; smt(omap_present).
+by auto => />; rewrite /has_reveal /STMS.nth1; smt(nth_out omap_present).
+qed.
+
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module SO = STMS.STMSO(S,Log).
+local module ByMSHandle = HandleOracles(V,J,MSc,H,P,FO,MO).
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+local lemma reveal_gen h : equiv [SO.gen ~ ByMSHandle.gen :
+ ={i} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}].
+proof.
+proc; inline{1} S(Log).kgen; inline{2} MO.gen U.gen.
+sp; if; first by auto => />.
++ if; first by auto => />.
+  - rcondt{2} 4; first by auto => /> /#.
+    rcondt{2} 4; first by auto => />; rewrite /aligned_handles; smt().
+    wp; call gen_trace; auto => />; rewrite /aligned_handles.
+    move=> &1 &2 *; rewrite !get_set_sameE /=; smt(get_setE in_fsetU in_fset1).
+  by auto => />.
+by auto => />.
+qed.
+local lemma reveal_corrupt h : equiv [SO.corrupt ~ ByMSHandle.corrupt :
+ ={i} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}].
+proof.
+proc; inline{2} U.corrupt.
+auto => />; rewrite /aligned_handles; smt(in_fsetU in_fsetD in_fset1).
+qed.
+local lemma reveal_sign h : equiv [SO.sign ~ ByMSHandle.sign :
+ ={i,m,vks} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} ==>
+ ={res} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}].
+proof.
+proc; sp; if; first by auto => />.
++ wp; while (={i,m,vks,j,rw} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ i{2} \in STMS.STMSO.hon{2} /\ app_msp m{2} /\
+ STMS.nth1 vks{2} i{2}=STMS.STMSO.vk{2}.[i{2}] /\ log_pair h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} i{2} m{2}.`1 vks{2} /\
+ (1<j{2} => has_reveal h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} UGO.rvld{2} i{2} m{2}.`1 vks{2})).
+  - wp; exlim i{2},m{2},vks{2},STMS.STMSO.pp{2},STMS.STMSO.ws{2},j{2},STMS.STMSO.sgnd{2} => i0 m0 ks0 par ws0 j0 sg0.
+    call (signing_share_reveal h par ks0 ws0 i0 j0 m0 sg0).
+    by auto => />; rewrite /aligned_handles; smt().
+  auto => />; rewrite /log_pair; smt(signing_log_pend pending_signature_inv reveal_log_add ge1_t t_le_n).
+by auto => />.
+qed.
+
+
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H,-P,-X}.
+local module Actual = LotteryStages(V,J,MSc,H,P,X,A,FO,SO).
+local module WithReveals = LotteryStages(V,J,MSc,H,P,X,A,FO,ByMSHandle).
+
+lemma reveal_candidate h :
+ equiv [LotteryStages(V,J,MSc,H,P,X,A,FO,STMS.STMSO(OracleSTMS(V,J,MSc,H,P),PS.Traced(FO))).candidate ~
+ LotteryStages(V,J,MSc,H,P,X,A,FO,HandleOracles(V,J,MSc,H,P,FO,RevealMS(UGO(MSc,FO)))).candidate :
+ ={glob A,glob P} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} ==>
+ ={res,glob P} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}].
+proof.
+proc; seq 2 2 : (={ks,a,m,pi,r,glob P} /\ ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}).
++ call (: ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,STMS.STMSO.ws,STMS.STMSO.nn,
+ STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.pp} /\ STMS.STMSO.sk{1}=UGO.sk{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\
+ (forall i, i \in STMS.STMSO.hon{2} => STMS.STMSO.vk{2}.[i]<>None) /\
+ FO.h{2}=h /\ setup_ok h STMS.STMSO.pp{2}.`1.`3 /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ UGO.pms{2} UGO.vk{2} UGO.hon{2} UGO.cor{2} /\
+ reveal_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\ signing_log h STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}).
+  - by conseq (reveal_gen h).
+  - by conseq (reveal_corrupt h).
+  - by conseq (reveal_sign h).
+  - by proc; inline *; auto.
+  by auto => />.
+sp; if; first by auto => /> /#.
++ seq 1 1 : (#pre /\ ={ok}).
+  - call (_ : ={arg,glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}); first by sim.
+    by auto => />.
+  by auto => /> /#.
+by auto => />.
+qed.
+end section RevealForward.
