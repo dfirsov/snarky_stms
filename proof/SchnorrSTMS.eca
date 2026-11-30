@@ -198,7 +198,7 @@ declare module O <: T.MS.Oracle.
 declare axiom oracle_ll : islossless O.get.
 
 lemma schnorr_setup_ll : islossless Schnorr(O).setup.
-proof. by proc; auto => />; smt(S.dhk_ll). qed.
+proof. by proc; auto => />; smt(S.dhk1_ll S.dhk2_ll). qed.
 lemma schnorr_gen_ll : islossless Schnorr(O).gen.
 proof. by proc; auto => />; exact S.dZqs_ll. qed.
 lemma schnorr_check_ll : islossless Schnorr(O).check.

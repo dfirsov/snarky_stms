@@ -588,7 +588,9 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
 | `enc_pub` | for a valid key pair, an admissible `x` and `j` in `[1..n]`: `projf <> None /\ enc_lot x j (oget projf) <> None` holds exactly when `encp pms x` | see below |
 | `msig_ll`, `msetup_ll`, `mgen_ll`, `hgen_ll`, `mcheck_ll`, `mver_ll`, `makey_ll`, `masig_ll`, `maver_ll` | the algorithms terminate | PPT |
 | `A_ll` | A terminates for terminating oracles (all thirteen procedures of `RO`, `O`, `MA`, `HA`) | PPT |
-| `ge0_qlot`, `A_qlot` | `0 <= Q_lot`; with `MA` the scheme, `Hash.Eval` made a query `HQ <hk, z>` to A's oracle (`HAo`), and the queries counted by the wrapper `QH` (any `RO`, `O`), A makes at most `Q_lot` distinct queries to H | "Q_lot on distinct queries to H in the complete game, excluding internal challenge evaluations": the challenges, MS and Hash.Gen do not query H |
+| `ge0_qlot`, `A_qlot` | `0 <= Q_lot`; with `MA` the scheme, `Hash.Eval` made a query `HQ <hk, z>` to A's oracle (`HAo`), and the queries counted by the wrapper `QH` (any `RO`, `O`), A makes at most `Q_lot` distinct queries to H | "Q_lot on distinct queries to H in the complete game, excluding internal challenge evaluations": internal challenge evaluations are excluded and MS and Hash.Gen ignore H |
+
+The corollary `ro_hash_unpredictable_outputs_real_budget` replaces the uniform `A_qlot` premise with a bound on the observed source experiment. Its counter stops on a failed check and combines direct public queries with calls through the public hash evaluator. The proof constructs a uniformly capped adversary and proves that substituting it preserves source success under the real-game bound. [Budget transfer](proof/HashRandBudget.eca)
 
 *Why the hypotheses are needed:*
 
@@ -887,7 +889,7 @@ See `COMPOSITION.md`, "Signed DDH gaps and generated group descriptions".
 |---|---|---|
 | `prime_order` | the group order is prime | exponents form the field Z_q |
 | `enc_inj` | the projection encoding is injective | [sec:eval-realizations]; not used by the perfect parts |
-| `dhk`, `dh` lossless | Hash.Gen and the oracle distribution | |
+| `dhk1`, `dhk2`, `dh` lossless | Independently sampled keys for Hash₁ and Hash₂, and the oracle distribution | The two key distributions may differ |
 
 The three parts hold for every oracle function (no random-oracle
 assumption): verification recomputes the commitments of the signer
@@ -1100,7 +1102,7 @@ or function directly. The fixed-oracle aggregate-forgery and prediction
 bounds use exactly the existing query-budget and losslessness premises
 of their lazy-oracle counterparts; fixed-oracle canonicity uses the
 premises above. The finite-domain assumption has a witness in
-`Consistency.ec`, using unit messages and hash keys and the group Z_2.
+`Consistency.ec`, using unit messages, Boolean hash keys, and the group Z_2.
 
 `SchnorrProduct` adds a lossless distribution `dAux` on auxiliary oracle
 functions. It samples this independently of `dS`, as required by the

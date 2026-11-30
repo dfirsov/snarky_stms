@@ -33,7 +33,8 @@ type msg.                       (* the message domain D_M of MS        *)
 op   msp_dom : msg -> bool.     (* membership in D_M                   *)
 
 type hk.                        (* keys of Hash_1 and Hash_2           *)
-op   [lossless] dhk : hk distr. (* Hash_i.Gen                          *)
+op   [lossless] dhk1 : hk distr. (* Hash_1.Gen *)
+op   [lossless] dhk2 : hk distr. (* Hash_2.Gen *)
 
 (* The projection encoding enc of [sec:eval-realizations]: injective.   *)
 type sproj.
@@ -110,8 +111,8 @@ module Schnorr (RO : MS.Oracle) = {
   proc setup() : pp = {
     var k1, k2;
 
-    k1 <$ dhk;
-    k2 <$ dhk;
+    k1 <$ dhk1;
+    k2 <$ dhk2;
     return (k1, k2);
   }
 

@@ -14,9 +14,9 @@
 require import AllCore List FSet FMap Distr DBool DInterval RealExp.
 require import StdOrder StdBigop.
 import RealOrder Bigreal.
-require LotteryRO LotteryCount.
+require LotteryFixSelector LotteryCount.
 
-clone include LotteryRO.
+clone include LotteryFixSelector.
 
 (* -------------------------------------------------------------------- *)
 (* Decoding ("the lottery encoding is efficiently decodable"): the      *)
@@ -5135,6 +5135,32 @@ lemma lottery_ro_fixing (e : fenv -> fpre -> fopen option) &m :
    + (nN * qlot)%r * Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res]
    + qlot%r * LotteryCount.bt n (phi alpha) t.
 proof. by rewrite ungrind_ugs_pr; apply lottery_ro_fixing_ugs. qed.
+
+(* Transcript form of the fixing bound. Both laws concern the reduction
+   before any selector is applied. A concrete logged implementation must
+   establish them for its own setup, machine and local components. *)
+lemma lottery_ro_fixing_paper_prefix
+  (cs : paper_setup) (machine : paper_machine) (prefixes : paper_prefix distr)
+  (view : paper_prefix -> observation) (opening : observation -> fopen distr) &m :
+  (forall (P : observation * fopen -> bool),
+    Pr[Submission(ALI(MSc,H),BFix(As)).main() @ &m : res <> None /\ P (oget res)] =
+    mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (view p,y)))) P) =>
+  (forall (P : paper_prefix * fopen -> bool),
+    Pr[PaperSubmission.main(cs,machine) @ &m : res <> None /\ P (oget res)] =
+    mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (p,y)))) P) =>
+  forall (paper : paper_prefix -> fopen option),
+    Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
+    <= Pr[PaperSubmission.main(cs,machine) @ &m :
+          res <> None /\ Some (oget res).`2 <> paper (oget res).`1]
+     + Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
+     + (nN * qlot)%r * Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res]
+     + qlot%r * LotteryCount.bt n (phi alpha) t.
+proof.
+move=> hf hp paper.
+have [e he] := paper_fix_selector_transfer (ALI(MSc,H)) (BFix(As))
+                 cs machine prefixes view opening &m hf hp.
+have := lottery_ro_fixing e &m; have := he paper; smt().
+qed.
 
 (* -------------------------------------------------------------------- *)
 (* [thm:lottery-ro-bounds]                                              *)

@@ -145,10 +145,11 @@ clone SchnorrMS as SModel with
   op   G.inv    <- Z2.ZModC.inv,
   op   G.g      <- Z2.ZModC.g,
   type msg      <- unit,
-  type hk       <- unit,
+  type hk       <- bool,
   type sproj    <- Z2.zmod,
   op   msp_dom  <- (fun _ => true),
-  op   dhk      <- dunit tt,
+  op   dhk1     <- dunit false,
+  op   dhk2     <- dunit true,
   op   enc      <- (fun (x : Z2.zmod) => x),
   op   dh       <- dunit witness
 proof *.
@@ -165,23 +166,28 @@ have -> : SModel.G.order = 2.
 + by rewrite /SModel.G.order size_map size_range.
 by apply IntDiv.prime2.
 qed.
-realize dhk_ll by apply dunit_ll.
+realize dhk1_ll by apply dunit_ll.
+realize dhk2_ll by apply dunit_ll.
 realize enc_inj by done.
 realize dh_ll by apply dunit_ll.
+
+lemma schnorr_distinct_hash_keys (O <: SModel.MS.Oracle) :
+  phoare [SModel.Schnorr(O).setup : true ==> res = (false, true)] = 1%r.
+proof. by proc; auto => />; smt(dunit_ll supp_dunit). qed.
 
 (* The additional finite Schnorr-input assumption used by SchnorrOracle
    also has a model with these same group/message/hash-key choices.
    Enumerate all six group fields of an H_2 transcript. *)
-op schnorr_inputs = undup
-  (SModel.Q1 tt tt :: map (fun (xs : Z2.zmod list) =>
-     SModel.Q2 tt (tt, nth witness xs 0, nth witness xs 1,
-       nth witness xs 2, nth witness xs 3, nth witness xs 4, nth witness xs 5))
-     (alltuples 6 (map Z2.ZModRing.inzmod (range 0 2)))).
+op schnorr_inputs = undup (flatten (map (fun k =>
+  SModel.Q1 k tt :: map (fun (xs : Z2.zmod list) =>
+    SModel.Q2 k (tt, nth witness xs 0, nth witness xs 1,
+      nth witness xs 2, nth witness xs 3, nth witness xs 4, nth witness xs 5))
+    (alltuples 6 (map Z2.ZModRing.inzmod (range 0 2)))) [false; true])).
 
 lemma schnorr_inputs_full (x : SModel.in_t) : x \in schnorr_inputs.
 proof.
-rewrite /schnorr_inputs mem_undup /=.
-case: x => [k m | k tr]; case: k => /=.
+rewrite /schnorr_inputs mem_undup -flatten_mapP.
+case: x => [k m | k tr]; exists k; split; 1,3: by case: k.
 - by case: m.
 case: tr => m a b c d e f; case: m => /=.
 apply/mapP; exists [a; b; c; d; e; f]; split => //.
@@ -259,7 +265,8 @@ clone SchnorrSTMSFinal as Combined with
   type S.aux_in  <- unit,
   type S.aux_out <- unit,
   op   S.msp_dom <- predT,
-  op   S.dhk     <- dunit tt,
+  op   S.dhk1    <- dunit tt,
+  op   S.dhk2    <- dunit tt,
   op   S.enc     <- (fun (x : Z2.zmod) => x),
   op   S.dh      <- dunit witness,
   op   S.dAux    <- dunit witness,
@@ -341,7 +348,8 @@ proof.
 have -> : Combined.S.G.order = 2 by rewrite /Combined.S.G.order size_map size_range.
 by apply IntDiv.prime2.
 qed.
-realize S.dhk_ll  by apply dunit_ll.
+realize S.dhk1_ll by apply dunit_ll.
+realize S.dhk2_ll by apply dunit_ll.
 realize S.enc_inj by done.
 realize S.dh_ll   by apply dunit_ll.
 realize S.dAux_ll by apply dunit_ll.

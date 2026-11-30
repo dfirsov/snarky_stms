@@ -8,8 +8,8 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/HashScheme.eca proof/Vect
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
        proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca \
-       proof/HashRandRO.eca proof/LotteryCount.ec proof/LotteryRO.eca \
-       proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
+       proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryRO.eca \
+       proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
        proof/STMSMachineTermination.eca \
        proof/STMSMachineScheduler.eca \

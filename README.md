@@ -67,7 +67,7 @@ make check                          # easycrypt on PATH
 make check EC=/path/to/easycrypt    # otherwise
 ```
 
-`make check` compiles 122 files in dependency order: the rewinding
+`make check` compiles 124 files in dependency order: the rewinding
 library, `proof/FixMath.ec` and `proof/DDHGapAveraging.ec`, then the remaining
 files of `proof/` in the order
 of `SRC` in the `Makefile`. It stops at the first file that fails. The
@@ -151,6 +151,8 @@ time is not formalized. See "Scope of the mechanization" in
 | `proof/STMSUF.eca` | [thm:stms-modular-security] (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_modular_security_iii`) |
 | `proof/STMSCorr.eca` | [thm:stms-modular-security] (ii) | β-AGG-CORR from AVK-CR, hash randomness and the coverage tail under perfect VC correctness and PS completeness (`stms_modular_security_ii`, [eq:stms-modular-aggregate-correctness]); with VC-correctness and PS-completeness terms otherwise (`stms_aggcorr`) |
 | `proof/HashRandRO.eca` | [thm:ro-hash-unpredictable-outputs], [sec:stms-lottery-lemmas] | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`ro_hash_unpredictable_outputs`); part (ii) composed with it (`stms_aggcorr_ro_perfect`, `stms_aggcorr_ro`) |
+| `proof/HashRandBudget.eca` | [thm:ro-hash-unpredictable-outputs] | `ro_hash_unpredictable_outputs_real_budget` applies the bound from a distinct-query cap in the real RandExt game |
+| `proof/LotteryFixSelector.eca` | [def:com-fixing], [thm:lottery-ro-fixing] | deterministic paper-prefix experiment and conditional transfer to every paper selector. `LotteryBounds.lottery_ro_fixing_paper_prefix` applies it to the lottery bound |
 | `proof/LotteryRO.eca` | [def:com-fixing], [lem:fixing-from-binding] | Game Fix with a resumable adversary; the binding adversary C that replays from a saved declaration; fixing from binding (`fixing_from_binding`) |
 | `proof/Chernoff.ec` | [eq:stms-honest-coverage-tail] | the lower Chernoff tail of the binomial (`binomial_lower_tail`) and the independence, per-index probability and product bounds for independent uniform rows; `STMSCorr.coverage_tail` is proved from them |
 | `proof/LotteryCount.ec` | [eq:public-cumulative-lottery] | the counting game: an adversary adaptively places capped binomial lottery queries; total win probability `<= Q · bt(n, φ(α), t)` (`public_cumulative_lottery`) |
