@@ -1,0 +1,155 @@
+(* Condition on the non-lottery oracle only. The lottery table is still
+   uniform, and the commitment setup coins are sampled inside each game. *)
+require import AllCore Distr DProd List FSet FMap.
+require LotteryBounds Reflect RandomFacts RealSeries.
+
+type aux_query, aux_answer.
+type environment = aux_query -> aux_answer.
+op fixed : environment.
+clone LotteryBounds as L with
+ type oin <- aux_query, type oout <- aux_answer,
+ op dO = dunit fixed
+ proof dO_ll by apply dunit_ll.
+
+type digest, coins.
+op [lossless] setup_coins : coins distr.
+op setup : environment -> coins -> L.vc_pp.
+op evaluate : environment -> L.vc_pp -> L.vk option list -> int list -> digest option.
+op encode : digest * L.utag -> L.ms_msg.
+op admissible : digest * L.utag -> bool.
+axiom encode_injective x y : admissible y => encode x=encode y => x=y.
+axiom defined_context g p ks ws u : evaluate g p ks ws<>None =>
+ admissible (oget (evaluate g p ks ws),u).
+
+clone L.CommitmentBounds as C with
+ type digest <- digest, op lot_commit <- evaluate fixed,
+ op commit_setup <- dmap setup_coins (setup fixed),
+ op context <- encode, op context_ok <- admissible
+ proof context_inj by exact encode_injective,
+       output_context by exact (defined_context fixed).
+
+lemma auxiliary_component h : h \in L.dh => C.omega h = fixed.
+proof.
+rewrite L.dh_split supp_dmap => -[[f g] [/= hs ->]].
+move: hs; rewrite supp_dprod supp_dunit /= => -[_ ->].
+exact (C.omega_combine f fixed).
+qed.
+
+lemma setup_same_environment :
+ phoare [L.FO.init : true ==> C.omega L.FO.h=fixed]=1%r.
+proof.
+proc; rnd (fun h => C.omega h=fixed); skip => />.
+by apply eq1_mu; [exact L.dh_lossless | exact auxiliary_component].
+qed.
+
+(* In the sampled source game only the challenger reads the table to
+   compute commitment parameters and digests. Both adversary callbacks
+   receive the ordinary query interface. *)
+module SourceBody (S:L.MS.Scheme) (H:L.LH.Scheme) (A:L.Adv_UnGrind) =
+ C.LotUnGrind(S,H,L.FO,A) with {
+ proc main [
+  2 -
+  ^L.UGO.pvc<$ ~ {
+    L.UGO.pvc <$ dmap setup_coins (setup (C.omega L.FO.h));
+  }
+  ^if.^c<- ~ {
+    c <- evaluate (C.omega L.FO.h) L.UGO.pvc vks L.UGO.ws;
+  }
+ ]
+}.
+module Install = {
+ proc init(g:environment) : unit = {
+   var f; f <$ L.dH; L.FO.h <- L.combine f g;
+ }
+}.
+module Source (S:L.MS.Scheme) (H:L.LH.Scheme) (A:L.Adv_UnGrind) = {
+ proc at(g:environment) : bool = {
+   var b;
+   Install.init(g);
+   b <@ SourceBody(S,H,A).main();
+   return b;
+ }
+ proc main(law:environment distr) : bool = {
+   var g,b;
+   g <$ law;
+   b <@ at(g);
+   return b;
+ }
+}.
+
+lemma fixed_install : equiv [Install.init ~ L.FO.init : arg{1}=fixed ==> ={L.FO.h} /\ C.omega L.FO.h{1}=fixed].
+proof.
+transitivity L.OracleFactors.init
+ (arg{1}=fixed ==> ={L.FO.h} /\ C.omega L.FO.h{1}=fixed)
+ (true ==> ={L.FO.h}) => //.
++ proc; inline L.PSa.S.sample2; wp; rnd{2}; rnd; auto => />; smt(supp_dunit C.omega_combine dunit_ll).
+by symmetry; conseq L.oracle_factors.
+qed.
+
+module FixedBody (S:L.MS.Scheme) (H:L.LH.Scheme) (A:L.Adv_UnGrind) =
+ C.LotUnGrind(S,H,L.FO,A) with { proc main [ 2 - ] }.
+
+clone Reflect.Refl as Reflection with type at <- environment, type rt <- bool.
+clone DProd.DLetSampling as Sample with type t <- environment, type u <- bool.
+module At (S:L.MS.Scheme) (H:L.LH.Scheme) (A:L.Adv_UnGrind) = {
+ proc main = Source(S,H,A).at
+}.
+module FromKernel (K:Reflection.RunnableRefl) = {
+ proc main(law:environment distr,kernel:environment->bool distr) : bool = {
+   var g,b; g <$ law; b <@ Reflection.PP(K).sampleFrom(kernel g); return b;
+ }
+}.
+section SourceLaw.
+declare module S <: L.MS.Scheme {-L.FO,-L.UGO}.
+declare module H <: L.LH.Scheme {-L.FO,-L.UGO,-S}.
+declare module A <: L.Adv_UnGrind {-L.FO,-L.UGO,-S,-H}.
+
+local lemma fixed_body : equiv [SourceBody(S,H,A).main ~ FixedBody(S,H,A).main :
+ ={glob S,glob H,glob A,glob L.FO,glob L.UGO} /\ C.omega L.FO.h{1}=fixed ==> ={res}].
+proof.
+proc.
+proc change {1} ^L.UGO.pvc<$ : { L.UGO.pvc <$ dmap setup_coins (setup fixed); }.
+by rnd; skip => /> &1 ->.
+proc change {1} ^if.^c<- : { c <- evaluate fixed L.UGO.pvc vks L.UGO.ws; }; first by auto => /> /#.
+by sim.
+qed.
+local module Packed = {
+ proc main() : bool = {
+   var b;
+   L.FO.init();
+   b <@ FixedBody(S,H,A).main();
+   return b;
+ }
+}.
+lemma source_at &m : Pr[Source(S,H,A).at(fixed) @ &m : res] =
+ Pr[C.LotUnGrind(S,H,L.FO,A).main() @ &m : res].
+proof.
+have -> : Pr[Source(S,H,A).at(fixed) @ &m : res]=Pr[Packed.main() @ &m : res].
++ byequiv (: ={glob S,glob H,glob A,glob L.UGO} /\ arg{1}=fixed ==> ={res}) => //.
+  proc; call fixed_body; call fixed_install; by auto.
+byequiv (: ={glob S,glob H,glob A,glob L.UGO} ==> ={res}) => //; proc.
+inline{1} FixedBody(S,H,A).main.
+swap{2} 1 1; by sim.
+qed.
+lemma sampled_source law &m :
+ Pr[Source(S,H,A).main(law) @ &m : res] =
+ E law (fun g => Pr[Source(S,H,A).at(g) @ &m : res]).
+proof.
+have [D hD] := Reflection.reflection_simple_res (At(S,H,A)).
+pose k := D (glob At(S,H,A)){m}.
+have -> : Pr[Source(S,H,A).main(law) @ &m : res]=
+ Pr[FromKernel(At(S,H,A)).main(law,k) @ &m : res].
++ byequiv (: ={glob S,glob H,glob A,glob L.FO,glob L.UGO} /\
+    (glob At(S,H,A)){1}=(glob At(S,H,A)){m} /\ arg{1}=law /\ arg{2}=(law,k) ==> ={res}) => //.
+  proc; seq 1 1 : (={g,glob At(S,H,A)} /\ (glob At(S,H,A)){1}=(glob At(S,H,A)){m} /\ kernel{2}=k); first by rnd; auto.
+  exlim g{1} => g0; symmetry; call (Reflection.asdistr (At(S,H,A)) D hD &m g0); by auto => /> /#.
+have -> : Pr[FromKernel(At(S,H,A)).main(law,k) @ &m : res]=Pr[Sample.SampleDep.sample(law,k) @ &m : res]
+ by byequiv => //; proc; inline Reflection.PP(At(S,H,A)).sampleFrom; auto => />.
+have -> : Pr[Sample.SampleDep.sample(law,k) @ &m : res]=Pr[Sample.SampleDLet.sample(law,k) @ &m : res]
+ by byequiv Sample.SampleDepDLet.
+have -> : Pr[Sample.SampleDLet.sample(law,k) @ &m : res]=mu (dlet law k) (fun b=>b)
+ by byphoare (_: arg=(law,k) ==> _) => //; proc; rnd; skip.
+rewrite RandomFacts.dlet_mu_main /E; apply RealSeries.eq_sum => g /=.
+by rewrite /k (hD &m (fun b=>b) g) /=; smt().
+qed.
+end section SourceLaw.
