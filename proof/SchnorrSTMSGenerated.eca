@@ -1,0 +1,100 @@
+(* The composed STMS experiment on native elements with runtime group generation.
+   The auxiliary oracle contains independent Schnorr and proof-system tables. *)
+require import AllCore List FSet FMap Distr DProd.
+require SchnorrGeneratedPerfect STMSMachineFinalize.
+clone SchnorrGeneratedPerfect as N with op qgen_pred = 1.
+
+type aux_in, aux_out, hin, lottery_key, lottery_input.
+type aux_query = [ SchnorrQuery of N.in_t | Other of aux_in ].
+type aux_reply = [ SchnorrReply of N.out_t | OtherReply of aux_out ].
+op [lossless] daux : (aux_in->aux_out) distr.
+op ps_aux : aux_in -> bool.
+op lottery_encode : lottery_key -> lottery_input -> hin.
+op from_reply r = with r=SchnorrReply x => x with r=OtherReply _ => witness.
+op joint (f:N.in_t->N.out_t) (g:aux_in->aux_out) q =
+ with q=SchnorrQuery x => SchnorrReply (f x)
+ with q=Other a => OtherReply (g a).
+op joint_law = dmap (N.raw_law `*` daux)
+ (fun (t:(N.in_t->N.out_t)*(aux_in->aux_out)) => joint t.`1 t.`2).
+lemma joint_ll : is_lossless joint_law.
+proof. by apply dmap_ll; apply dprod_ll; smt(N.raw_ll daux_ll). qed.
+op key_aggregate (_:'a) (p:N.pp) (vs:N.elem list) =
+ if 1<=size vs /\ all (N.good p.`1) vs then Some vs else None.
+op signature_aggregate (_:'a) (p:N.pp) (l:(N.elem*N.sig) list) =
+ if 1<=size l /\ all (fun (x:N.elem*N.sig) => N.good p.`1 x.`1) l then Some (unzip2 l) else None.
+op honest (f:N.in_t->N.out_t) (p:N.pp) s m =
+ Some (N.encode p.`1 (N.power p.`1 (N.ofR1 (f (N.Q1 p.`1 p.`2 m))) s)).
+op native_part (f:aux_query->aux_reply) x = from_reply (f (SchnorrQuery x)).
+op canonical (f:aux_query->aux_reply) (p:N.pp) v m =
+ honest (native_part f) p (N.log p.`1 v) m.
+
+clone STMSMachineFinalize as T with
+ type hin <- hin, type oin <- aux_query, type oout <- aux_reply,
+ type ms_pp <- N.pp, type sk <- N.scalar, type vk <- N.elem, type ms_msg <- N.msg,
+ type sig <- N.sig, type ms_apk <- N.elem list, type ms_asig <- N.sig list, type sproj <- N.sproj,
+ type hk <- lottery_key, type lin <- lottery_input,
+ op hq = lottery_encode, op ps_dom = (fun q => exists a, q=T.OQ (Other a) /\ ps_aux a),
+ op dO = joint_law, op MS.msp = (fun (_:N.pp) m => N.msp_dom m), op MS.proj = N.projection,
+ op ver_f = (fun h => N.verifies (fun x => from_reply (T.ofOR (h (T.OQ (SchnorrQuery x)))))),
+ op akey_f = key_aggregate, op asig_f = signature_aggregate,
+ op aver_f = (fun h (p:N.pp) (vs:N.elem list) (m:N.msg) (ss:N.sig list) =>
+ size vs=size ss /\ 1<=size vs /\ forall i, 0<=i<size vs =>
+ N.verifies (fun x => from_reply (T.ofOR (h (T.OQ (SchnorrQuery x))))) p (nth witness vs i) m (nth witness ss i)),
+ op eval_f = (fun h k x => T.ofHR (h (T.HQ (lottery_encode k x)))),
+ op projf = (fun h => honest (fun x => from_reply (T.ofOR (h (T.OQ (SchnorrQuery x)))))),
+ op dgen = (fun _ (p:N.pp) => dmap N.dZqs (fun s => (s,N.base p.`1 s))),
+ op pp_ok = (fun _ _ => true), op kp_valid = (fun _ (p:N.pp) s v => s<>N.F.zero /\ v=N.base p.`1 s),
+ op val = canonical
+proof dO_ll by exact joint_ll.
+
+module NativeOracle (R:T.MS.Oracle) = {
+ proc get(q:N.in_t) : N.out_t = {
+  var r; r <@ R.get(T.OQ (SchnorrQuery q)); return from_reply (T.ofOR r);
+ }
+}.
+module Native (R:T.MS.Oracle) = N.Native(NativeOracle(R)).
+module Hash = T.MachineHash.
+
+(* Only the outer setup fixes d. A relation setup requested by the proof
+   system still runs the original scheme and samples a fresh description. *)
+module FirstSetup (P:T.PS.PS) (R:T.MS.Oracle) = {
+ proc setup() : T.rpp * T.ps_pp = {
+   var pms,pvc,k,q;
+   pms <@ N.Prepared(NativeOracle(R)).setup();
+   pvc <$ T.VC.dsetup;
+   k <@ Hash(R).gen();
+   q <@ P(T.RS(Native,Hash,R),R).setup((pms,k,pvc));
+   return ((pms,k,pvc),q);
+ }
+ proc kgen = T.STMSc(Native,Hash,P,R).kgen
+ proc vkcheck = T.STMSc(Native,Hash,P,R).vkcheck
+ proc akey = T.STMSc(Native,Hash,P,R).akey
+ proc acheck = T.STMSc(Native,Hash,P,R).acheck
+ proc sig = T.STMSc(Native,Hash,P,R).sig
+ proc asig = T.STMSc(Native,Hash,P,R).asig
+ proc aver = T.STMSc(Native,Hash,P,R).aver
+}.
+module ConditionalUF (P:T.PS.PS) (A:T.STMS.Adv_UF) = {
+ proc main(d:N.desc) : bool = {
+   var b; N.Given.d <- d; b <@ T.PaperUF(FirstSetup(P),A).main(); return b;
+ }
+}.
+
+lemma sampled_paper_uf
+ (P <: T.PS.PS {-T.FO,-T.STMS.STMSO,-T.Abort,-N.Given})
+ (A <: T.STMS.Adv_UF {-T.FO,-T.STMS.STMSO,-T.Abort,-N.Given,-P}) &m :
+ Pr[T.PaperUF(T.STMSc(Native,Hash,P),A).main() @ &m : res]=
+ E N.grpgen (fun d => Pr[ConditionalUF(P,A).main(d) @ &m : res]).
+proof.
+rewrite -(N.condition (ConditionalUF(P,A)) &m).
+byequiv (: ={glob P,glob A} ==> ={res}) => //.
+proc; inline ConditionalUF(P,A).main T.PaperUF(FirstSetup(P),A).main.
+inline T.STMS.STMSO(T.STMSc(Native,Hash,P),T.FO).init T.STMS.STMSO(FirstSetup(P),T.FO).init
+ T.STMSc(Native,Hash,P,T.FO).setup FirstSetup(P,T.FO).setup T.RS(Native,Hash,T.FO).setup
+ Native(T.FO).setup N.Prepared(NativeOracle(T.FO)).setup.
+swap{1} 12 -11.
+seq 20 21 : (={glob P,glob A,glob T.STMS.STMSO,T.FO.h,T.Abort.failed} /\ b{1}=b1{2}).
++ wp; call (: ={T.FO.h}); try by sim.
+  inline Hash(T.FO).gen T.FO.init; by auto => />.
+wp; sim (: ={glob A,glob P,glob T.STMS.STMSO,T.FO.h,T.Abort.failed}); auto.
+qed.
