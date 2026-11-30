@@ -8,3 +8,109 @@ clone include SchnorrSTMSFinal with
      (T.raw_call (fun s => s.`T.raw) x)),
  op T.AM.step = T.step_compiled idfun T.AM.Ask T.AM.Done,
  op T.abudget = (fun x => T.raw_budget (T.raw_call (fun s => s.`T.raw) x)).
+
+section PaperSecurity.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll st a : is_lossless (T.RawAM.step st a).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll st a : is_lossless (T.PM.step st a).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll st a : is_lossless (T.XM.step st a).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : T.raw_budget x<=kernel_cap.
+declare axiom pbudget_cap x : T.pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : T.xbudget x<=kernel_cap.
+declare axiom lottery_encoding k z : T.hpar (T.hq k z)=Some(k,z).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+declare axiom lottery_distribution : T.phi_exp.
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Schnorr,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash}].
+
+
+local lemma compiled_start_ll x : is_lossless (T.AM.start x).
+proof. apply T.start_compiled_ll; apply astart_ll. qed.
+local lemma compiled_step_ll st r : is_lossless (T.AM.step st r).
+proof. apply T.step_compiled_ll; apply astep_ll. qed.
+local lemma compiled_cap x : T.abudget x<=kernel_cap.
+proof. apply abudget_cap. qed.
+
+local lemma source_aver_ll : islossless T.STMSc(Schnorr,Hash,T.MachinePS,T.FO).aver.
+proof.
+proc; sp; if; last by auto.
+call (_ : true ==> true) => //.
+have hl : islossless T.POracle(T.RS(Schnorr,Hash,T.FO),T.FO).get.
++ proc; sp; match; wp.
+  - by call concrete_fo_ll; auto.
+  - by call (concrete_relation_setup_ll keys_ll T.FO concrete_fo_ll); auto.
+  by call (concrete_relation_eval_ll keys_ll T.FO concrete_fo_ll); auto.
+have hr := T.PM.direct_ll (T.POracle(T.RS(Schnorr,Hash,T.FO),T.FO)) pstart_ll pstep_ll hl.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hr.
+by sp; if; [match; auto | auto].
+qed.
+
+lemma schnorr_paper_uf_source &m :
+ Pr[T.PaperUF(T.STMSc(Schnorr,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res] <=
+ Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res].
+proof.
+have hh := T.paper_unforgeability Schnorr Hash T.MachinePS T.RawAdversary &m source_aver_ll.
+have -> : Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]=
+ Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.PaperUFAdapter(T.RawAdversary)).main() @ &m : res].
++ byequiv (T.compiled_uf_game (T.STMSc(Schnorr,Hash,T.MachinePS)) idfun idfun _ _ _ _); done.
+exact hh.
+qed.
+
+lemma schnorr_paper_end_to_end_vc_ddh_security_signed &m :
+ T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct => schnorr_count_parameters =>
+ 7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.PaperUF(T.STMSc(Schnorr,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+      T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Schnorr,Hash,T.MachinePS,T.FO,
+      T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + schnorr_aggregate_error
+     ((Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]
+      -Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]))
+  + sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res])
+  + (S.qchal+S.kout)%r/S.G.order%r
+  + (T.nN*T.qlot)%r * schnorr_prediction_error
+     ((Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]
+      -Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]))
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hw hc hp hq hn.
+have hb := schnorr_end_to_end_vc_ddh_security_signed keys_ll compiled_start_ll compiled_step_ll pstart_ll pstep_ll
+ xstart_ll xstep_ll cap_nonnegative compiled_cap pbudget_cap xbudget_cap lottery_encoding topic_domain
+ lottery_distribution setup_plus_sim &m hw hc hp hq hn.
+have hs := schnorr_paper_uf_source &m; smt().
+qed.
+
+lemma schnorr_paper_end_to_end_vc_ddh_security &m :
+ T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct => schnorr_count_parameters =>
+ 7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.PaperUF(T.STMSc(Schnorr,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+      T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Schnorr,Hash,T.MachinePS,T.FO,
+      T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + schnorr_aggregate_error
+     (`|Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]
+      -Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]|)
+  + sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res])
+  + (S.qchal+S.kout)%r/S.G.order%r
+  + (T.nN*T.qlot)%r * schnorr_prediction_error
+     (`|Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]
+      -Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]|)
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hw hc hp hq hn.
+have hb := schnorr_end_to_end_vc_ddh_security keys_ll compiled_start_ll compiled_step_ll pstart_ll pstep_ll
+ xstart_ll xstep_ll cap_nonnegative compiled_cap pbudget_cap xbudget_cap lottery_encoding topic_domain
+ lottery_distribution setup_plus_sim &m hw hc hp hq hn.
+have hs := schnorr_paper_uf_source &m; smt().
+qed.
+end section PaperSecurity.
