@@ -1,0 +1,178 @@
+(* The modular bound specialized to the runtime-generated Schnorr scheme. *)
+require import AllCore FMap FSet List Distr.
+require SchnorrSTMSGenerated.
+clone include SchnorrSTMSGenerated.
+
+lemma concrete_ver p v m s :
+  phoare [Native(T.FO).ver : arg = (p,v,m,s) ==>
+    res = T.ver_f T.FO.h p v m s] = 1%r.
+proof.
+proc; inline *; auto => />; rewrite /N.verifies /T.ver_f; smt().
+qed.
+lemma concrete_akey p vs :
+  phoare [Native(T.FO).akey : arg = (p,vs) ==>
+    res = T.akey_f T.FO.h p vs] = 1%r.
+proof. by proc; auto. qed.
+lemma concrete_asig p l :
+  phoare [Native(T.FO).asig : arg = (p,l) ==>
+    res = T.asig_f T.FO.h p l] = 1%r.
+proof. by proc; auto. qed.
+lemma concrete_hash k x :
+  phoare [Hash(T.FO).eval : arg = (k,x) ==>
+    res = T.eval_f T.FO.h k x] = 1%r.
+proof.
+proc.
+inline T.FO.get.
+auto => />.
+qed.
+
+lemma concrete_aver p vs mx ss :
+  phoare [Native(T.FO).aver : arg = (p,vs,mx,ss) ==>
+    res = T.aver_f T.FO.h p vs mx ss] = 1%r.
+proof.
+proc; sp; if; last by auto => />; rewrite /T.aver_f; smt().
+wp; while (pp = p /\ avk = vs /\ m = mx /\ t = ss /\
+  size vs = size ss /\ 1 <= size vs /\ 0 <= i <= size vs /\
+  (b <=> forall j, 0 <= j < i =>
+    T.ver_f T.FO.h p (nth witness vs j) mx (nth witness ss j)))
+  (size vs - i).
+- move=> z; wp; ecall (concrete_ver p (nth witness vs i) mx (nth witness ss i)).
+  auto => />; smt().
+auto => />; rewrite /T.aver_f; smt().
+qed.
+
+lemma concrete_ver_spec p v m s :
+  hoare [Native(T.FO).ver : arg = (p,v,m,s) ==>
+    res = T.ver_f T.FO.h p v m s].
+proof. by conseq (concrete_ver p v m s). qed.
+lemma concrete_aver_spec p vs m ss :
+  hoare [Native(T.FO).aver : arg = (p,vs,m,ss) ==>
+    res = T.aver_f T.FO.h p vs m ss].
+proof. by conseq (concrete_aver p vs m ss). qed.
+op all_verified h p m (l:(N.elem*N.sig) list) =
+ forall i, 0<=i<size l => T.ver_f h p (nth witness l i).`1 m (nth witness l i).`2.
+lemma concrete_listver p mx lx :
+  hoare [T.MS.ListVer(Native,T.FO).run : arg = (p,mx,lx) ==>
+    res => all_verified T.FO.h p mx lx].
+proof.
+proc; inline Native(T.FO).akey Native(T.FO).asig; sp.
+if; last by auto.
+wp; ecall (concrete_aver_spec p (map fst lx) mx (map snd lx)).
+auto => />; rewrite /T.aver_f /all_verified !size_map.
+move=> &hr hk hs; split; first by smt().
+move=> _ _ _ _ hall j hj.
+have := hall j hj.
+by rewrite (nth_map witness) 1:/# (nth_map witness) 1:/# /T.ver_f.
+qed.
+
+section BatchSecurity.
+declare module B <: T.MS.Adv_Batch {-T.FO, -T.MS.MSO}.
+lemma schnorr_stms_batch &m :
+  Pr[T.MS.Batch(Native,T.FO,B).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (!b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; last by auto.
+wp; ecall (concrete_listver T.MS.MSO.pp m l).
+while (0 <= i <= size l /\ (bad <=> exists j, 0 <= j < i /\
+  !T.ver_f T.FO.h T.MS.MSO.pp (nth witness l j).`1 m (nth witness l j).`2)).
+- wp; ecall (concrete_ver_spec T.MS.MSO.pp (nth witness l i).`1 m (nth witness l i).`2).
+  auto => /> &hr h0 _ hi; split; first by smt().
+  split => [[[j [hj hv]] | hv] | j hj0 hj1 hv].
+  + by exists j; smt().
+  + by exists i{hr}; smt().
+  by case: (j = i{hr}) => [->> | hne]; [right | left; exists j]; smt().
+auto => /> &hr *; split; first by smt(size_ge0).
+move=> i0 h1 h2 h3; rewrite /all_verified; smt().
+qed.
+end section BatchSecurity.
+
+lemma modular_ver_det p v m s (g:glob Native) :
+  phoare [Native(T.FO).ver : arg=(p,v,m,s) /\ (glob Native)=g ==>
+    res=T.ver_f T.FO.h p v m s /\ (glob Native)=g] = 1%r.
+proof. conseq (concrete_ver p v m s) => />. qed.
+lemma modular_akey_det p vs (g:glob Native) :
+  phoare [Native(T.FO).akey : arg=(p,vs) /\ (glob Native)=g ==>
+    res=T.akey_f T.FO.h p vs /\ (glob Native)=g] = 1%r.
+proof. conseq (concrete_akey p vs) => />. qed.
+lemma modular_asig_det p l (g:glob Native) :
+  phoare [Native(T.FO).asig : arg=(p,l) /\ (glob Native)=g ==>
+    res=T.asig_f T.FO.h p l /\ (glob Native)=g] = 1%r.
+proof. conseq (concrete_asig p l) => />. qed.
+lemma modular_aver_det p vs m ss (g:glob Native) :
+  phoare [Native(T.FO).aver : arg=(p,vs,m,ss) /\ (glob Native)=g ==>
+    res=T.aver_f T.FO.h p vs m ss /\ (glob Native)=g] = 1%r.
+proof. conseq (concrete_aver p vs m ss) => />. qed.
+lemma modular_hash_det k x (g:glob Hash) :
+  phoare [Hash(T.FO).eval : arg=(k,x) /\ (glob Hash)=g ==>
+    res=T.eval_f T.FO.h k x /\ (glob Hash)=g] = 1%r.
+proof. conseq (concrete_hash k x) => />. qed.
+lemma modular_setup_trace :
+  equiv [Native(T.PS.Traced(T.FO)).setup ~ Native(T.FO).setup :
+    ={glob Native,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Native,T.FO.h,T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma modular_gen_trace :
+  equiv [Native(T.PS.Traced(T.FO)).gen ~ Native(T.FO).gen :
+    ={arg,glob Native,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Native,T.FO.h,T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma modular_sig_trace :
+  equiv [Native(T.PS.Traced(T.FO)).sig ~ Native(T.FO).sig :
+    ={arg,glob Native,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Native,T.FO.h,T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; rewrite /T.ps_dom; smt(). qed.
+lemma modular_hash_trace :
+  equiv [Hash(T.PS.Traced(T.FO)).gen ~ Hash(T.FO).gen :
+    ={glob Hash,T.FO.h,T.PS.Traced.tr} ==> ={res,glob Hash,T.FO.h,T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+
+
+section NativeSecurity.
+declare module P <: T.PS.PS {-T.FO,-T.STMS.STMSO,-T.Abort,-T.Stop,-T.Public,-T.Watch,-T.CntO,-T.Budget,-T.GF,-T.GV,-T.PS.Traced,-T.UGO,-T.GV2,-T.MS.MSO}.
+declare module X <: T.PS.Extractor {-T.FO,-T.STMS.STMSO,-T.Abort,-T.Stop,-T.Public,-T.Watch,-T.CntO,-T.Budget,-T.GF,-T.GV,-T.PS.Traced,-T.UGO,-T.GV2,-T.MS.MSO,-P}.
+declare module A <: T.STMS.Adv_UF {-T.FO,-T.STMS.STMSO,-T.Abort,-T.Stop,-T.Public,-T.Watch,-T.CntO,-T.Budget,-T.GF,-T.GV,-T.PS.Traced,-T.UGO,-T.GV2,-T.MS.MSO,-P,-X}.
+local module Wrapped = T.PaperUFAdapter(A).
+declare axiom setup_plus_sim :
+ equiv [P(T.RS(Native,Hash,T.FO),T.FO).setup ~ X(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob P,glob Native,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob P,glob Native,glob Hash}].
+declare axiom extract_ll : islossless X(T.PS.Traced(T.FO)).extract.
+declare axiom traced_verify_ll : islossless P(T.RS(Native,Hash,T.PS.Traced(T.FO)),T.PS.Traced(T.FO)).verify.
+declare axiom verify_ll : islossless P(T.RS(Native,Hash,T.FO),T.FO).verify.
+
+lemma sampled_modular_uf &m :
+ T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,P),A).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),P,X,T.FO,T.BPS(Native,Hash,P,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.STMS.AvkCR(T.STMSc(Native,Hash,P),T.FO,T.BAvk(Native,Hash,P,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.MS.AggUF(Native,T.FO,T.BMS(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res].
+proof.
+move=> hc.
+have term : islossless T.STMSc(Native,Hash,P,T.FO).aver by proc; sp; if; [call verify_ll | ]; auto.
+have hp := T.paper_unforgeability Native Hash P A &m term.
+have hm := T.stms_modular_security_iii Native Hash P X Wrapped
+ modular_ver_det modular_akey_det modular_asig_det modular_aver_det modular_hash_det
+ setup_plus_sim modular_setup_trace modular_gen_trace modular_hash_trace modular_sig_trace extract_ll traced_verify_ll &m hc.
+have hb := schnorr_stms_batch (T.BBatch(Native,Hash,P,X,Wrapped)) &m.
+smt().
+qed.
+lemma sampled_modular_vc_uf &m :
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,P),A).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),P,X,T.FO,T.BPS(Native,Hash,P,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Native,Hash,P,T.FO,T.BAvk(Native,Hash,P,T.PaperUFAdapter(A)))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.MS.AggUF(Native,T.FO,T.BMS(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res]
+  + Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,P,X,T.PaperUFAdapter(A))).main() @ &m : res].
+proof.
+move=> hd hw hc; have hm := sampled_modular_uf &m hc.
+have hv := T.stms_modular_security_iv T.FO Native Hash P (T.BAvk(Native,Hash,P,Wrapped)) &m hd hw hc.
+smt().
+qed.
+end section NativeSecurity.
