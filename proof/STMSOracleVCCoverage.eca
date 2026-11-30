@@ -147,4 +147,79 @@ while (1<=j /\ i=i0 /\ m=m0 /\ vks=ks /\ FO.h=h /\
   by apply (rw_step _ _ _ _ _ _ hrw); smt().
 by auto => />; smt().
 qed.
+module TerminalRows (S:STMS.Scheme) (O:STMS.Oracle) = {
+ proc run(ks:vk option list, m:msg, tt:int fset, sigma:STMS.family) : STMS.family = {
+   var l,i,rw;
+   l <- elems tt;
+   while (l<>[]) {
+     i <- head witness l;
+     rw <@ STMS.STMSO(S,O).sign_row(i,m,ks);
+     sigma.[i] <- rw;
+     l <- behead l;
+   }
+   return sigma;
+ }
+}.
+
+op terminal_rows h (p:rpp) a m (skm:(int,sk) fmap) (vkm:(int,vk) fmap) ws
+ (tt:int fset) (sigma:(int,(vk * share option) list) fmap) =
+ forall i, i \in tt => forall j, 1<=j<=n =>
+ wins h p (oget skm.[i]) (oget vkm.[i]) m ws i j =>
+ exists rw g, sigma.[i]=Some rw /\ (oget vkm.[i],Some g) \in rw /\
+ acceptable h p a m g /\ g.`s_idx=j.
+
+op row_covered h (p:rpp) a m (skm:(int,sk) fmap) (vkm:(int,vk) fmap) ws i (rw:(vk*share option) list) =
+ forall j, 1<=j<=n => wins h p (oget skm.[i]) (oget vkm.[i]) m ws i j =>
+ exists g, (oget vkm.[i],Some g) \in rw /\ acceptable h p a m g /\ g.`s_idx=j.
+op completed h (p:rpp) a m skm vkm ws (tt:int fset) (l:int list) (s:STMS.family) =
+ forall i, i \in tt => !(i \in l) => exists rw, s.[i]=Some rw /\ row_covered h p a m skm vkm ws i rw.
+
+lemma completed_step h p a m skm vkm ws tt l s rw :
+ l<>[] => completed h p a m skm vkm ws tt l s =>
+ row_covered h p a m skm vkm ws (head witness l) rw =>
+ completed h p a m skm vkm ws tt (behead l) s.[head witness l <- rw].
+proof.
+move=> hn hc hw; rewrite /completed => i hi hn'.
+case: (i=head witness l) => [-> | hne].
++ exists rw; by rewrite get_set_sameE.
+rewrite get_setE hne /=.
+apply (hc i hi).
+by move: (mem_head_behead witness l hn i); smt().
+qed.
+
+lemma completed_all h p a m skm vkm ws tt s :
+ completed h p a m skm vkm ws tt [] s => terminal_rows h p a m skm vkm ws tt s.
+proof.
+move=> hc; rewrite /terminal_rows => i hi j hj hw.
+have [rw [hs hr]] := hc i hi _; first by done.
+have [g [#] hg ha he] := hr j hj hw; by exists rw g.
+qed.
+
+op terminal_keys h (p:rpp) ks (tt:int fset) (skm:(int,sk) fmap) (vkm:(int,vk) fmap) =
+ forall i, i \in tt => skm.[i]<>None /\ vkm.[i]<>None /\
+ STMS.nth1 ks i=vkm.[i] /\ kp_valid h p.`1 (oget skm.[i]) (oget vkm.[i]).
+
+lemma refresh_rows h (p0:rpp) q a0 m0 ks0 ws0 tt0 skm vkm :
+ setup_ok h p0.`3 => keyval h p0.`3 ks0 ws0=Some a0 => mdom a0 m0 =>
+ terminal_keys h p0 ks0 tt0 skm vkm =>
+ hoare [TerminalRows(OracleSTMS(V,J,MSc,H,P),FO).run :
+  ks=ks0 /\ m=m0 /\ tt=tt0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+  STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm ==>
+  terminal_rows h p0 a0 m0 skm vkm ws0 tt0 res].
+proof.
+move=> hs hk hm hkeys; proc.
+while (ks=ks0 /\ m=m0 /\ tt=tt0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+ STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm /\
+ (forall i, i \in l => i \in tt0) /\ completed h p0 a0 m0 skm vkm ws0 tt0 l sigma).
++ exlim (head witness l) => i0; have [hi|hi] : i0 \in tt0 \/ !(i0 \in tt0) by smt().
+  - have [#] hsk hvk hn hp := hkeys i0 hi.
+    have hv : STMS.nth1 ks0 i0=Some (oget vkm.[i0]) by smt().
+    wp; call (winning_row h p0 q ks0 ws0 i0 (oget skm.[i0]) (oget vkm.[i0]) m0 a0 hs hk hm hv hp).
+    auto => />; smt(completed_step mem_behead).
+  conseq (_ : false ==> true); auto => />; smt(head_in).
+auto => /> &hr; split.
++ split; first by move=> i; rewrite memE.
+  by rewrite /completed => i hi; rewrite -memE hi.
+by move=> sg; apply completed_all.
+qed.
 end section Coverage.

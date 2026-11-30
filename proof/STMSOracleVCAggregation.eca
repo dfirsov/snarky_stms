@@ -4,13 +4,6 @@ require STMSOracleVCCoverage.
 clone include STMSOracleVCCoverage.
 clone ShareSelection as RegistryScan with op candidate_ok <- acceptable.
 
-op terminal_rows h (p:rpp) a m (skm:(int,sk) fmap) (vkm:(int,vk) fmap) ws
- (tt:int fset) (sigma:(int,(vk * share option) list) fmap) =
- forall i, i \in tt => forall j, 1<=j<=n =>
- wins h p (oget skm.[i]) (oget vkm.[i]) m ws i j =>
- exists rw g, sigma.[i]=Some rw /\ (oget vkm.[i],Some g) \in rw /\
- acceptable h p a m g /\ g.`s_idx=j.
-
 lemma sufficient_coverage h (p:rpp) a m skm vkm ws tt sigma :
  terminal_rows h p a m skm vkm ws tt sigma =>
  !short_real h p.`1 p.`2 skm vkm ws (wtotal ws) m tt =>
