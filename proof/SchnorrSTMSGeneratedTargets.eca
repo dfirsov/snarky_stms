@@ -1,0 +1,129 @@
+(* The aggregate and prediction targets use the native Schnorr paper games.
+   Auxiliary and lottery queries are answered with the reduction's own coins. *)
+require import AllCore FMap FSet List Distr.
+require SchnorrSTMSGeneratedOracle.
+clone include SchnorrSTMSGeneratedOracle.
+module Ready (R:T.MS.Oracle) = {
+ proc init() = {}
+ proc get = R.get
+}.
+
+section NativeCalls.
+declare module R <: N.MS.Oracle {-Side}.
+local module View = NativeOracle(Ready(Route(R))).
+local lemma read : equiv [View.get ~ R.get : ={arg,glob R} ==> ={res,glob R}].
+proof.
+proc*; inline{1} View.get Ready(Route(R)).get Route(R).get; sp.
+match OQ{1} 1; first by move=> &2; auto => />; smt().
+match SchnorrQuery{1} 1; first by move=> &2; auto => />; smt().
+wp; call (: true); by auto => /> /#.
+qed.
+lemma routed_sig : equiv [Native(Ready(Route(R))).sig ~ N.Native(R).sig : ={arg,glob R} ==> ={res,glob R}].
+proof. proc; wp; call read; wp; rnd; wp; call read; by auto. qed.
+lemma routed_ver : equiv [Native(Ready(Route(R))).ver ~ N.Native(R).ver : ={arg,glob R} ==> ={res,glob R}].
+proof. proc; sp; if => //; wp; call read; wp; call read; by auto. qed.
+lemma routed_aver : equiv [Native(Ready(Route(R))).aver ~ N.Native(R).aver : ={arg,glob R} ==> ={res,glob R}].
+proof.
+proc; sp; if => //; while (={pp,avk,m,t,b,i,glob R}).
++ wp; call routed_ver; by auto.
+by auto.
+qed.
+end section NativeCalls.
+
+module G1 = T.MS.MSO(Native,Ready(Route(N.UniformRO))).
+module G2 = N.MS.MSO(N.Native,N.UniformRO).
+lemma handles_gen : equiv [G1.gen ~ G2.gen : ={arg} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}
+ ==> ={res} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}].
+proof. proc; inline *; sp; if; by auto => /> /#. qed.
+lemma handles_corrupt : equiv [G1.corrupt ~ G2.corrupt : ={arg} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}
+ ==> ={res} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}].
+proof. by proc; auto => /> /#. qed.
+lemma handles_sign : equiv [G1.sign ~ G2.sign : ={arg,glob N.UniformRO} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}
+ ==> ={res,glob N.UniformRO} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}].
+proof. proc; sp; if; first by auto => /> /#.
++ wp; call (routed_sig N.UniformRO); by auto => /> /#.
+by auto.
+qed.
+
+module AggregateTest (B:T.MS.Adv_AggUF) (R:T.MS.Oracle) = {
+ proc test = T.MS.AggUF(Native,Ready(R),B).main
+}.
+module AggregateWithSide (B:T.MS.Adv_AggUF) (R:N.MS.Oracle) (G:N.MS.GOracles) = {
+ proc run(p:N.pp) : N.msg * N.elem list * N.sig list = {
+   var v; Side.init(); v <@ B(Route(R),G).run(p); return v;
+ }
+}.
+lemma routed_agguf (B <: T.MS.Adv_AggUF {-Side,-T.MS.MSO,-T.FO,-N.MS.MSO,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO}) &m :
+ Pr[T.MS.AggUF(Native,T.FO,B).main() @ &m : res]=
+ Pr[N.MS.AggUF(N.Native,N.UniformRO,AggregateWithSide(B)).main() @ &m : res].
+proof.
+have -> : Pr[T.MS.AggUF(Native,T.FO,B).main() @ &m : res]=Pr[Composed(AggregateTest(B)).main() @ &m : res].
++ byequiv (: ={glob B} ==> ={res}) => //; proc; inline AggregateTest(B,T.FO).test Ready(T.FO).init.
+  swap{2} 1 1; by sim (: ={glob T.FO,glob T.MS.MSO}).
+rewrite (native_oracle (AggregateTest(B)) &m).
+byequiv (: ={glob B} ==> ={res}) => //; proc.
+inline NativeTrial(AggregateTest(B),N.UniformRO).play AggregateTest(B,Route(N.UniformRO)).test
+ Ready(Route(N.UniformRO)).init AggregateWithSide(B,N.UniformRO,G2).run.
+swap{1} 2 2.
+seq 5 7 : (={glob B,glob N.UniformRO,glob Side} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2} /\
+ m{1}=m{2} /\ vks{1}=vks{2} /\ t{1}=t{2} /\ b1{1}=b{2}).
++ wp; call (: ={glob Side,glob N.UniformRO} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}).
+  - by conseq handles_gen => /> /#.
+  - by conseq handles_corrupt => /> /#.
+  - by conseq handles_sign => /> /#.
+  - by sim.
+  inline G1.init G2.init Native(Ready(Route(N.UniformRO))).setup N.Native(N.UniformRO).setup.
+  inline Side.init N.UniformRO.init; auto.
+wp.
+if; first by auto => /> /#.
++ inline Native(Ready(Route(N.UniformRO))).akey N.Native(N.UniformRO).akey; sp; if => //.
+  wp; call (routed_aver N.UniformRO); by auto => /> /#.
+by auto.
+qed.
+
+module PredictionTest (B:T.MS.Adv_HMP) (R:T.MS.Oracle) = {
+ proc test = T.MS.ProjPred(Native,Ready(R),B).main
+}.
+module PredictionWithSide (B:T.MS.Adv_HMP) (R:N.MS.Oracle) (G:N.MS.GOracles) = {
+ proc run(p:N.pp) : int * N.msg * N.sproj = {
+   var v; Side.init(); v <@ B(Route(R),G).run(p); return v;
+ }
+}.
+lemma routed_projpred (B <: T.MS.Adv_HMP {-Side,-T.MS.MSO,-T.FO,-N.MS.MSO,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO}) &m :
+ Pr[T.MS.ProjPred(Native,T.FO,B).main() @ &m : res]=
+ Pr[N.MS.ProjPred(N.Native,N.UniformRO,PredictionWithSide(B)).main() @ &m : res].
+proof.
+have -> : Pr[T.MS.ProjPred(Native,T.FO,B).main() @ &m : res]=Pr[Composed(PredictionTest(B)).main() @ &m : res].
++ byequiv (: ={glob B} ==> ={res}) => //; proc; inline PredictionTest(B,T.FO).test Ready(T.FO).init.
+  swap{2} 1 1; by sim (: ={glob T.FO,glob T.MS.MSO}).
+rewrite (native_oracle (PredictionTest(B)) &m).
+byequiv (: ={glob B} ==> ={res}) => //; proc.
+inline NativeTrial(PredictionTest(B),N.UniformRO).play PredictionTest(B,Route(N.UniformRO)).test
+ Ready(Route(N.UniformRO)).init PredictionWithSide(B,N.UniformRO,G2).run.
+swap{1} 2 2.
+seq 5 7 : (={glob B,glob N.UniformRO,glob Side} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2} /\
+ m{1}=m{2} /\ i{1}=i{2} /\ sf{1}=sf{2} /\ b1{1}=b{2}).
++ wp; call (: ={glob Side,glob N.UniformRO} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}).
+  - by conseq handles_gen => /> /#.
+  - by conseq handles_corrupt => /> /#.
+  - by conseq handles_sign => /> /#.
+  - by sim.
+  inline G1.init G2.init Native(Ready(Route(N.UniformRO))).setup N.Native(N.UniformRO).setup.
+  inline Side.init N.UniformRO.init; auto.
+wp.
+if; first by auto => /> /#.
++ wp; call (routed_sig N.UniformRO); by auto => /> /#.
+by auto.
+qed.
+
+lemma paper_agguf
+ (B <: T.MS.Adv_AggUF {-Side,-T.MS.MSO,-T.FO,-N.MS.MSO,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO,-N.Abort,-N.Handles}) &m :
+ Pr[T.MS.AggUF(Native,T.FO,B).main() @ &m : res] =
+ Pr[N.PaperAggUF(N.Native,N.UniformRO,N.GuardAggUF(AggregateWithSide(B))).main() @ &m : res].
+proof. rewrite (routed_agguf B &m); exact (N.target_agguf N.UniformRO N.Native (AggregateWithSide(B)) &m). qed.
+
+lemma paper_projpred
+ (B <: T.MS.Adv_HMP {-Side,-T.MS.MSO,-T.FO,-N.MS.MSO,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO,-N.Abort,-N.Handles}) &m :
+ Pr[T.MS.ProjPred(Native,T.FO,B).main() @ &m : res] =
+ Pr[N.PaperProjPred(N.Native,N.UniformRO,N.GuardProjPred(PredictionWithSide(B))).main() @ &m : res].
+proof. rewrite (routed_projpred B &m); exact (N.target_projpred N.UniformRO N.Native (PredictionWithSide(B)) &m). qed.
