@@ -47,27 +47,31 @@ module Forgery (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
  }
 }.
 
-module ExtractTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
- (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
+module type Initialize = { proc init() : unit }.
+module OracleTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (Init:Initialize) = {
  proc main() : bool * (candidate * share list) option = {
    var p,q,td0,r,x,pi,acc,z,ok,evidence;
-   FO.init(); PS.Traced(FO).init();
-   p <@ OracleRS(V,J,MSc,H,PS.Traced(FO)).setup();
-   (q,td0) <@ X(PS.Traced(FO)).setup_plus(p);
-   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,PS.Traced(FO)).run(p,q);
+   Init.init(); PS.Traced(O).init();
+   p <@ OracleRS(V,J,MSc,H,PS.Traced(O)).setup();
+   (q,td0) <@ X(PS.Traced(O)).setup_plus(p);
+   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,PS.Traced(O)).run(p,q);
    (x,pi) <- submitted r;
-   acc <@ P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify(q,x,pi);
+   acc <@ P(OracleRS(V,J,MSc,H,PS.Traced(O)),PS.Traced(O)).verify(q,x,pi);
    evidence <- None;
    if (acc) {
-     z <@ X(PS.Traced(FO)).extract(td0,q,x,pi,PS.Traced.tr);
+     z <@ X(PS.Traced(O)).extract(td0,q,x,pi,PS.Traced.tr);
      if (z<>None) {
-       ok <@ OracleRS(V,J,MSc,H,FO).eval(p,x,oget z);
+       ok <@ OracleRS(V,J,MSc,H,O).eval(p,x,oget z);
        if (r<>None /\ ok) { evidence <- Some (oget r,oget z); }
      }
    }
    return (r<>None /\ acc,evidence);
  }
 }.
+
+module ExtractTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = OracleTrial(V,J,MSc,H,P,X,A,FO,FO).
 
 section Extract.
 declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO}.

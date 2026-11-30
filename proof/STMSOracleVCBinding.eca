@@ -1,0 +1,221 @@
+(* Use the VC challenger's parameters for the real UF simulation and its
+   straight-line extraction. Recompute the conflicting registry opening
+   with fresh auxiliary data through the same public oracle. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCExtraction.
+clone include STMSOracleVCExtraction.
+
+module SuppliedVC = { var p : vc_pp }.
+module KeepOracle = { proc init() : unit = {} }.
+module GivenTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) =
+ OracleTrial(V,J,MSc,H,P,X,A,O,KeepOracle) with {
+ proc main [
+   var pm : ms_pp
+   var k : hk
+   1 -
+   ^p<@ ~ { pm <@ MSc(PS.Traced(O)).setup();
+            k <@ H(PS.Traced(O)).gen(); p <- (pm,k,SuppliedVC.p); }
+ ]
+}.
+op trial_evidence (r:candidate*share list) (ws:int list) : extracted =
+ (r.`1.`2,r.`1.`1,ws,r.`2).
+module ExtractedRegistry (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) = {
+ proc run(p:vc_pp) : extracted = {
+   var r; SuppliedVC.p <- p;
+   r <@ GivenTrial(V,J,MSc,H,P,X,A,O).main();
+   return trial_evidence (oget r.`2) STMS.STMSO.ws;
+ }
+}.
+
+section Binding.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module B = ForgePrefix(S,A).
+local module Log = PS.Traced(FO).
+local module R = OracleRS(V,J,MSc,H).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Given = GivenTrial(V,J,MSc,H,P,X,A,FO).
+local module D = ExtractedRegistry(V,J,MSc,H,P,X,A).
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+local lemma key_certificate h (rp:rpp) :
+ setup_ok h rp.`3 =>
+ hoare [B(FO).run : p=rp /\ FO.h=h ==>
+ res<>None => keyval h rp.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2].
+proof.
+move=> hs; proc; seq 12 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
++ inline STMS.STMSO(S,FO).setw; wp; call (: true); first by hoare.
+  by auto.
+if; last by auto.
+seq 1 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
++ call (_ : true ==> true); first by hoare.
+  by auto.
+sp; if; last by auto.
+inline S(FO).acheck; exlim ks,a,STMS.STMSO.ws => ks0 a0 ws0.
+wp; call (make_value_h V h rp.`3 ks0 ws0 (commitment h)).
+by auto => /> /#.
+qed.
+local lemma traced_certificate h (rp:rpp) :
+ setup_ok h rp.`3 =>
+ hoare [B(Log).run : p=rp /\ FO.h=h ==>
+ res<>None => keyval h rp.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2].
+proof.
+move=> hs.
+have eqv : equiv [B(Log).run ~ B(FO).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,glob STMS.STMSO} ==> ={res,STMS.STMSO.ws}]
+ by proc; sim (: ={FO.h}); proc; inline *; auto.
+conseq eqv (key_certificate h rp hs) => //.
+move=> &1 [hp hh].
+by exists (glob A){1} (glob H){1} (glob J){1} (glob MSc){1} (glob P){1} (glob V){1}
+ FO.h{1} STMS.STMSO.cor{1} STMS.STMSO.hon{1} STMS.STMSO.nn{1} STMS.STMSO.pp{1}
+ STMS.STMSO.sgnd{1} STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.ws{1} STMS.STMSO.ww{1} arg{1}.
+qed.
+local lemma certified h pv :
+ hoare [Given.main : FO.h=h /\ SuppliedVC.p=pv /\ setup_ok h pv ==>
+ res.`2<>None => !cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2 =>
+ discrepancy h pv (trial_evidence (oget res.`2) STMS.STMSO.ws)].
+proof.
+proc.
+seq 5 : (FO.h=h /\ p.`3=pv /\ setup_ok h pv).
++ wp; call (_ : true ==> true); first by hoare.
+  wp; call (_ : true ==> true); first by hoare.
+  call (_ : true ==> true); first by hoare.
+  by inline Log.init; auto.
+exlim p => rp.
+seq 1 : (FO.h=h /\ p=rp /\ p.`3=pv /\ (r<>None => keyval h pv (oget r).`1 STMS.STMSO.ws=Some (oget r).`2)).
++ have [hs|hs] : setup_ok h rp.`3 \/ !setup_ok h rp.`3 by smt().
+  - call (traced_certificate h rp hs); by auto => /> /#.
+  by exfalso => &hr /> /#.
+sp; seq 2 : (FO.h=h /\ p=rp /\ p.`3=pv /\ evidence=None /\ (x,pi)=submitted r /\
+ (r<>None => keyval h pv (oget r).`1 STMS.STMSO.ws=Some (oget r).`2)).
++ wp; call (_ : true ==> true); first by hoare.
+  by auto => />.
+if; last by auto.
+seq 1 : (#pre); first by call (_ : true ==> true); [hoare | auto].
+if; last by auto.
+exlim x,z => x0 z0.
+wp; call (eval_open V J MSc H positive_position _ h rp x0 (oget z0)).
++ move=> hh pp c i y o; conseq (check_open hh pp c i y o).
+auto => />.
+move=> &hr; rewrite /submitted /trial_evidence /opened /=.
+case: (r{hr}) => //= c; smt().
+qed.
+local module ChallengerTrial = {
+ proc main() : bool * (candidate * share list) option = {
+   var r; FO.init(); SuppliedVC.p <@ V(FO).setup();
+   r <@ Given.main(); return r;
+ }
+}.
+local lemma same_challenger : equiv [Trial.main ~ ChallengerTrial.main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> ={res,STMS.STMSO.ws}].
+proof.
+proc; inline{1} R(Log).setup; inline{2} Given.main.
+swap{2} 2 2.
+seq 6 6 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,PS.Traced.tr,p}).
++ wp; call (: ={FO.h,PS.Traced.tr}); try by sim.
+  call setup_trace; call (: ={FO.h,PS.Traced.tr}); try by sim.
+  by inline FO.init Log.init; auto.
+wp; by sim.
+qed.
+lemma real_opening_binding &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : res.`2<>None /\
+   !cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2] <=
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,A))).main() @ &m : res].
+proof.
+have -> : Pr[Trial.main() @ &m : res.`2<>None /\ !cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2] =
+ Pr[ChallengerTrial.main() @ &m : res.`2<>None /\ !cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2]
+ by byequiv same_challenger.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ res{1}.`2<>None /\ !cons_open (oget res{1}.`2).`1.`1 STMS.STMSO.ws{1} (oget res{1}.`2).`2 => res{2}) => //.
+proc; inline{2} OpeningAdversary(V,D,FO).find D(FO).run.
+seq 2 5 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,SuppliedVC.p} /\
+ SuppliedVC.p{1}=p{2} /\ p0{2}=p{2} /\ setup_ok FO.h{1} p{2}).
++ wp; call (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h} /\ setup_ok FO.h{1} res{1}).
+  - conseq (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h}) setup_valid _ => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},SuppliedVC.p{1} => h0 pv.
+seq 1 2 : (={FO.h} /\ FO.h{2}=h0 /\ p{2}=pv /\ p0{2}=pv /\ setup_ok h0 pv /\
+ (r{1}.`2<>None /\ !cons_open (oget r{1}.`2).`1.`1 STMS.STMSO.ws{1} (oget r{1}.`2).`2 => discrepancy h0 pv s{2})).
++ wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,SuppliedVC.p} /\
+  FO.h{1}=h0 /\ SuppliedVC.p{1}=pv /\ setup_ok h0 pv ==>
+  ={res,STMS.STMSO.ws} /\ (res{1}.`2<>None => !cons_open (oget res{1}.`2).`1.`1 STMS.STMSO.ws{1} (oget res{1}.`2).`2 =>
+   discrepancy h0 pv (trial_evidence (oget res{1}.`2) STMS.STMSO.ws{1}))).
+  - conseq (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,SuppliedVC.p} ==> ={res,STMS.STMSO.ws}) (certified h0 pv) _ => //; by sim.
+  by auto => /> /#.
+exlim s{2} => s0.
+seq 0 2 : (FO.h{2}=h0 /\ p{2}=pv /\ (r{1}.`2<>None /\ !cons_open (oget r{1}.`2).`1.`1 STMS.STMSO.ws{1} (oget r{1}.`2).`2 => accepted h0 pv w{2})).
++ wp; call{2} (opening_evidence V h0 pv s0 (open_registry h0 pv)); by auto => /> /#.
+exlim w{2} => w0; call{2} (check_pair_value V h0 pv w0 (check_open h0 pv)); by auto => /> /#.
+qed.
+end section Binding.
+
+section PaperOpening.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+
+lemma paper_uf_consistent_openings &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m : res.`2<>None /\
+    cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2].
+proof.
+have hu := paper_uf_extraction V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame &m.
+have hb := real_opening_binding V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment check_open positive_position open_registry setup_trace &m.
+have hs : Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m : res.`2<>None] =
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m : res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m : res.`2<>None /\ !cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2]
+ by rewrite Pr[mu_split cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2].
+smt().
+qed.
+end section PaperOpening.
