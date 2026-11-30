@@ -1,0 +1,280 @@
+(* Abort-on-failed-check adapter for the formal correctness game.
+   This uses STMSO's checks, including its explicit message-domain check. *)
+require import AllCore List FSet FMap Distr.
+require STMSCorrBudget.
+clone include STMSCorrBudget.
+
+module Stop = {
+  var failed : bool
+  var nn : int
+}.
+module StopRO (RO : STMS.Oracle) = {
+  proc get(x : in_t) : out_t = {
+    var r;
+    r <- witness;
+    if (!Stop.failed) { r <@ RO.get(x); }
+    return r;
+  }
+}.
+module StopO (O : STMS.GOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    r <- None;
+    if (!Stop.failed) {
+      if (1<=i<=Stop.nn) { r <@ O.gen(i); }
+      else { Stop.failed <- true; }
+    }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    r <- None;
+    if (!Stop.failed) {
+      if (1<=i<=Stop.nn) { r <@ O.corrupt(i); }
+      else { Stop.failed <- true; }
+    }
+    return r;
+  }
+  proc sign(i : int,m : msg,vks : vk option list) : STMS.row option = {
+    var r;
+    r <- None;
+    if (!Stop.failed) {
+      r <@ O.sign(i,m,vks);
+      (* Unlike GEN/CORRUPT, SIGN returns None exactly on a failed check. *)
+      if (r=None) { Stop.failed <- true; }
+    }
+    return r;
+  }
+}.
+module StopInvalid (A : STMS.Adv_AggCorr) (RO : STMS.Oracle) (O : STMS.GOracles) = {
+  proc setw(pp : rpp * ps_pp) : int list = {
+    var w;
+    Stop.failed <- false;
+    w <@ A(StopRO(RO),StopO(O)).setw(pp);
+    Stop.nn <- size w;
+    return w;
+  }
+  proc find() : vk option list * avk * msg * int fset * STMS.family = {
+    var r;
+    r <@ A(StopRO(RO),StopO(O)).find();
+    if (Stop.failed) { r <- ([],witness,witness,fset0,empty); }
+    return r;
+  }
+}.
+
+(* Independent game-side implementation: checks are evaluated directly on
+   the registry, before calling an oracle. A failed check is absorbing. *)
+module Abort = { var failed : bool }.
+module AbortRO = {
+  proc get(x : in_t) : out_t = {
+    var r;
+    r <- witness;
+    if (!Abort.failed) { r <@ FO.get(x); }
+    return r;
+  }
+}.
+module AbortO (S : STMS.Scheme) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    r <- None;
+    if (!Abort.failed) {
+      if (1<=i<=STMS.STMSO.nn) { r <@ STMS.STMSO(S,FO).gen(i); }
+      else { Abort.failed <- true; }
+    }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    r <- None;
+    if (!Abort.failed) {
+      if (1<=i<=STMS.STMSO.nn) { r <@ STMS.STMSO(S,FO).corrupt(i); }
+      else { Abort.failed <- true; }
+    }
+    return r;
+  }
+  proc sign(i : int,m : msg,vks : vk option list) : STMS.row option = {
+    var r;
+    r <- None;
+    if (!Abort.failed) {
+      if (i \in STMS.STMSO.hon /\ STMS.nth1 vks i=STMS.STMSO.vk.[i] /\ app_msp m) {
+        r <@ STMS.STMSO(S,FO).sign(i,m,vks);
+      } else { Abort.failed <- true; }
+    }
+    return r;
+  }
+}.
+module AbortingExperiment (S : STMS.Scheme) (A : STMS.Adv_AggCorr) = {
+  proc main() : bool = {
+    var b,w,ok,r;
+    b <- false;
+    Abort.failed <- false;
+    FO.init();
+    STMS.STMSO(S,FO).init();
+    w <@ A(AbortRO,AbortO(S)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(S,FO).setw(w);
+    if (ok) {
+      r <@ A(AbortRO,AbortO(S)).find();
+      if (!Abort.failed) { b <@ Finish(S,FO).run(r); }
+    }
+    return b;
+  }
+}.
+
+section AbortTransfer.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module A <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO,-Stop,-Abort,-Watch,-Budget,-CntO}.
+
+lemma stop_gen :
+ equiv [StopO(STMS.STMSO(S,FO)).gen ~ AbortO(S).gen :
+  ={arg,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}
+  ==> ={res,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}].
+proof.
+proc; sp; if => //; sp; if => //.
++ by call (: ={glob S,glob FO,glob STMS.STMSO}); [sim | auto].
+by auto.
+qed.
+
+lemma stop_corrupt :
+ equiv [StopO(STMS.STMSO(S,FO)).corrupt ~ AbortO(S).corrupt :
+  ={arg,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}
+  ==> ={res,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}].
+proof. proc; inline STMS.STMSO(S,FO).corrupt; by auto => /> /#. qed.
+
+lemma stop_sign :
+ equiv [StopO(STMS.STMSO(S,FO)).sign ~ AbortO(S).sign :
+  ={arg,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}
+  ==> ={res,glob S,glob FO,glob STMS.STMSO} /\
+  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}].
+proof.
+proc; sp; if => //.
+if{2}.
++ inline STMS.STMSO(S,FO).sign.
+  sp; if => //; last by auto => /> /#.
+  wp; while (={j,rw,i,m,vks,i0,m0,vks0,glob S,glob FO,glob STMS.STMSO} /\
+    Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}).
+  - wp; call (: ={glob FO}); first by sim.
+    by auto.
+  by auto => /> /#.
+inline STMS.STMSO(S,FO).sign.
+rcondf{1} 5; first by auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma stop_game :
+ equiv [Experiment(S,StopInvalid(A)).main ~ AbortingExperiment(S,A).main :
+  ={glob S,glob A} ==> ={res}].
+proof.
+proc.
+seq 5 6 : (={glob S,glob A,glob FO,glob STMS.STMSO,b,ok} /\ !b{1} /\
+  Stop.failed{1}=Abort.failed{2} /\
+  (ok{2} => Stop.nn{1}=STMS.STMSO.nn{2} /\ 0<STMS.STMSO.nn{2})).
++ inline StopInvalid(A,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
+  wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
+  - by proc; inline FO.get; auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  inline FO.init; auto => />; smt(size_ge0 size_eq0).
+if => //.
+inline StopInvalid(A,FO,STMS.STMSO(S,FO)).find.
+seq 1 1 : (={glob S,glob FO,glob STMS.STMSO} /\ r0{1}=r{2} /\
+  !b{1} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2} /\
+  Stop.nn{1}=STMS.STMSO.nn{2} /\ 0<STMS.STMSO.nn{2}).
++ call (: ={glob S,glob FO,glob STMS.STMSO} /\
+    Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2}).
+  - conseq stop_gen => /> /#.
+  - conseq stop_corrupt => /> /#.
+  - conseq stop_sign => /> /#.
+  - by proc; inline FO.get; auto => /> /#.
+  by auto => /> /#.
+case (Abort.failed{2}).
++ rcondt{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto.
+  inline Finish(S,FO).run.
+  sp; rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
+rcondf{1} 1; first by auto => /> /#.
+rcondt{2} 1; first by auto.
+wp; call (: ={glob S,glob FO,glob STMS.STMSO}); first by sim.
+by auto.
+qed.
+
+lemma aborting_correctness &m :
+ Pr[AbortingExperiment(S,A).main() @ &m : res]
+ = Pr[STMS.AggCorr(S,FO,StopInvalid(A)).main() @ &m : res].
+proof.
+have h1 : Pr[Experiment(S,StopInvalid(A)).main() @ &m : res]
+ = Pr[AbortingExperiment(S,A).main() @ &m : res] by byequiv stop_game.
+have h2 : Pr[STMS.AggCorr(S,FO,StopInvalid(A)).main() @ &m : res]
+ = Pr[Experiment(S,StopInvalid(A)).main() @ &m : res]
+ by byequiv (experiment_eq S (StopInvalid(A))).
+smt().
+qed.
+
+lemma stop_find_ll :
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO,O).find) =>
+ forall (RO <: STMS.Oracle {-StopInvalid(A)}) (O <: STMS.GOracles {-StopInvalid(A)}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless StopInvalid(A,RO,O).find.
+proof.
+move=> ha RO O hr hg hc hs; proc; wp.
+call (ha (StopRO(RO)) (StopO(O))).
++ by proc; sp; if; [call hr | ]; auto.
++ by proc; sp; if; [sp; if; [call hg | ] | ]; auto.
++ by proc; sp; if; [sp; if; [call hc | ] | ]; auto.
++ by proc; sp; if; [wp; call hs | ]; auto.
+by auto.
+qed.
+
+lemma stop_setw_ll :
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless A(RO,O).setw) =>
+ forall (RO <: STMS.Oracle {-StopInvalid(A)}) (O <: STMS.GOracles {-StopInvalid(A)}),
+  islossless RO.get => islossless StopInvalid(A,RO,O).setw.
+proof.
+move=> ha RO O hr; proc; wp; call (ha (StopRO(RO)) (StopO(O))).
++ by proc; sp; if; [call hr | ]; auto.
+by auto.
+qed.
+
+lemma aborting_normalized_correctness &m :
+ islossless S(FO).kgen => islossless S(FO).sig =>
+ islossless S(FO).acheck => islossless S(FO).asig => islossless S(FO).aver =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO,O).find) =>
+ hoare [Experiment(S,Observe(StopInvalid(A))).main : true ==> Watch.used<=qgen] =>
+ Pr[AbortingExperiment(S,A).main() @ &m : res]
+ = Pr[STMS.AggCorr(S,FO,Normalize(StopInvalid(A))).main() @ &m : res].
+proof.
+move=> hg hs hc ha hv hf hb.
+have he := normalized_correctness S (StopInvalid(A)) &m hg hs hc ha hv (stop_find_ll hf) hb.
+by rewrite (aborting_correctness &m).
+qed.
+end section AbortTransfer.
+
+section AbortCallCounts.
+declare module A <: STMS.Adv_AggCorr {-FO,-Stop,-Requested,-Forwarded}.
+declare module O <: STMS.GOracles {-A,-Stop,-Requested,-Forwarded}.
+lemma stop_forwards_no_more :
+ hoare [A(FO,Requests(StopO(Forwards(O)))).find :
+  Requested.ng=0 /\ Requested.nc=0 /\ Requested.ns=0 /\
+  Forwarded.ng=0 /\ Forwarded.nc=0 /\ Forwarded.ns=0
+  ==> Forwarded.ng<=Requested.ng /\ Forwarded.nc<=Requested.nc /\
+      Forwarded.ns<=Requested.ns].
+proof.
+proc (Forwarded.ng<=Requested.ng /\ Forwarded.nc<=Requested.nc /\ Forwarded.ns<=Requested.ns) => //.
++ proc; inline StopO(Forwards(O)).gen Forwards(O).gen; sp; if; last by auto => /> /#.
+  sp; if; [wp; call (_ : true) | ]; auto => /> /#.
++ proc; inline StopO(Forwards(O)).corrupt Forwards(O).corrupt; sp; if; last by auto => /> /#.
+  sp; if; [wp; call (_ : true) | ]; auto => /> /#.
++ proc; inline StopO(Forwards(O)).sign Forwards(O).sign; sp; if; last by auto => /> /#.
+  wp; call (_ : true); auto => /> /#.
+by proc; auto.
+qed.
+end section AbortCallCounts.

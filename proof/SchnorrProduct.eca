@@ -320,6 +320,22 @@ seq 6 5 : (={glob A, glob MS.MSO, glob CE.FunRO, glob WithAux, p} /\ b2{1} = b{2
 sim (: ={glob CE.FunRO, glob WithAux}); proc; inline *; auto.
 qed.
 
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_agg_uf_product_signed &m :
+  Pr[JointRun(ProductAgg(A)).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / G.order%r
+     + qgen%r * ((Pr[DDH1(B(CA(AggWithAux(A)))).main() @ &m : res] - Pr[DDH0(B(CA(AggWithAux(A)))).main() @ &m : res])
+                 + (qchal + 2)%r / G.order%r).
+proof.
+have -> : Pr[JointRun(ProductAgg(A)).main() @ &m : res] =
+  Pr[Run(Fixed, WithAuxExperiment(ProductAgg(A))).main() @ &m : res].
+- by byequiv (product_fixed (ProductAgg(A))).
+have -> : Pr[Run(Fixed, WithAuxExperiment(ProductAgg(A))).main() @ &m : res] =
+  Pr[MS.AggUF(Schnorr, Fixed, AggWithAux(A)).main() @ &m : res].
+- by byequiv product_agg_fixed.
+exact: (schnorr_agg_uf_fixed_signed (AggWithAux(A)) ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+
 lemma schnorr_agg_uf_product &m :
   Pr[JointRun(ProductAgg(A)).main() @ &m : res]
   <= (qchal + 1 + qsign * (qchal + qsign))%r / G.order%r
@@ -399,6 +415,22 @@ swap{1} 2 4.
 seq 6 5 : (={glob A, glob MS.MSO, glob CE.FunRO, glob WithAux, p} /\ b2{1} = b{2}).
 - by inline *; auto.
 sim (: ={glob CE.FunRO, glob WithAux}); proc; inline *; auto.
+qed.
+
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_proj_pred_product_signed &m :
+  Pr[JointRun(ProductPred(A)).main() @ &m : res]
+  <= (qsign_pred * (qchal + qsign_pred))%r / G.order%r
+     + qgen_pred%r * ((Pr[DDH1(BP(PredWithAux(A))).main() @ &m : res] - Pr[DDH0(BP(PredWithAux(A))).main() @ &m : res])
+                 + 3%r / G.order%r).
+proof.
+have -> : Pr[JointRun(ProductPred(A)).main() @ &m : res] =
+  Pr[Run(Fixed, WithAuxExperiment(ProductPred(A))).main() @ &m : res].
+- by byequiv (product_fixed (ProductPred(A))).
+have -> : Pr[Run(Fixed, WithAuxExperiment(ProductPred(A))).main() @ &m : res] =
+  Pr[MS.ProjPred(Schnorr, Fixed, PredWithAux(A)).main() @ &m : res].
+- by byequiv product_pred_fixed.
+exact: (schnorr_proj_pred_fixed_signed (PredWithAux(A)) ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
 qed.
 
 lemma schnorr_proj_pred_product &m :

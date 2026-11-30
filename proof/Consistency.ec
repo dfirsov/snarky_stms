@@ -311,8 +311,8 @@ clone SchnorrSTMSFinal as Combined with
           Z2.ZModRing.asint e2.`6.`1; Combined.S.GP.ZModE.asint e2.`6.`2; Combined.S.GP.ZModE.asint e2.`6.`3;
           Z2.ZModRing.asint e2.`7.`1; Combined.S.GP.ZModE.asint e2.`7.`2; Combined.S.GP.ZModE.asint e2.`7.`3]),
   op   T.VC.dsetup <- dunit tt,
-  op   T.VC.commit <- (fun (_ : unit) (y : Combined.T.entry list) =>
-                         if 1 <= size y <= 1 then Some (tt, tt) else None),
+  op   T.VC.commit = (fun (_ : unit) (y : Combined.T.entry list) =>
+                         if 1 <= size y <= 1 /\ all Combined.T.registry_entry_ok y then Some (tt, tt) else None),
   op   T.VC.vopen  <- (fun (_ _ _ : unit) (_ : int) => Some tt),
   op   T.VC.verify <- (fun (_ _ : unit) (i : int) (_ : Combined.T.entry) (_ : unit) => 1 <= i <= 1),
   op   T.HinFin.enum <- undup (allpairs (fun (m : smsg) (z : Z2.zmod) => (m, z)) smsgs zs),
@@ -385,7 +385,7 @@ smt(exp_gt0).
 qed.
 
 realize T.VC.dsetup_ll   by apply dunit_ll.
-realize T.VC.commit_size by move=> pp y /=; case: (1 <= size y <= 1).
+realize T.VC.commit_size by move=> pp y; rewrite /Combined.T.VC.commit /=; case: (1 <= size y <= 1) => //= _.
 realize T.VC.verify_pos  by done.
 
 realize T.enc_top_inj.
@@ -421,8 +421,13 @@ proof. by rewrite /Combined.T.phi_exp /=; smt(). qed.
 lemma combined_threshold : 1%r <= inv 2%r * (1%r - inv 2%r) * 4%r.
 proof. by smt(). qed.
 
+(* An out-of-domain threshold is rejected even on a vector of valid length. *)
+lemma combined_vc_rejects_invalid_threshold :
+  Combined.T.VC.commit tt [(None, 5)] = None.
+proof. by rewrite /Combined.T.VC.commit /Combined.T.registry_entry_ok. qed.
+
 lemma combined_vc_correct : Combined.T.VC.perfectly_correct.
-proof. by rewrite /Combined.T.VC.perfectly_correct => pp y i _ hy hi; exists tt tt tt => /= /#. qed.
+proof. by rewrite /Combined.T.VC.perfectly_correct /Combined.T.VC.commit => pp y i _ hy hi hok; exists tt tt tt => /= /#. qed.
 
 lemma combined_counts : Combined.schnorr_count_parameters.
 proof.

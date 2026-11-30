@@ -11,7 +11,7 @@
 (* ([sec:random-oracle-model]): H_1 into G \ {1}, H_2 into Z_q.         *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr Dexcepted.
-require (*--*) Group MultiSig.
+require (*--*) Group MSPaperGames.
 
 (* -------------------------------------------------------------------- *)
 (* The group                                                            *)
@@ -70,19 +70,20 @@ op ofR2 (y : out_t) : exp =
 type sig = group * exp * exp.
 type pp  = hk * hk.
 
-clone MultiSig as MS with
-  type pp    <- pp,
-  type sk    <- exp,
-  type pk    <- group,
-  type msg   <- msg,
-  type sig   <- sig,
-  type apk   <- group list,
-  type asig  <- sig list,
-  type proj  <- sproj,
-  type in_t  <- in_t,
-  type out_t <- out_t,
-  op   msp   <- fun (_ : pp) m => msp_dom m,
-  op   proj  <- fun (_ : pp) (s : sig) => Some (enc s.`1).
+(* Include the checked paper-game transfers over this same MS.MSO state. *)
+clone include MSPaperGames with
+  type MS.pp    <- pp,
+  type MS.sk    <- exp,
+  type MS.pk    <- group,
+  type MS.msg   <- msg,
+  type MS.sig   <- sig,
+  type MS.apk   <- group list,
+  type MS.asig  <- sig list,
+  type MS.proj  <- sproj,
+  type MS.in_t  <- in_t,
+  type MS.out_t <- out_t,
+  op   MS.msp   <- fun (_ : pp) m => msp_dom m,
+  op   MS.proj  <- fun (_ : pp) (s : sig) => Some (enc s.`1).
 
 (* -------------------------------------------------------------------- *)
 (* The scheme                                                           *)

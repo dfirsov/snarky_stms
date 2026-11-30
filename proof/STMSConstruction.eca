@@ -83,6 +83,9 @@ type msg   = topic * body.
 (* stakes are not committed; with W they determine the thresholds.      *)
 type entry = vk option * int.
 
+(* Keys are well typed by construction, including the empty position. *)
+op registry_entry_ok (y : entry) = 0 <= y.`2 <= M.
+
 (* Relation parameters pp = (ppMS, hk, ppVC); full STMS parameters add  *)
 (* ppPS.                                                                *)
 type rpp = ms_pp * hk * vc_pp.
@@ -126,6 +129,7 @@ clone VectorCommitment as VC with
   type com     <- com,
   type aux     <- aux,
   type opening <- opening,
+  op   entry_ok <- registry_entry_ok,
   op   nmax    <- nmax
 proof ge1_nmax by exact: ge1_nmax.
 
@@ -230,6 +234,14 @@ have hM : 0%r <= M%r * phi (w%r / (wtotal ws)%r) <= M%r by smt(ge2_M).
 rewrite /theta hw0 /=; split.
 - have := floor_gt (M%r * phi (w%r / (wtotal ws)%r)); smt().
 have := floor_le (M%r * phi (w%r / (wtotal ws)%r)); smt().
+qed.
+
+lemma registry_admissible vks ws :
+  valid_stakes vks ws => all registry_entry_ok (registry vks ws).
+proof.
+rewrite /valid_stakes => -[#] _ hpos _ hall.
+rewrite /registry all_map allP => -[k w] /= /mem_zip [_ hmem].
+by have := theta_range ws w hall hpos hmem; rewrite /preim /registry_entry_ok /= /#.
 qed.
 
 (* The parameter f of the stake function phi(r) = 1 - (1-f)^r, which   *)

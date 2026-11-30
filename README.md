@@ -67,8 +67,9 @@ make check                          # easycrypt on PATH
 make check EC=/path/to/easycrypt    # otherwise
 ```
 
-`make check` compiles 116 files in dependency order: the rewinding
-library and `proof/FixMath.ec`, then the files of `proof/` in the order
+`make check` compiles 122 files in dependency order: the rewinding
+library, `proof/FixMath.ec` and `proof/DDHGapAveraging.ec`, then the remaining
+files of `proof/` in the order
 of `SRC` in the `Makefile`. It stops at the first file that fails. The
 check passed when make exits with status 0. EasyCrypt prints warnings
 along the way that are expected: "these procedures may use uninitialized
@@ -77,6 +78,10 @@ local variables", and Alt-Ergo's "unrecognized prover answer".
 For interactive work (e.g. Proof General), `easycrypt.project` puts
 `proof` and `deps/rewinding` on the load path, so a file opened in
 `proof/` finds its dependencies.
+
+Signed DDH-gap variants of the Schnorr bounds and final composition are also
+available. Their checked averaging arithmetic and the external generated-group
+interpretation are explained in [`COMPOSITION.md`](COMPOSITION.md).
 
 ## Scope (from the paper)
 
@@ -153,6 +158,12 @@ time is not formalized. See "Scope of the mechanization" in
 | `proof/SchnorrMS.eca` | [sec:schnorr-ms], [thm:schnorr-ms-security] (i), (ii), (viii) | the compact Schnorr-style MS on a prime-order cyclic group, with H_1, H_2 keyed hashes on one component oracle; perfect individual correctness and the honest projection `enc(H_1(m)^sk)` (`schnorr_sig_corr`, `schnorr_sig_proj`), perfect aggregate correctness (`schnorr_agg_corr`) and perfect batch soundness (`schnorr_batch`), for every oracle function. The computational parts (iii)–(vii) are in `SchnorrROM.eca` |
 | `proof/SchnorrROM.eca` | [thm:schnorr-ms-security] (iii)–(vii) | H_1, H_2 as a lazily sampled random oracle (`SRO`; H_1 uniform on G \ {1}, H_2 uniform on Z_q); Chaum–Pedersen uniqueness (`cp_unique`: a false statement has at most one accepting challenge); projection uniqueness `Adv^Proj-Unique <= (Q_chal + 2)/q` (`schnorr_proj_unique`); individual unforgeability under DDH, `Adv^Indv-UF <= (Q_chal + 1 + Q_sign (Q_chal + Q_sign))/q + Q_gen (Adv^DDH + (Q_chal + 2)/q)` (`schnorr_indv_uf`); projection unforgeability `Adv^Proj-UF <= Adv^Indv-UF(A) + Adv^Proj-Unique(C_uniq)` ([lem:ms-projection-security] (i), `schnorr_proj_uf_red`) and with both bounds substituted (`schnorr_proj_uf`); aggregate unforgeability with the bound of (iii), via a reduction to Indv-UF that selects the constituent and PROM's `RO_LRO` (`schnorr_agg_uf_red`, `schnorr_agg_uf`); projection unpredictability under DDH, `Adv^Proj-Pred <= Q_sign (Q_chal + Q_sign)/q + Q_gen (Adv^DDH + 3/q)` (`schnorr_proj_pred`) |
 | `proof/FixMath.ec` | [lem:fixing-from-binding] | probability facts of that proof: a most likely opening exists, b² ≤ d, Jensen, Cauchy–Schwarz |
+| `proof/STMSCorrBudget.eca` | correctness-budget normalization | Passive real-experiment KGen counting, universal budget wrapper, probability-preserving transfer, and `stms_modular_security_ii_real_budget` with unchanged constants |
+| `proof/STMSCorrAbort.eca` | correctness game adaptation | Absorbing failed-check game, public-interface adapter, its composition with budget normalization, and forwarded-call bounds; uses the formal SIGN domain check |
+| `proof/STMSPaperGames.eca` | paper-game fidelity | Paper SIGN exposure, exact aggregate/AVK correctness transfers, UF containment with the paper's `mdom` check, UnGrind abort transfer, budget composition, and forwarded-call bounds |
+| `proof/MSPaperGames.eca` | paper-game fidelity | Abort-to-continuation transfers for aggregate/individual/projection UF, projection prediction, and projection uniqueness |
+| `proof/SchnorrPaperGames.eca` | paper-game fidelity | Exact abort-to-continuation transfer for the existing Schnorr canonicity game |
+| `proof/DDHGapAveraging.ec` | generated-group lifting arithmetic | Signed-gap expectation bounds and the square-root binding term; the connection to uniform generated-group executions is described in COMPOSITION.md |
 | `proof/Consistency.ec` | — | models of all global axioms, every axiom proved: `LotteryBounds` and `SchnorrMS` separately, and `SchnorrSTMSFinal` (the combined Schnorr STMS chain), in which `combined_end_to_end` also discharges every premise of the final theorem |
 | `proof/SchnorrCanon.eca` | [lem:ms-projection-canonicity] (ii) | Schnorr canonicity for lists of adversarial keys, bound `(Q_chal + k)/q`; equivalence with an oracle-only finalizer |
 | `proof/SchnorrOracle.eca` | composition support | Whole-experiment finite eager/lazy oracle equivalence; aggregate-unforgeability, projection-prediction, and canonicity bounds for `Fixed` |

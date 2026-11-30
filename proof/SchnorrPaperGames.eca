@@ -1,0 +1,73 @@
+(* Paper abort semantics for the existing Schnorr canonicity game. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrCanon.
+clone include SchnorrCanon.
+module CanonAdapter (A : Adv_Canon) (RO : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : (G.group * msg * sig) list = {
+    var l;
+    Stop.failed <- false;
+    l <@ A(StopRO(RO),StopO(O)).run(p);
+    if (Stop.failed) { l <- []; }
+    return l;
+  }
+}.
+module PaperCanon (A : Adv_Canon) = {
+  proc main() : bool = {
+    var l,i,tr,ok,b;
+    b <- false; Abort.failed <- false;
+    SRO.init(); MS.MSO(Schnorr,SRO).init();
+    l <@ A(PaperRO(SRO),PaperO(Schnorr,SRO)).run(MS.MSO.pp);
+    if (!Abort.failed) {
+      if (1 <= size l /\ all (fun (tr : G.group * msg * sig) => msp_dom tr.`2) l) {
+        i <- 0;
+        while (i<size l) {
+          tr <- nth witness l i;
+          ok <@ Schnorr(SRO).ver(MS.MSO.pp,tr.`1,tr.`2,tr.`3);
+          b <- b \/ (ok /\ enc tr.`3.`1 <> canonical SRO.m MS.MSO.pp tr.`1 tr.`2);
+          i <- i+1;
+        }
+      }
+    }
+    return b;
+  }
+}.
+section CanonTransfer.
+declare module A <: Adv_Canon {-SRO,-MS.MSO,-Stop,-Abort}.
+lemma canon_paper_game :
+ equiv [Canon(CanonAdapter(A)).main ~ PaperCanon(A).main :
+ ={glob A} ==> ={res}].
+proof.
+proc.
+seq 4 5 : (={l,b,glob SRO,glob MS.MSO} /\ !b{1} /\ !Abort.failed{2} /\
+ Stop.failed{1}=Abort.failed{2} \/
+ l{1}=[] /\ !b{1} /\ !b{2} /\ Abort.failed{2}).
++ inline CanonAdapter(A,SRO,MS.MSO(Schnorr,SRO)).run.
+  wp; call (: ={glob SRO,glob MS.MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq SRO Schnorr) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => /> /#.
+  wp; call (_: ={glob SRO} ==> ={glob SRO,glob MS.MSO}); first by sim.
+  inline SRO.init; by auto => /> /#.
+case (Abort.failed{2}).
++ rcondf{2} 1; first by auto.
+  rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; first by auto.
+sim; auto => /> /#.
+qed.
+lemma paper_canonicity &m :
+ Pr[PaperCanon(A).main() @ &m : res]
+ = Pr[Canon(CanonAdapter(A)).main() @ &m : res].
+proof.
+have h : Pr[Canon(CanonAdapter(A)).main() @ &m : res]
+ = Pr[PaperCanon(A).main() @ &m : res] by byequiv canon_paper_game.
+smt().
+qed.
+end section CanonTransfer.

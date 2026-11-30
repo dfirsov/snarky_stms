@@ -116,8 +116,8 @@ have [hi hy] := first_diffP (registry vks ws) (registry vks' ws') _ hr; 1: smt()
 rewrite /bind_wit /reg_commit hv hv' h1 h2 /=.
 have := VC.commit_size pvc (registry vks ws); rewrite h1 /= => hsz.
 have := VC.commit_size pvc (registry vks' ws'); rewrite h2 /= => hsz'.
-have [c0 a0 p0 [#] hc0 ho0 hv0] := hpc pvc (registry vks ws) (first_diff (registry vks ws) (registry vks' ws') + 1) hpvc hsz _; 1: smt().
-have [c1 a1 p1 [#] hc1 ho1 hv1] := hpc pvc (registry vks' ws') (first_diff (registry vks ws) (registry vks' ws') + 1) hpvc hsz' _; 1: smt().
+have [c0 a0 p0 [#] hc0 ho0 hv0] := hpc pvc (registry vks ws) (first_diff (registry vks ws) (registry vks' ws') + 1) hpvc hsz _ (registry_admissible vks ws hv); 1: smt().
+have [c1 a1 p1 [#] hc1 ho1 hv1] := hpc pvc (registry vks' ws') (first_diff (registry vks ws) (registry vks' ws') + 1) hpvc hsz' _ (registry_admissible vks' ws' hv'); 1: smt().
 move: hc0; rewrite h1 => /= [#] ->> ->>.
 move: hc1; rewrite h2 => /= [#] ->> ->>.
 by rewrite ho0 ho1 /=; smt().
@@ -345,12 +345,13 @@ seq 1 1 : (pvc{1} = pp{2} /\
   auto => />.
   move=> &1 &2 *; rewrite /acheck; case: (akey _ _ _) => /=; smt().
 wp; skip => /> &1 &2 h; split.
-- move=> h1 h2 hc _ hb; have [#] hv hsz hy ha := h hb.
+- move=> h1 h2 _ hc _ hb; have [#] hv hsz hy ha := h hb.
   by move: ha hc; rewrite /akey /reg_commit hv -hy; case: (VC.commit _ _).
 move=> hn hb; have [#] hv hsz hy ha := h hb.
 have hws : 0 < size STMS.STMSO.ws{2}.
 - by move: hv; rewrite /valid_stakes /wtotal; case: (STMS.STMSO.ws{2}) => //=; smt(size_ge0).
 have hsv : size STMS.STMSO.ws{2} = size vks{2} by move: hv; rewrite /valid_stakes.
+have := registry_admissible _ _ hv.
 have : size y0{2} = size vks{2} by rewrite hy size_registry; smt().
 smt().
 qed.

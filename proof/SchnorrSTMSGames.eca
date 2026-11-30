@@ -426,6 +426,24 @@ declare axiom A_ll
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless S.AggWithAux(LiftAggregate(A),O,Go).run.
 
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_stms_aggregate_bound_signed &m :
+  Pr[T.MS.AggUF(Schnorr,T.FO,A).main() @ &m : res]
+  <= (S.qchal + 1 + S.qsign * (S.qchal + S.qsign))%r / S.G.order%r
+    + S.qgen%r * ((Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(A))))).main() @ &m : res]
+                    - Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(A))))).main() @ &m : res])
+                  + (S.qchal + 2)%r / S.G.order%r).
+proof.
+have -> : Pr[T.MS.AggUF(Schnorr,T.FO,A).main() @ &m : res] =
+  Pr[T.MS.AggUF(Schnorr,SplitOracle,A).main() @ &m : res]
+  by byequiv (aggregate_split A).
+have -> : Pr[T.MS.AggUF(Schnorr,SplitOracle,A).main() @ &m : res] =
+  Pr[S.JointRun(S.ProductAgg(LiftAggregate(A))).main() @ &m : res]
+  by byequiv (aggregate_product A).
+exact (S.schnorr_agg_uf_product_signed (LiftAggregate(A)) ge0_qchal A_qchal
+  ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+
 lemma schnorr_stms_aggregate_bound &m :
   Pr[T.MS.AggUF(Schnorr,T.FO,A).main() @ &m : res]
   <= (S.qchal + 1 + S.qsign * (S.qchal + S.qsign))%r / S.G.order%r
@@ -469,6 +487,24 @@ declare axiom A_ll
   (Go <: S.MS.GOracles {-A, -WithLottery, -S.WithAux}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless S.PredWithAux(LiftPrediction(A),O,Go).run.
+
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_stms_prediction_bound_signed &m :
+  Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res]
+  <= (S.qsign_pred * (S.qchal + S.qsign_pred))%r / S.G.order%r
+    + S.qgen_pred%r * ((Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res]
+                    - Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(A)))).main() @ &m : res])
+                  + 3%r / S.G.order%r).
+proof.
+have -> : Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res] =
+  Pr[T.MS.ProjPred(Schnorr,SplitOracle,A).main() @ &m : res]
+  by byequiv (prediction_split A).
+have -> : Pr[T.MS.ProjPred(Schnorr,SplitOracle,A).main() @ &m : res] =
+  Pr[S.JointRun(S.ProductPred(LiftPrediction(A))).main() @ &m : res]
+  by byequiv (prediction_product A).
+exact (S.schnorr_proj_pred_product_signed (LiftPrediction(A)) ge0_qchal A_qchal
+  ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
 
 lemma schnorr_stms_prediction_bound &m :
   Pr[T.MS.ProjPred(Schnorr,T.FO,A).main() @ &m : res]

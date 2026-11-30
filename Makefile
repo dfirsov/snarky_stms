@@ -2,11 +2,12 @@ EC ?= easycrypt
 DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
         deps/rewinding/Reflect.ec deps/rewinding/SquareConvex.ec \
         deps/rewinding/FiniteApproximation.ec deps/rewinding/JensensInf.ec \
-        deps/rewinding/RewWithInit.ec proof/FixMath.ec
-SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
+        deps/rewinding/RewWithInit.ec proof/FixMath.ec proof/DDHGapAveraging.ec
+SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
        proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
+       proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca \
        proof/HashRandRO.eca proof/LotteryCount.ec proof/LotteryRO.eca \
        proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
@@ -19,7 +20,7 @@ SRC := proof/MultiSig.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/STMSMachineSigningFixed.eca proof/STMSMachineForgeStep.eca \
        proof/STMSMachineFinalize.eca \
        proof/SchnorrMS.eca proof/SchnorrROM.eca \
-       proof/SchnorrCanon.eca \
+       proof/SchnorrCanon.eca proof/SchnorrPaperGames.eca \
        proof/SchnorrOracle.eca proof/SchnorrProduct.eca \
        proof/SchnorrSTMS.eca proof/SchnorrSTMSGames.eca proof/SchnorrSTMSTermination.eca \
        proof/SchnorrSTMSVerify.eca proof/SchnorrSTMSCompose.eca \

@@ -5,9 +5,9 @@
    including other component oracles, but may access these Schnorr oracles
    only through their public get procedure. *)
 require import AllCore List FSet FMap Distr.
-require PROM FinType SchnorrCanon.
+require PROM FinType SchnorrPaperGames.
 
-clone include SchnorrCanon.
+clone include SchnorrPaperGames.
 import G GP FD GP.ZModE.
 
 clone FinType.FinType as InputFin with type t = in_t.
@@ -251,6 +251,17 @@ declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless A(O, Go).run.
 
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_agg_uf_fixed_signed &m :
+  Pr[MS.AggUF(Schnorr, Fixed, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * ((Pr[DDH1(B(CA(A))).main() @ &m : res] - Pr[DDH0(B(CA(A))).main() @ &m : res])
+                 + (qchal + 2)%r / order%r).
+proof.
+rewrite (schnorr_agg_eager_lazy A &m).
+exact: (schnorr_agg_uf_signed A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
+
 lemma schnorr_agg_uf_fixed &m :
   Pr[MS.AggUF(Schnorr, Fixed, A).main() @ &m : res]
   <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
@@ -285,6 +296,17 @@ declare axiom A_qgen (P <: POr {-A, -CntG}) :
 declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless A(O, Go).run.
+
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_proj_pred_fixed_signed &m :
+  Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * ((Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res])
+                 + 3%r / order%r).
+proof.
+rewrite (schnorr_pred_eager_lazy A &m).
+exact: (schnorr_proj_pred_signed A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m).
+qed.
 
 lemma schnorr_proj_pred_fixed &m :
   Pr[MS.ProjPred(Schnorr, Fixed, A).main() @ &m : res]

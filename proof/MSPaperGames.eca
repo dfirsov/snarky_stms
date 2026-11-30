@@ -1,0 +1,588 @@
+(* Abort-on-failed-check transfers for the existing MS security games.
+   The paper SIGN check is evaluated independently on the game side. *)
+require import AllCore List FSet FMap Distr.
+require MultiSig.
+clone MultiSig as MS.
+import MS.
+
+module Stop = { var failed : bool }.
+module Abort = { var failed : bool }.
+module StopRO (RO : Oracle) = {
+  proc get(x : in_t) : out_t = {
+    var r; r <- witness;
+    if (!Stop.failed) { r <@ RO.get(x); }
+    return r;
+  }
+}.
+module PaperRO (RO : Oracle) = {
+  proc get(x : in_t) : out_t = {
+    var r; r <- witness;
+    if (!Abort.failed) { r <@ RO.get(x); }
+    return r;
+  }
+}.
+module StopO (O : GOracles) = {
+  proc gen(i : int) : pk = {
+    var r; r <- witness;
+    if (!Stop.failed) { r <@ O.gen(i); }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r; r <- None;
+    if (!Stop.failed) { r <@ O.corrupt(i); }
+    return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (!Stop.failed) {
+      r <@ O.sign(i,m);
+      if (r=None) { Stop.failed <- true; }
+    }
+    return r;
+  }
+}.
+module PaperO (S : Scheme) (RO : Oracle) = {
+  proc gen(i : int) : pk = {
+    var r; r <- witness;
+    if (!Abort.failed) { r <@ MSO(S,RO).gen(i); }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r; r <- None;
+    if (!Abort.failed) { r <@ MSO(S,RO).corrupt(i); }
+    return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (!Abort.failed) {
+      if (i \in MSO.hon /\ msp MSO.pp m) { r <@ MSO(S,RO).sign(i,m); }
+      else { Abort.failed <- true; }
+    }
+    return r;
+  }
+}.
+
+section OracleTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+lemma sign_eq :
+ equiv [StopO(MSO(S,RO)).sign ~ PaperO(S,RO).sign :
+ ={arg,glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}
+ ==> ={res,glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}].
+proof.
+proc; sp; if => //.
+if{2}.
++ inline MSO(S,RO).sign; sp; if; first by auto => /> /#.
+  wp; call (: ={glob RO}); first by sim.
+  by auto => /> /#.
+  by auto => /> /#.
+inline MSO(S,RO).sign; sp; rcondf{1} 1; first by auto => /> /#.
+by auto => /> /#.
+qed.
+
+end section OracleTransfer.
+
+module AggUFFinish (S : Scheme) (RO : Oracle) = {
+  proc run(m : msg, vks : pk list, t : asig) : bool = {
+    var avk,b;
+    b <- false;
+    if (msp MSO.pp m /\ 1 <= size vks /\
+        (exists i, i \in MSO.hon /\ ! (i \in signed_on MSO.sgnd m) /\
+                   MSO.vk.[i] <> None /\ (oget MSO.vk.[i]) \in vks)) {
+      avk <@ S(RO).akey(MSO.pp, vks);
+      if (avk <> None) {
+        b <@ S(RO).aver(MSO.pp, oget avk, m, t);
+      }
+    }
+    return b;
+  }
+}.
+module AggUFAdapter (A : Adv_AggUF) (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : msg * pk list * asig = {
+    var r; Stop.failed <- false;
+    r <@ A(StopRO(RO),StopO(O)).run(pp);
+    return r;
+  }
+}.
+module AggUFContinue (S : Scheme) (RO : Oracle_i) (A : Adv_AggUF) = {
+  proc main() : bool = {
+    var r,b;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(RO,MSO(S,RO)).run(MSO.pp);
+    b <@ AggUFFinish(S,RO).run(r);
+    return b;
+  }
+}.
+module PaperAggUF (S : Scheme) (RO : Oracle_i) (A : Adv_AggUF) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(PaperRO(RO),PaperO(S,RO)).run(MSO.pp);
+    if (!Abort.failed) { b <@ AggUFFinish(S,RO).run(r); }
+    return b;
+  }
+}.
+section AggUFTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+declare module A <: Adv_AggUF {-RO,-S,-MSO,-Stop,-Abort}.
+
+lemma agguf_split (B <: Adv_AggUF {-S,-RO,-MSO}) :
+ equiv [AggUF(S,RO,B).main ~ AggUFContinue(S,RO,B).main :
+ ={glob S,glob RO,glob B} ==> ={res}].
+proof.
+proc; inline AggUFFinish(S,RO).run.
+seq 4 3 : ((m,vks,t){1}=r{2} /\ !b{1} /\ ={glob S,glob RO,glob MSO}).
++ call (: ={glob S,glob RO,glob MSO}); try by sim.
+  call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+sim; auto => /> /#.
+qed.
+
+lemma agguf_finish_ll : islossless S(RO).akey => islossless S(RO).aver =>
+ islossless AggUFFinish(S,RO).run.
+proof. move=> h0 h1; proc; islossless; assumption. qed.
+
+lemma agguf_game : islossless S(RO).akey => islossless S(RO).aver =>
+ equiv [AggUFContinue(S,RO,AggUFAdapter(A)).main ~ PaperAggUF(S,RO,A).main :
+ ={glob S,glob RO,glob A} ==> res{2} => res{1}].
+proof.
+move=> h0 h1; proc.
+seq 3 5 : (={glob S,glob RO,glob MSO,r} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2}).
++ inline AggUFAdapter(A,RO,MSO(S,RO)).run.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq RO S) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob MSO}).
+    by auto => /> /#.
+  wp; call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+if{2}.
++ call (: ={glob S,glob RO,glob MSO}); first by sim.
+  by auto => /> /#.
+call{1} (agguf_finish_ll h0 h1); by auto => /> /#.
+qed.
+
+lemma paper_agguf &m : islossless S(RO).akey => islossless S(RO).aver =>
+ Pr[PaperAggUF(S,RO,A).main() @ &m : res]
+ <= Pr[AggUF(S,RO,AggUFAdapter(A)).main() @ &m : res].
+proof.
+move=> h0 h1.
+have he : Pr[AggUF(S,RO,AggUFAdapter(A)).main() @ &m : res]
+ = Pr[AggUFContinue(S,RO,AggUFAdapter(A)).main() @ &m : res]
+ by byequiv (agguf_split (AggUFAdapter(A))).
+rewrite he.
+byequiv (: ={glob S,glob RO,glob A} ==> res{1} => res{2}) => //.
+symmetry; conseq (agguf_game h0 h1) => /> /#.
+qed.
+end section AggUFTransfer.
+
+module ProjPredFinish (S : Scheme) (RO : Oracle) = {
+  proc run(i : int, m : msg, sf : proj) : bool = {
+    var s,b;
+    b <- false;
+    if (i \in MSO.hon /\ msp MSO.pp m /\ ! (i \in signed_on MSO.sgnd m)) {
+      s <@ S(RO).sig(MSO.pp, oget MSO.sk.[i], m);
+      b <- proj MSO.pp s = Some sf;
+    }
+    return b;
+  }
+}.
+module ProjPredAdapter (A : Adv_HMP) (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg * proj = {
+    var r; Stop.failed <- false;
+    r <@ A(StopRO(RO),StopO(O)).run(pp);
+    return r;
+  }
+}.
+module ProjPredContinue (S : Scheme) (RO : Oracle_i) (A : Adv_HMP) = {
+  proc main() : bool = {
+    var r,b;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(RO,MSO(S,RO)).run(MSO.pp);
+    b <@ ProjPredFinish(S,RO).run(r);
+    return b;
+  }
+}.
+module PaperProjPred (S : Scheme) (RO : Oracle_i) (A : Adv_HMP) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(PaperRO(RO),PaperO(S,RO)).run(MSO.pp);
+    if (!Abort.failed) { b <@ ProjPredFinish(S,RO).run(r); }
+    return b;
+  }
+}.
+section ProjPredTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+declare module A <: Adv_HMP {-RO,-S,-MSO,-Stop,-Abort}.
+
+lemma projpred_split (B <: Adv_HMP {-S,-RO,-MSO}) :
+ equiv [ProjPred(S,RO,B).main ~ ProjPredContinue(S,RO,B).main :
+ ={glob S,glob RO,glob B} ==> ={res}].
+proof.
+proc; inline ProjPredFinish(S,RO).run.
+seq 4 3 : ((i,m,sf){1}=r{2} /\ !b{1} /\ ={glob S,glob RO,glob MSO}).
++ call (: ={glob S,glob RO,glob MSO}); try by sim.
+  call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+sim; auto => /> /#.
+qed.
+
+lemma projpred_finish_ll : islossless S(RO).sig =>
+ islossless ProjPredFinish(S,RO).run.
+proof. move=> h0; proc; islossless; assumption. qed.
+
+lemma projpred_game : islossless S(RO).sig =>
+ equiv [ProjPredContinue(S,RO,ProjPredAdapter(A)).main ~ PaperProjPred(S,RO,A).main :
+ ={glob S,glob RO,glob A} ==> res{2} => res{1}].
+proof.
+move=> h0; proc.
+seq 3 5 : (={glob S,glob RO,glob MSO,r} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2}).
++ inline ProjPredAdapter(A,RO,MSO(S,RO)).run.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq RO S) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob MSO}).
+    by auto => /> /#.
+  wp; call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+if{2}.
++ call (: ={glob S,glob RO,glob MSO}); first by sim.
+  by auto => /> /#.
+call{1} (projpred_finish_ll h0); by auto => /> /#.
+qed.
+
+lemma paper_projpred &m : islossless S(RO).sig =>
+ Pr[PaperProjPred(S,RO,A).main() @ &m : res]
+ <= Pr[ProjPred(S,RO,ProjPredAdapter(A)).main() @ &m : res].
+proof.
+move=> h0.
+have he : Pr[ProjPred(S,RO,ProjPredAdapter(A)).main() @ &m : res]
+ = Pr[ProjPredContinue(S,RO,ProjPredAdapter(A)).main() @ &m : res]
+ by byequiv (projpred_split (ProjPredAdapter(A))).
+rewrite he.
+byequiv (: ={glob S,glob RO,glob A} ==> res{1} => res{2}) => //.
+symmetry; conseq (projpred_game h0) => /> /#.
+qed.
+end section ProjPredTransfer.
+
+module IndvUFFinish (S : Scheme) (RO : Oracle) = {
+  proc run(i : int, m : msg, s : sig) : bool = {
+    var b;
+    b <- false;
+    if (i \in MSO.hon /\ msp MSO.pp m /\ ! (i \in signed_on MSO.sgnd m)) {
+      b <@ S(RO).ver(MSO.pp, oget MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+module IndvUFAdapter (A : Adv_HMS) (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg * sig = {
+    var r; Stop.failed <- false;
+    r <@ A(StopRO(RO),StopO(O)).run(pp);
+    return r;
+  }
+}.
+module IndvUFContinue (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(RO,MSO(S,RO)).run(MSO.pp);
+    b <@ IndvUFFinish(S,RO).run(r);
+    return b;
+  }
+}.
+module PaperIndvUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(PaperRO(RO),PaperO(S,RO)).run(MSO.pp);
+    if (!Abort.failed) { b <@ IndvUFFinish(S,RO).run(r); }
+    return b;
+  }
+}.
+section IndvUFTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+declare module A <: Adv_HMS {-RO,-S,-MSO,-Stop,-Abort}.
+
+lemma indvuf_split (B <: Adv_HMS {-S,-RO,-MSO}) :
+ equiv [IndvUF(S,RO,B).main ~ IndvUFContinue(S,RO,B).main :
+ ={glob S,glob RO,glob B} ==> ={res}].
+proof.
+proc; inline IndvUFFinish(S,RO).run.
+seq 4 3 : ((i,m,s){1}=r{2} /\ !b{1} /\ ={glob S,glob RO,glob MSO}).
++ call (: ={glob S,glob RO,glob MSO}); try by sim.
+  call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+sim; auto => /> /#.
+qed.
+
+lemma indvuf_finish_ll : islossless S(RO).ver =>
+ islossless IndvUFFinish(S,RO).run.
+proof. move=> h0; proc; islossless; assumption. qed.
+
+lemma indvuf_game : islossless S(RO).ver =>
+ equiv [IndvUFContinue(S,RO,IndvUFAdapter(A)).main ~ PaperIndvUF(S,RO,A).main :
+ ={glob S,glob RO,glob A} ==> res{2} => res{1}].
+proof.
+move=> h0; proc.
+seq 3 5 : (={glob S,glob RO,glob MSO,r} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2}).
++ inline IndvUFAdapter(A,RO,MSO(S,RO)).run.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq RO S) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob MSO}).
+    by auto => /> /#.
+  wp; call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+if{2}.
++ call (: ={glob S,glob RO,glob MSO}); first by sim.
+  by auto => /> /#.
+call{1} (indvuf_finish_ll h0); by auto => /> /#.
+qed.
+
+lemma paper_indvuf &m : islossless S(RO).ver =>
+ Pr[PaperIndvUF(S,RO,A).main() @ &m : res]
+ <= Pr[IndvUF(S,RO,IndvUFAdapter(A)).main() @ &m : res].
+proof.
+move=> h0.
+have he : Pr[IndvUF(S,RO,IndvUFAdapter(A)).main() @ &m : res]
+ = Pr[IndvUFContinue(S,RO,IndvUFAdapter(A)).main() @ &m : res]
+ by byequiv (indvuf_split (IndvUFAdapter(A))).
+rewrite he.
+byequiv (: ={glob S,glob RO,glob A} ==> res{1} => res{2}) => //.
+symmetry; conseq (indvuf_game h0) => /> /#.
+qed.
+end section IndvUFTransfer.
+
+module ProjUFFinish (S : Scheme) (RO : Oracle) = {
+  proc run(i : int, m : msg, s : sig) : bool = {
+    var sf,b;
+    b <- false;
+    sf <- proj MSO.pp s;
+    if (i \in MSO.hon /\ msp MSO.pp m /\
+        all (fun s' => proj MSO.pp s' <> sf) (odflt [] MSO.sigs.[(i, m)])) {
+      b <@ S(RO).ver(MSO.pp, oget MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+module ProjUFAdapter (A : Adv_HMS) (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : int * msg * sig = {
+    var r; Stop.failed <- false;
+    r <@ A(StopRO(RO),StopO(O)).run(pp);
+    return r;
+  }
+}.
+module ProjUFContinue (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(RO,MSO(S,RO)).run(MSO.pp);
+    b <@ ProjUFFinish(S,RO).run(r);
+    return b;
+  }
+}.
+module PaperProjUF (S : Scheme) (RO : Oracle_i) (A : Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(PaperRO(RO),PaperO(S,RO)).run(MSO.pp);
+    if (!Abort.failed) { b <@ ProjUFFinish(S,RO).run(r); }
+    return b;
+  }
+}.
+section ProjUFTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+declare module A <: Adv_HMS {-RO,-S,-MSO,-Stop,-Abort}.
+
+lemma projuf_split (B <: Adv_HMS {-S,-RO,-MSO}) :
+ equiv [ProjUF(S,RO,B).main ~ ProjUFContinue(S,RO,B).main :
+ ={glob S,glob RO,glob B} ==> ={res}].
+proof.
+proc; inline ProjUFFinish(S,RO).run.
+seq 4 3 : ((i,m,s){1}=r{2} /\ !b{1} /\ ={glob S,glob RO,glob MSO}).
++ call (: ={glob S,glob RO,glob MSO}); try by sim.
+  call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+sim; auto => /> /#.
+qed.
+
+lemma projuf_finish_ll : islossless S(RO).ver =>
+ islossless ProjUFFinish(S,RO).run.
+proof. move=> h0; proc; islossless; assumption. qed.
+
+lemma projuf_game : islossless S(RO).ver =>
+ equiv [ProjUFContinue(S,RO,ProjUFAdapter(A)).main ~ PaperProjUF(S,RO,A).main :
+ ={glob S,glob RO,glob A} ==> res{2} => res{1}].
+proof.
+move=> h0; proc.
+seq 3 5 : (={glob S,glob RO,glob MSO,r} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2}).
++ inline ProjUFAdapter(A,RO,MSO(S,RO)).run.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq RO S) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob MSO}).
+    by auto => /> /#.
+  wp; call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+if{2}.
++ call (: ={glob S,glob RO,glob MSO}); first by sim.
+  by auto => /> /#.
+call{1} (projuf_finish_ll h0); by auto => /> /#.
+qed.
+
+lemma paper_projuf &m : islossless S(RO).ver =>
+ Pr[PaperProjUF(S,RO,A).main() @ &m : res]
+ <= Pr[ProjUF(S,RO,ProjUFAdapter(A)).main() @ &m : res].
+proof.
+move=> h0.
+have he : Pr[ProjUF(S,RO,ProjUFAdapter(A)).main() @ &m : res]
+ = Pr[ProjUFContinue(S,RO,ProjUFAdapter(A)).main() @ &m : res]
+ by byequiv (projuf_split (ProjUFAdapter(A))).
+rewrite he.
+byequiv (: ={glob S,glob RO,glob A} ==> res{1} => res{2}) => //.
+symmetry; conseq (projuf_game h0) => /> /#.
+qed.
+end section ProjUFTransfer.
+
+module ProjUniqueFinish (S : Scheme) (RO : Oracle) = {
+  proc run(vk : pk, m : msg, s0 : sig, s1 : sig) : bool = {
+    var b0,b1,b;
+    b <- false;
+    if (msp MSO.pp m) {
+      b0 <@ S(RO).ver(MSO.pp, vk, m, s0);
+      b1 <@ S(RO).ver(MSO.pp, vk, m, s1);
+      b  <- b0 /\ b1 /\ proj MSO.pp s0 <> proj MSO.pp s1;
+    }
+    return b;
+  }
+}.
+module ProjUniqueAdapter (A : Adv_ProjUnique) (RO : Oracle) (O : GOracles) = {
+  proc run(pp : pp) : pk * msg * sig * sig = {
+    var r; Stop.failed <- false;
+    r <@ A(StopRO(RO),StopO(O)).run(pp);
+    return r;
+  }
+}.
+module ProjUniqueContinue (S : Scheme) (RO : Oracle_i) (A : Adv_ProjUnique) = {
+  proc main() : bool = {
+    var r,b;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(RO,MSO(S,RO)).run(MSO.pp);
+    b <@ ProjUniqueFinish(S,RO).run(r);
+    return b;
+  }
+}.
+module PaperProjUnique (S : Scheme) (RO : Oracle_i) (A : Adv_ProjUnique) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false;
+    RO.init(); MSO(S,RO).init();
+    r <@ A(PaperRO(RO),PaperO(S,RO)).run(MSO.pp);
+    if (!Abort.failed) { b <@ ProjUniqueFinish(S,RO).run(r); }
+    return b;
+  }
+}.
+section ProjUniqueTransfer.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort}.
+declare module A <: Adv_ProjUnique {-RO,-S,-MSO,-Stop,-Abort}.
+
+lemma projunique_split (B <: Adv_ProjUnique {-S,-RO,-MSO}) :
+ equiv [ProjUnique(S,RO,B).main ~ ProjUniqueContinue(S,RO,B).main :
+ ={glob S,glob RO,glob B} ==> ={res}].
+proof.
+proc; inline ProjUniqueFinish(S,RO).run.
+seq 4 3 : ((vk,m,s0,s1){1}=r{2} /\ !b{1} /\ ={glob S,glob RO,glob MSO}).
++ call (: ={glob S,glob RO,glob MSO}); try by sim.
+  call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+sim; auto => /> /#.
+qed.
+
+lemma projunique_finish_ll : islossless S(RO).ver =>
+ islossless ProjUniqueFinish(S,RO).run.
+proof. move=> h0; proc; islossless; assumption. qed.
+
+lemma projunique_game : islossless S(RO).ver =>
+ equiv [ProjUniqueContinue(S,RO,ProjUniqueAdapter(A)).main ~ PaperProjUnique(S,RO,A).main :
+ ={glob S,glob RO,glob A} ==> res{2} => res{1}].
+proof.
+move=> h0; proc.
+seq 3 5 : (={glob S,glob RO,glob MSO,r} /\ !b{2} /\ Stop.failed{1}=Abort.failed{2}).
++ inline ProjUniqueAdapter(A,RO,MSO(S,RO)).run.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob RO,glob MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq RO S) => /> /#.
+  - proc; sp; if => //.
+    call (: ={glob S,glob MSO}).
+    by auto => /> /#.
+  wp; call (_: ={glob S,glob RO} ==> ={glob S,glob RO,glob MSO}); first by sim.
+  call (: ={glob S}).
+  by auto => /> /#.
+if{2}.
++ call (: ={glob S,glob RO,glob MSO}); first by sim.
+  by auto => /> /#.
+call{1} (projunique_finish_ll h0); by auto => /> /#.
+qed.
+
+lemma paper_projunique &m : islossless S(RO).ver =>
+ Pr[PaperProjUnique(S,RO,A).main() @ &m : res]
+ <= Pr[ProjUnique(S,RO,ProjUniqueAdapter(A)).main() @ &m : res].
+proof.
+move=> h0.
+have he : Pr[ProjUnique(S,RO,ProjUniqueAdapter(A)).main() @ &m : res]
+ = Pr[ProjUniqueContinue(S,RO,ProjUniqueAdapter(A)).main() @ &m : res]
+ by byequiv (projunique_split (ProjUniqueAdapter(A))).
+rewrite he.
+byequiv (: ={glob S,glob RO,glob A} ==> res{1} => res{2}) => //.
+symmetry; conseq (projunique_game h0) => /> /#.
+qed.
+end section ProjUniqueTransfer.

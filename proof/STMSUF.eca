@@ -187,7 +187,7 @@ rewrite /elig_f => -[#] hpos hver _ _ _.
 have [hlo _] := VC.verify_pos _ _ _ _ _ hver.
 have hsz : size (registry vks ws) = size vks by rewrite size_registry; smt().
 have hsz' := VC.commit_size pvc (registry vks ws); rewrite hc /= in hsz'.
-have [c0 a0 o0 [#] hc0 ho0 hv0] := hpc pvc (registry vks ws) g.`s_pos hpvc hsz' _; 1: smt().
+have [c0 a0 o0 [#] hc0 ho0 hv0] := hpc pvc (registry vks ws) g.`s_pos hpvc hsz' _ (registry_admissible vks ws hv); 1: smt().
 move: hc0; rewrite hc => /= [#] ->> ->>.
 rewrite /bvc_out /reg_commit hv hc /= -/g ho0 /=.
 by rewrite -hp3; smt().

@@ -86,9 +86,69 @@ term replaced by its Schnorr bound. It is weaker only in its constants:
   key oracles of the (iii) proof, reused by (vii), test it.)
 - The capacities below are explicit polynomials that bound the
   reductions' counts, not the reductions' actual counts.
-- Each DDH term is the absolute advantage for the fixed group, not
-  averaged over group descriptions (see `HYPOTHESES.md`, Schnorr
-  section).
+- The original DDH terms are fixed-group advantages. Signed variants and
+  checked averaging arithmetic now support the generated-description
+  argument below, whose uniform-program interpretation remains external.
+
+## Signed DDH gaps and generated group descriptions
+
+The original absolute-advantage theorems remain available with unchanged
+statements. Signed variants now propagate through `SchnorrROM`,
+`SchnorrOracle`, `SchnorrProduct`, `SchnorrSTMSGames`, and the complete
+composition. In particular,
+`SchnorrSTMSFinal.schnorr_end_to_end_vc_ddh_security_signed` replaces each
+absolute DDH advantage by the signed difference `Pr[DDH1] - Pr[DDH0]`
+for the very same reduction. The conventional final theorem is a corollary.
+No nonnegativity premise on either signed gap is added.
+
+Fix a security parameter and let `d` be the lossless distribution of public
+group descriptions. Its support is finite under the paper's description-length
+bound. For a description `g`, write `Delta_A(g)` and `Delta_P(g)` for the
+aggregate and prediction reductions' signed gaps. Use common capacities
+`C,S,S',G,k,L,N` for all descriptions. The paper fixes `q` at this security
+parameter; the distribution of descriptions need not be a point mass.
+Let `b(g)` be the third VC-binding reduction's success probability and let
+`err(g)` collect the PS and other two VC probabilities, the numerical Schnorr
+errors, the canonicity error, and the lottery tail. The signed final theorem
+has the shape
+
+```
+p(g) <= err(g) + sqrt(L*b(g)) + G*Delta_A(g) + N*L*Delta_P(g).
+```
+
+`DDHGapAveraging.composed_gap_average` proves the probability-level lift:
+
+```
+E[p] <= E[err] + sqrt(L*E[b])
+        + G*abs(E[Pr[DDH1_A|g]] - E[Pr[DDH0_A|g]])
+        + N*L*abs(E[Pr[DDH1_P|g]] - E[Pr[DDH0_P|g]]).
+```
+
+The lemma uses finite-support expectation linearity, nonnegative common
+coefficients, and `E[sqrt(L*b)] <= sqrt(L*E[b])` for `0 <= b <= 1`.
+`constant_error_average` gives the corresponding one-gap component result;
+`signed_gap_average` also permits errors varying with the description.
+Averaging absolute gaps first would give the generally larger quantity
+`E[abs(Delta)]`; that invalid substitution is not used.
+
+To interpret this as the paper's generated-group experiment, use the same
+uniform reduction code on the supplied group description in both DDH branches,
+with the same `GrpGen` distribution and the paper's conditional oracle/setup
+sampling. The law of total probability identifies its branch success
+probabilities with the displayed expectations. No sign-dependent output flip,
+choice of reduction, or advice about the sampled group is permitted. Common
+query capacities must hold conditionally for every supported description.
+If the group order varies across descriptions, retain reciprocal-order errors
+inside the expectation or establish a common lower bound; do not silently
+replace them by one fixed `q`.
+
+**Mechanization boundary:** the signed concrete bounds and the abstract
+expectation/Jensen arithmetic are machine-checked. The assignment of each
+fixed-group theory to its conditional execution of one uniform generated-group
+algorithm is a mathematical interpretation outside EasyCrypt. We have not
+introduced a runtime representation of heterogeneous groups or proved a
+universal PPT representation theorem. The component-interface restrictions
+listed above continue to apply.
 
 ## Derived counts
 
@@ -155,3 +215,44 @@ meaningful there. `git diff --check` passes.
 The build retains the existing OCaml 5.2.1 garbage-collector warning and
 the existing `BrandK.guess` uninitialized-local warning. Neither is a new
 proof failure.
+
+### Signed-gap extension validation
+
+On 2026-11-26, the signed core bounds, oracle adapters, composition and
+averaging arithmetic passed individual checks. The full 117-target regression
+(`make check EC=/home/aneto/.opam/ec/bin/easycrypt`) also passed with exit
+status 0, including the combined consistency model. Existing theorem statements
+are unchanged; no axioms or admitted proofs were added. `git diff --check`
+passes. The earlier 116-target result above refers to the preceding revision.
+
+### Correctness-budget extension validation
+
+On 2026-11-26 the complete 119-target build passed with exit status 0,
+including `STMSCorrBudget.eca` and `STMSCorrAbort.eca`. These add a
+real-experiment budget corollary for generic aggregate correctness and an
+abort-on-failed-check adapter; they do not change the Schnorr unforgeability
+bound above. See HYPOTHESES.md, "Real-experiment generation budgets", for
+the statements. The following extension closes the signing-domain and
+security-game transfer obligations for the existing formal interfaces.
+
+### Paper-game transfer validation
+
+On 2026-11-26 the complete 122-target build passed with exit status 0.
+`STMSPaperGames.eca` proves the paper SIGN exposure transfer, correctness
+and AVK-correctness equalities, UF containment with the paper's final
+message-domain check, and UnGrind abort normalization. It also composes the
+correctness transfer with the existing budget normalization and proves
+forwarded GEN/CORRUPT/SIGN call inequalities.
+
+`MSPaperGames.eca` supplies the abort transfers for the five existing MS
+computational security games. `SchnorrPaperGames.eca` supplies the
+canonicity-game transfer. The transfer theories are included through
+`SchnorrMS`, `SchnorrOracle`, and `HashRandRO`, preserving the MS/STMS game
+state identities used in the existing final composition. These bridges
+leave the numerical security
+bounds and cryptographic hypotheses unchanged. They do not enlarge the
+bounded-machine Schnorr theorem to arbitrary EasyCrypt modules, mechanize
+PPT representation, or add a Schnorr correctness theorem. See
+HYPOTHESES.md, "Paper-game transfers", for the exact statements and
+termination premises. The paper comparison remains against local revision
+`1b9e455`; no paper source was changed for this extension.

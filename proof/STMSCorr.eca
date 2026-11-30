@@ -31,7 +31,7 @@ op passc (nn ww : int) (ws : int list) (pvc : vc_pp) (vks : vk option list)
 (* A VC correctness failure for the vector y at position i, as counted  *)
 (* by the VC correctness finalizer.                                     *)
 op vc_fail (pvc : vc_pp) (y : entry list) (i : int) =
-  1 <= size y <= nmax /\ 1 <= i <= size y /\
+  1 <= size y <= nmax /\ 1 <= i <= size y /\ all registry_entry_ok y /\
   let c = VC.commit pvc y in
   c = None \/
   let p = VC.vopen pvc (oget c).`1 (oget c).`2 i in
@@ -261,7 +261,7 @@ proof.
 rewrite /reg_commit; case: (valid_stakes vks ws) => // hv hc hi.
 have hsz : size (registry vks ws) = size vks by rewrite size_registry; smt().
 have := VC.commit_size pvc (registry vks ws); rewrite hc /= => hs.
-by rewrite /vc_fail hc /= hsz; smt().
+by rewrite /vc_fail (registry_admissible vks ws hv) hc /= hsz; smt().
 qed.
 
 lemma rw_step (rw : (vk * share option) list) (C : int -> bool)

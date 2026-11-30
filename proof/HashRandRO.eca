@@ -25,7 +25,7 @@ require import AllCore List FSet FMap Distr DBool DInterval DProd DMap FinType.
 require import StdOrder StdBigop.
 import RealOrder.
 require PROM.
-require STMSCorr.
+require STMSPaperGames.
 
 (* -------------------------------------------------------------------- *)
 (* The split oracle                                                     *)
@@ -120,7 +120,8 @@ apply dmap_ll; apply dprod_ll; split; 2: exact dO_ll.
 by apply HFE.MUniFinFun.dfun_ll => x; rewrite /dHout; apply dinter_ll; smt(M_ge2).
 qed.
 
-clone include STMSCorr with
+(* Reuse the same construction/game state for the paper transfers. *)
+clone include STMSPaperGames with
   type in_t  <- rin,
   type out_t <- rout,
   op   M     <- M,
@@ -272,6 +273,7 @@ module BV = {
   var q     : ms_msg fset
   var jj    : int fset
   var mstar : ms_msg option
+  var encodable : bool  (* set once, together with mstar *)
   var fl    : bool
   var hm    : (hin, int) fmap
   var log   : hin list
@@ -331,10 +333,11 @@ module BR (O : MS.GOracles) : REOracles = {
             BV.fl <- true;
           } else {
             BV.mstar <- Some m;
+            BV.encodable <- encp BV.pms m;
           }
         }
         if (! BV.fl) {
-          if (BV.mstar = Some m /\ encp BV.pms m) {
+          if (BV.mstar = Some m /\ BV.encodable) {
             BV.jj <- BV.jj `|` fset1 j;
             v <$ [0 .. M - 1];
             r <- Some v;
@@ -352,7 +355,7 @@ module BR (O : MS.GOracles) : REOracles = {
 
 module B (H : LH.Scheme) (A : Adv_RandExt) (RO : MS.Oracle) (O : MS.GOracles) = {
   proc run(pp : ms_pp) : int * ms_msg * sproj = {
-    var b', a, kl, ok;
+    var b', a, kl, decoded, ok;
 
     BV.pms   <- pp;
     BV.vk    <@ O.gen(h0);
@@ -360,6 +363,7 @@ module B (H : LH.Scheme) (A : Adv_RandExt) (RO : MS.Oracle) (O : MS.GOracles) = 
     BV.q     <- fset0;
     BV.jj    <- fset0;
     BV.mstar <- None;
+    BV.encodable <- false;
     BV.fl    <- false;
     BV.hm    <- empty;
     BV.log   <- [];
@@ -367,12 +371,13 @@ module B (H : LH.Scheme) (A : Adv_RandExt) (RO : MS.Oracle) (O : MS.GOracles) = 
     BV.k <$ [0 .. max 0 (size BV.log - 1)];
     a  <- nth witness BV.log BV.k;
     kl <- hpar a;
-    ok <- BV.mstar <> None /\ encp BV.pms (oget BV.mstar) /\ BV.log <> []
-          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ dec (oget kl).`2 <> None;
+    decoded <- dec (oget kl).`2;
+    ok <- BV.mstar <> None /\ BV.encodable /\ BV.log <> []
+          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ decoded <> None;
     (* Bottom (no target, no recorded query, failed parse or decoding) is *)
     (* the handle h0 + 1, which B never generates: the finalizer rejects. *)
     return (if ok then h0 else h0 + 1, odflt witness BV.mstar,
-            odflt witness (dec (oget kl).`2));
+            odflt witness decoded);
   }
 }.
 
@@ -382,7 +387,7 @@ module B (H : LH.Scheme) (A : Adv_RandExt) (RO : MS.Oracle) (O : MS.GOracles) = 
 module BA (MSc : MS.Scheme) (H : LH.Scheme) (A : Adv_RandExtA) (RO : MS.Oracle)
           (O : MS.GOracles) = {
   proc run(pp : ms_pp) : int * ms_msg * sproj = {
-    var b', a, kl, ok;
+    var b', a, kl, decoded, ok;
 
     BV.pms   <- pp;
     BV.vk    <@ O.gen(h0);
@@ -390,6 +395,7 @@ module BA (MSc : MS.Scheme) (H : LH.Scheme) (A : Adv_RandExtA) (RO : MS.Oracle)
     BV.q     <- fset0;
     BV.jj    <- fset0;
     BV.mstar <- None;
+    BV.encodable <- false;
     BV.fl    <- false;
     BV.hm    <- empty;
     BV.log   <- [];
@@ -397,10 +403,11 @@ module BA (MSc : MS.Scheme) (H : LH.Scheme) (A : Adv_RandExtA) (RO : MS.Oracle)
     BV.k <$ [0 .. max 0 (size BV.log - 1)];
     a  <- nth witness BV.log BV.k;
     kl <- hpar a;
-    ok <- BV.mstar <> None /\ encp BV.pms (oget BV.mstar) /\ BV.log <> []
-          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ dec (oget kl).`2 <> None;
+    decoded <- dec (oget kl).`2;
+    ok <- BV.mstar <> None /\ BV.encodable /\ BV.log <> []
+          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ decoded <> None;
     return (if ok then h0 else h0 + 1, odflt witness BV.mstar,
-            odflt witness (dec (oget kl).`2));
+            odflt witness decoded);
   }
 }.
 
@@ -1978,7 +1985,7 @@ rcondt{2} 13.
 - move=> &1; wp; call (: true); 1: by proc.
   by inline *; auto => />; rewrite in_fset0.
 swap{1} 11 3.
-seq 15 25 : (={glob MSc, glob H, FO.h}
+seq 15 26 : (={glob MSc, glob H, FO.h}
              /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
              /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
              /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
@@ -1988,6 +1995,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
              /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
              /\ (REO.mstar{1} <> None =>
                    ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+             /\ (BV.mstar{2} <> None => BV.encodable{2} = encp BV.pms{2} (oget BV.mstar{2}))
              /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
 - call (: ={glob MSc, glob H, FO.h}
           /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
@@ -1999,6 +2007,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
           /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
           /\ (REO.mstar{1} <> None =>
                 ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+          /\ (BV.mstar{2} <> None => BV.encodable{2} = encp BV.pms{2} (oget BV.mstar{2}))
           /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
   + by proc*; call (: ={FO.h}); [sim | auto => />].
   + by proc; wp; call QH_BH; auto.
@@ -2014,7 +2023,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
     if; 1, 3: by auto.
     rcondt{2} 5; 1: by auto => /> /#.
     wp; call (: ={FO.h}); 1: by sim.
-    auto => /> &1 &2 hsk _ _ hsg hms _ _ _ hne; rewrite hsk /=; split.
+    auto => /> &1 &2 hsk _ _ hsg hms _ _ _ _ hne; rewrite hsk /=; split.
     * move=> x; rewrite /signed_on get_setE in_fsetU in_fset1.
       by case: (x = m{2}) => [-> // | hx /= /hsg ->].
     move=> hn; have [hq ->] := hms hn; rewrite in_fsetU in_fset1 hq /=.
@@ -2031,13 +2040,14 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
                /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
                /\ (REO.mstar{1} <> None =>
                      ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+               /\ (BV.mstar{2} <> None => BV.encodable{2} = encp BV.pms{2} (oget BV.mstar{2}))
                /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
     * if; 1, 3: by auto.
       if; 1: by auto.
       - by auto.
       by auto => />.
     if; 1, 3: by auto.
-    if; 1: by auto.
+    if; 1: by auto => /> /#.
     - by wp; rnd; auto => />.
     by auto => />.
   + by proc*; call QH_BH; auto.
@@ -2048,7 +2058,7 @@ seq 15 25 : (={glob MSc, glob H, FO.h}
   auto => /> h pp _ k _.
   rewrite !get_set_sameE /= in_fsetU in_fset1 /= => x.
   by rewrite /MS.signed_on emptyE /= in_fset0.
-seq 2 5 : (={FO.h} /\ REO.pms{1} = MS.MSO.pp{2} /\ REO.pms{1} = BV.pms{2}
+seq 2 6 : (={FO.h} /\ REO.pms{1} = MS.MSO.pp{2} /\ REO.pms{1} = BV.pms{2}
            /\ REO.hk{1} = BV.hk{2}
            /\ REO.vk{1} = BV.vk{2} /\ REO.q{1} = BV.q{2} /\ REO.mstar{1} = BV.mstar{2}
            /\ Glog.log{1} = BV.log{2}
@@ -2061,12 +2071,12 @@ seq 2 5 : (={FO.h} /\ REO.pms{1} = MS.MSO.pp{2} /\ REO.pms{1} = BV.pms{2}
            /\ sf{2} = odflt witness (dec (oget (hpar (nth witness BV.log{2} BV.k{2}))).`2)
            /\ (hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1}
                   G3.k{1} => i{2} = h0)).
-- wp; rnd; wp; skip => /> &1 &2 _ _ _ _ hms hkp k _ hns he hl hy.
+- wp; rnd; wp; skip => /> &1 &2 _ _ _ _ hms hcache hkp k _ hns he hl hy.
   have [_ hm] := hms hns.
   have hh' : hit FO.h{2} (Some (oget BV.mstar{2})) MS.MSO.pp{2} BV.hk{2} BV.vk{2} REO.sk{1}
                BV.log{2} k by rewrite /hit /= he hl hy.
   have [h1 [h2 [h3 h4]]] := hit_sf _ _ _ _ _ _ _ _ hkp hm hh'.
-  by rewrite h1 h2 h4 h3.
+  by rewrite (hcache hns) he h1 h2 h4 h3.
 case (hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1} G3.k{1}).
 - rcondt{2} 1.
   + move=> &1; skip => /> &hr hsk hon hsg hms hkp hi hns he hl hy.

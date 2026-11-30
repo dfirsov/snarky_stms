@@ -19,6 +19,7 @@ require import AllCore List Distr.
 
 type pp.        (* public parameters (records Nmax)                     *)
 type entry.     (* entry domain Y                                       *)
+op entry_ok : entry -> bool. (* membership in the declared entry domain *)
 type com.       (* commitments                                          *)
 type aux.       (* auxiliary opening information                        *)
 type opening.   (* openings p_I                                         *)
@@ -59,7 +60,7 @@ module Corr (A : Adv_Corr) = {
     b  <- false;
     pp <$ dsetup;
     (y, i) <@ A.find(pp);
-    if (1 <= size y <= nmax /\ 1 <= i <= size y) {
+    if (1 <= size y <= nmax /\ 1 <= i <= size y /\ all entry_ok y) {
       c <- commit pp y;
       b <- true;
       if (c <> None) {
@@ -75,7 +76,7 @@ module Corr (A : Adv_Corr) = {
 
 (* Perfect correctness, as a property of the operators.                 *)
 pred perfectly_correct =
-  forall pp y i, pp \in dsetup => 1 <= size y <= nmax => 1 <= i <= size y =>
+  forall pp y i, pp \in dsetup => 1 <= size y <= nmax => 1 <= i <= size y => all entry_ok y =>
     exists c a p, commit pp y = Some (c, a) /\ vopen pp c a i = Some p /\
                   verify pp c i (nth witness y (i - 1)) p.
 
@@ -88,8 +89,8 @@ move=> hpc; byphoare (: true ==> res) => //; hoare; proc.
 seq 3 : (pp \in dsetup /\ !b).
 - by call (: true); rnd; auto.
 if; last by auto.
-auto => &h /> hpp _ hs1 hs2 hi1 hi2.
-have [c a p [#] ec eo ev] := hpc pp{h} y{h} i{h} hpp _ _; 1,2: by done.
+auto => &h /> hpp _ hs1 hs2 hi1 hi2 hy.
+have [c a p [#] ec eo ev] := hpc pp{h} y{h} i{h} hpp _ _ hy; 1,2: by done.
 by rewrite ec /= eo /= ev.
 qed.
 

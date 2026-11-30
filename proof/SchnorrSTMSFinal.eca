@@ -1,5 +1,5 @@
 (* Final Schnorr STMS composition into PS extraction, VC binding and DDH. *)
-require import AllCore List FSet FMap Distr RealExp.
+require import AllCore List FSet FMap Distr RealExp StdOrder.
 require SchnorrSTMSBinding.
 clone include SchnorrSTMSBinding.
 section FinalSecurity.
@@ -22,6 +22,39 @@ declare axiom setup_plus_sim :
   ={arg,T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash} ==>
   res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Schnorr,glob Hash}].
 
+(* Signed gap: average over public group descriptions before taking abs. *)
+lemma schnorr_end_to_end_vc_ddh_security_signed &m :
+ T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct => schnorr_count_parameters =>
+ 7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.STMS.UF(T.STMSc(Schnorr,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Schnorr,Hash),T.MachinePS,T.Extractor,T.FO,
+      T.BPS(Schnorr,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Schnorr,Hash,T.MachinePS,T.FO,
+      T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Schnorr,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + schnorr_aggregate_error
+     ((Pr[S.DDH1(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]
+      -Pr[S.DDH0(S.B(S.CA(S.AggWithAux(LiftAggregate(SchnorrAggregate))))).main() @ &m : res]))
+  + sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res])
+  + (S.qchal+S.kout)%r/S.G.order%r
+  + (T.nN*T.qlot)%r * schnorr_prediction_error
+     ((Pr[S.DDH1(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]
+      -Pr[S.DDH0(S.BP(S.PredWithAux(LiftPrediction(SchnorrPrediction)))).main() @ &m : res]))
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hwm hpc hp hq hn.
+have hmain := schnorr_end_to_end_security_signed keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap lottery_encoding topic_domain lottery_distribution setup_plus_sim &m hpc hp hq hn.
+have havk := T.stms_modular_security_iv T.FO Schnorr Hash T.MachinePS
+ (T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary)) &m lottery_distribution hwm hpc.
+have hcom := registry_binding_vc (T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))) &m lottery_distribution hwm hpc.
+have hq0 : 0%r<=T.qlot%r by have := budget_stride_positive cap_nonnegative; smt().
+have hs : sqrt(T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
+ <= sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res]).
++ apply sqrt_mono; smt(mu_bounded).
+smt().
+qed.
+
 lemma schnorr_end_to_end_vc_ddh_security &m :
  T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct => schnorr_count_parameters =>
  7*budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
@@ -42,15 +75,14 @@ lemma schnorr_end_to_end_vc_ddh_security &m :
   + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
 proof.
 move=> hwm hpc hp hq hn.
-have hmain := schnorr_end_to_end_security keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
- cap_nonnegative abudget_cap pbudget_cap xbudget_cap lottery_encoding topic_domain lottery_distribution setup_plus_sim &m hpc hp hq hn.
-have havk := T.stms_modular_security_iv T.FO Schnorr Hash T.MachinePS
- (T.BAvk(Schnorr,Hash,T.MachinePS,T.Adversary)) &m lottery_distribution hwm hpc.
-have hcom := registry_binding_vc (T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))) &m lottery_distribution hwm hpc.
-have hq0 : 0%r<=T.qlot%r by have := budget_stride_positive cap_nonnegative; smt().
-have hs : sqrt(T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
- <= sqrt(T.qlot%r * Pr[T.VC.Binding(RegistryBindingVC(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).main() @ &m : res]).
-+ apply sqrt_mono; smt(mu_bounded).
-smt().
+have h := schnorr_end_to_end_vc_ddh_security_signed &m hwm hpc hp hq hn.
+have hg : 0<=S.qgen by move: hp; rewrite /schnorr_count_parameters; smt().
+have hn0 : 0<=T.nN by smt(T.ge1_nmax).
+have hl0 : 0<=T.qlot by have := budget_stride_positive cap_nonnegative; smt().
+have hw : 0%r<=(T.nN*T.qlot)%r by smt().
+move: h; rewrite /schnorr_aggregate_error /schnorr_prediction_error => h.
+rewrite /schnorr_aggregate_error /schnorr_prediction_error.
+smt(RealOrder.ler_norm).
+
 qed.
 end section FinalSecurity.

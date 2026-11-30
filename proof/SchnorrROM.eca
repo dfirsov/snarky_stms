@@ -2330,10 +2330,10 @@ smt(ge0_mu).
 qed.
 
 (* [thm:schnorr-ms-security] (iii): individual unforgeability under DDH. *)
-lemma schnorr_indv_uf &m :
+lemma schnorr_indv_uf_signed &m :
   Pr[MS.IndvUF(Schnorr, SRO, A).main() @ &m : res]
   <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
-     + qgen%r * (`|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+     + qgen%r * ((Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res])
                  + (qchal + 2)%r / order%r).
 proof.
 have h0 := hop_false &m.
@@ -2344,13 +2344,24 @@ have e3 : Pr[UF3(A).main() @ &m : res] = Pr[DDH1(B(A)).main() @ &m : res].
 have h4 := ddh0_bound &m.
 have hq : 0%r <= qgen%r by smt(ge1_qgen).
 have h5 : Pr[UF3(A).main() @ &m : res]
-          <= `|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+          <= (Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res])
              + (qchal + 2)%r / order%r by smt().
 have h6 := ler_wpmul2l _ hq _ _ h5.
 have -> : (qchal + 1 + qsign * (qchal + qsign))%r / order%r
           = (qchal + 1)%r / order%r + qsign%r * ((qchal + qsign)%r * (1%r / order%r)).
 - by rewrite fromintD fromintM; field; smt(gt0_order).
 smt().
+qed.
+
+(* Conventional absolute-advantage form, derived from the signed bound. *)
+lemma schnorr_indv_uf &m :
+  Pr[MS.IndvUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+have h := schnorr_indv_uf_signed &m.
+smt(ge1_qgen ler_norm).
 qed.
 
 end section IndvUnforgeability.
@@ -2707,6 +2718,20 @@ declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless A(O, Go).run.
 
+lemma schnorr_proj_uf_signed &m :
+  Pr[MS.ProjUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * ((Pr[DDH1(B(A)).main() @ &m : res] - Pr[DDH0(B(A)).main() @ &m : res])
+                 + (qchal + 2)%r / order%r)
+     + (qchal + 2)%r / order%r.
+proof.
+have h0 := schnorr_proj_uf_red A &m.
+have h1 := schnorr_indv_uf_signed A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m.
+have h2 := schnorr_proj_unique (CU(A)) ge0_qchal (cu_qchal A A_qchal) &m.
+smt().
+qed.
+
+(* Conventional absolute-advantage form, derived from the signed bound. *)
 lemma schnorr_proj_uf &m :
   Pr[MS.ProjUF(Schnorr, SRO, A).main() @ &m : res]
   <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
@@ -2714,10 +2739,8 @@ lemma schnorr_proj_uf &m :
                  + (qchal + 2)%r / order%r)
      + (qchal + 2)%r / order%r.
 proof.
-have h0 := schnorr_proj_uf_red A &m.
-have h1 := schnorr_indv_uf A ge0_qchal A_qchal ge0_qsign A_qsign ge1_qgen A_qgen A_ll &m.
-have h2 := schnorr_proj_unique (CU(A)) ge0_qchal (cu_qchal A A_qchal) &m.
-smt().
+have h := schnorr_proj_uf_signed &m.
+smt(ge1_qgen ler_norm).
 qed.
 
 end section ProjUFBound.
@@ -3280,16 +3303,27 @@ declare axiom A_ll (O <: MS.Oracle {-A}) (Go <: MS.GOracles {-A}) :
   islossless O.get => islossless Go.gen => islossless Go.corrupt => islossless Go.sign =>
   islossless A(O, Go).run.
 
+lemma schnorr_agg_uf_signed &m :
+  Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * ((Pr[DDH1(B(CA(A))).main() @ &m : res] - Pr[DDH0(B(CA(A))).main() @ &m : res])
+                 + (qchal + 2)%r / order%r).
+proof.
+have h0 := schnorr_agg_uf_red A &m.
+have h1 := schnorr_indv_uf_signed (CA(A)) ge0_qchal (ca_qchal A A_qchal) ge0_qsign (ca_qsign A A_qsign)
+             ge1_qgen (ca_qgen A A_qgen) (ca_ll A A_ll) &m.
+smt().
+qed.
+
+(* Conventional absolute-advantage form, derived from the signed bound. *)
 lemma schnorr_agg_uf &m :
   Pr[MS.AggUF(Schnorr, SRO, A).main() @ &m : res]
   <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
      + qgen%r * (`|Pr[DDH1(B(CA(A))).main() @ &m : res] - Pr[DDH0(B(CA(A))).main() @ &m : res]|
                  + (qchal + 2)%r / order%r).
 proof.
-have h0 := schnorr_agg_uf_red A &m.
-have h1 := schnorr_indv_uf (CA(A)) ge0_qchal (ca_qchal A A_qchal) ge0_qsign (ca_qsign A A_qsign)
-             ge1_qgen (ca_qgen A A_qgen) (ca_ll A A_ll) &m.
-smt().
+have h := schnorr_agg_uf_signed &m.
+smt(ge1_qgen ler_norm).
 qed.
 
 end section AggUFBound.
@@ -4281,10 +4315,10 @@ hoare; call de_inv; inline *; auto => />; rewrite /einv; smt(mem_empty emptyE).
 qed.
 
 (* [thm:schnorr-ms-security] (vii): projection unpredictability under DDH. *)
-lemma schnorr_proj_pred &m :
+lemma schnorr_proj_pred_signed &m :
   Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
   <= (qsign_pred * (qchal + qsign_pred))%r / order%r
-     + qgen_pred%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+     + qgen_pred%r * ((Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res])
                  + 3%r / order%r).
 proof.
 have h1 := hop_prog &m.
@@ -4310,11 +4344,22 @@ have h7 : 1%r / order%r + 1%r / (order - 1)%r <= 3%r / order%r.
   smt().
 have hq : 0%r <= qgen_pred%r by smt(ge1_qgen).
 have h5 : Pr[PP3(A).main() @ &m : res]
-          <= `|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]| + 3%r / order%r by smt().
+          <= (Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]) + 3%r / order%r by smt().
 have h8 := ler_wpmul2l _ hq _ _ h5.
 have -> : (qsign_pred * (qchal + qsign_pred))%r / order%r = qsign_pred%r * ((qchal + qsign_pred)%r * (1%r / order%r)).
 - by rewrite fromintM; field; smt(gt0_order).
 smt().
+qed.
+
+(* Conventional absolute-advantage form, derived from the signed bound. *)
+lemma schnorr_proj_pred &m :
+  Pr[MS.ProjPred(Schnorr, SRO, A).main() @ &m : res]
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * (`|Pr[DDH1(BP(A)).main() @ &m : res] - Pr[DDH0(BP(A)).main() @ &m : res]|
+                 + 3%r / order%r).
+proof.
+have h := schnorr_proj_pred_signed &m.
+smt(ge1_qgen ler_norm).
 qed.
 
 end section ProjUnpredictability.

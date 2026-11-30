@@ -358,7 +358,115 @@ hash-randomness game RandExt(B_rand) to terminate.
 | Hypothesis | Statement | Why |
 |---|---|---|
 | `A_setw_ll`, `A_find_ll` | A terminates given terminating oracles | PPT; B_rand cannot answer the corruption of the reserved key (it does not know the key), so the coupling of B_rand with the hybrids is up to that event, which in pRHL requires termination of the remaining execution; also needed for termination of RandExt(B_rand) |
-| `A_qgen` | in the find stage, A makes at most `qgen` counted GEN queries, against any oracle and for any value of the counter's bound `CntO.nn` | the bound Q_gen of [eq:stms-modular-aggregate-correctness], which counts only GEN queries that run KGen ([thm:stms-modular-security]). The counter `CntO` counts GEN(i) when `1 <= i <= CntO.nn` and i was not queried before to GEN or CORRUPT. The precondition leaves `CntO.nn` free, so the hypothesis must hold for every registry size, including indices above the real N (where the game's GEN fails), and against every oracle, including ones that never fail. This is stronger than the paper's count, but only mildly: a paper adversary with budget Q_gen can be wrapped so that it stops after Q_gen fresh GEN(i) with `1 <= i <= |w|` (it knows `|w|` from its own SetW output); the wrapper behaves identically in the real game and satisfies `A_qgen`. The counter keeps its own record of the queried positions, so the hypothesis is a property of A's query pattern. The proof shows that the number of generations in the hybrids is at most this count |
+| `A_qgen` | in the find stage, A makes at most `qgen` counted fresh GEN queries against every replacement oracle and every counter bound `CntO.nn` | This is the original, stronger premise used internally by the hybrid proof. `STMSCorrBudget.stms_modular_security_ii_real_budget` now derives it for an explicit wrapper from a budget on the actual correctness experiment; see below. |
+
+### Real-experiment generation budgets (2026-11-26)
+
+`proof/STMSCorrBudget.eca` exports
+`stms_modular_security_ii_real_budget`. It has the original adversary on
+its left-hand side and the original numerical bound. Its explicit AVK and
+hash-randomness reductions use `Normalize(A)`. All component hypotheses
+are the existing correctness hypotheses; their required termination facts
+are derived in `construction_termination`.
+
+The replacement budget premise is
+
+```
+hoare [Experiment(STMSc(MSc,H,P),Observe(A)).main :
+       true ==> Watch.used <= qgen]
+```
+
+This is a bound on the full real experiment (for all initial memories),
+not on arbitrary replacement oracles. `Observe` passively instruments the
+adversary; `observe_game` and `experiment_eq` preserve the correctness
+experiment. `observe_registry` and `observe_fresh_count` establish that the
+counter increments exactly when the real GEN executes KGen: the index is
+in range and has not previously been generated or corrupted. A legitimate
+CORRUPT returning `None` still marks its position. Repeated GEN calls do
+not count again. The existing standing requirement `1 <= qgen` remains.
+
+`Normalize` records the registry size from SetW, filters out-of-range GEN
+and CORRUPT requests, and caps fresh GEN forwarding at `qgen`. Its counters
+are reset at Find. `normalized_qgen` proves the original universal premise
+for every permitted replacement oracle and arbitrary `CntO.nn`.
+`normalized_correctness` proves equality of correctness-failure probabilities
+under the real-experiment budget. `cap_forwards_no_more` proves that the
+wrapper forwards no more GEN, CORRUPT or SIGN calls than requested; it adds
+no random-oracle calls.
+
+`proof/STMSCorrAbort.eca` separately supplies an absorbing failed-check
+game, `AbortingExperiment`, and a public-interface adapter `StopInvalid`.
+`aborting_correctness` proves equality with the continuation-style game
+using that adapter; `aborting_normalized_correctness` composes the adapter
+with the budget wrapper. Failed checks suppress subsequent oracle calls
+and force a losing output. The adapter does not mistake legitimate `None`
+responses to GEN/CORRUPT for failed checks. `stop_forwards_no_more` checks
+the corresponding GEN/CORRUPT/SIGN call inequalities. The adapter's
+termination follows from the existing adversary termination contract.
+
+The formal-check adapter above remains useful independently. The paper's
+SIGN rule and the other game transfers are handled by the following
+extension; no admissible-signing-query convention is required.
+
+### Paper-game transfers
+
+`proof/STMSPaperGames.eca` uses the checked local paper source `1b9e455`.
+Its `PaperO` checks the honest position and matching key, calls all `n`
+signing positions, and records exposure even for out-of-domain messages.
+This is the paper's SIGN rule; the core `STMSO` definition is unchanged.
+
+For the concrete modular construction `STMSc`, `invalid_sign` and
+`invalid_row` prove that a message outside `app_msp` returns only bottom
+shares and leaves component and oracle state unchanged. The public adapter
+simulates this row and tracks the exposure omitted by `STMSO`. It tracks
+GEN/CORRUPT through the public interface, including corrupt-before-generate
+and legitimate `None` responses. `exposure_union` relates the two exposure
+maps throughout execution.
+
+| Result | Checked transfer |
+|---|---|
+| `paper_correctness` | Exact equality of paper AGG-CORR failure probability with formal AGG-CORR against `PaperCorrectnessAdapter(A)`. Removing the extra exposure from the final participant set makes the finalizer's eligible set identical (`exposure_filter`). |
+| `paper_avk_correctness` | Exact equality for AVK-CORR using `PaperAvkCorrAdapter`. |
+| `paper_unforgeability` | Paper UF probability is at most formal UF against `PaperUFAdapter`. The paper's exposure set is larger, stakes are nonnegative, and its final `mdom a m` implies `app_msp m`. |
+| `paper_ungrind` | Exact equality between absorbing failed-check UnGrind and formal UnGrind against `PaperUGAdapter`. |
+| `paper_normalized_correctness` | Composes the correctness transfer with the existing budget normalizer, with a fresh-generation budget on the actual adapted experiment. |
+| `paper_forwards_no_more`, `paper_uf_forwards_no_more` | The public signing adapter forwards no more GEN, CORRUPT, or SIGN requests than the adversary makes. It introduces no RO calls. |
+
+`proof/MSPaperGames.eca` supplies explicit absorbing paper games and
+public-interface adapters for MS aggregate UF, individual UF, projection
+UF, projection prediction, and projection uniqueness. Each paper success
+probability is bounded by the existing continuation-style game against its
+adapter. `proof/SchnorrPaperGames.eca:paper_canonicity` gives an exact
+probability equality for the existing Schnorr canonicity game, with an
+empty final list after failure.
+
+The transfer theories are included in the existing composition chain:
+`SchnorrMS` instantiates `MSPaperGames` over its original `MS.MSO` state,
+`SchnorrOracle` includes `SchnorrPaperGames`, and `HashRandRO` includes
+`STMSPaperGames`. Thus the final Schnorr theory inherits the transfers over
+the same MS/STMS games used by its security proofs, rather than an unrelated
+copy of their registry state.
+
+These are checked game transfers, not new security assumptions or new
+component instantiations. One-sided UF/MS transfers take explicit
+losslessness inputs for their terminal algorithms: STMS `aver`; MS
+`akey`/`aver`, `sig`, or `ver` as applicable. These are the existing
+termination contracts, not new axioms. Correctness budget composition
+likewise uses the existing component and adversary termination contracts;
+`paper_find_ll` and `paper_setw_ll` preserve the adversary contracts.
+
+The transfers cover typed games and the existing construction interfaces.
+They do not mechanize a byte-level parsing model or a representation theorem
+for arbitrary PPT programs in the bounded Schnorr runner. The bounded-runner
+scope, component-interface restrictions, and the paper team's theorem
+corrections remain separate. This adds no Schnorr correctness instantiation.
+
+Validation: on 2026-11-26 the three paper-transfer files passed direct
+checks, and the full 122-target
+`make check EC=/home/aneto/.opam/ec/bin/easycrypt` build exited with status 0.
+The paper-transfer extension adds no axiom declarations or admitted proofs.
+The earlier correctness-budget extension passed its 119-target build.
+Existing theorem statements are unchanged.
 
 ### Coverage tail (lemma `coverage_tail`, `proof/STMSCorr.eca`)
 
@@ -495,17 +603,13 @@ oracle H, queries `OQ b` go to the auxiliary family Omega.
   the run. Both steps need every honest signature to have projection
   `projf`, and need signing not to change the scheme state that later
   reveals use. `projf` is the same operator as in part (ii).
-- `enc_pub`: the paper assumes `enc(vk, m, j, Proj(sigma)) <> bot` for
-  every admissible `m`, so the check `v <> bot` of a challenge never
-  fails, and B does not need the hidden projection to answer it.
-  - The lottery encoding of [app:stms-construction-conventions] takes encoded topics only. For an
-    admissible MS message that is not an encoded topic, the literal
-    hypothesis does not hold.
-  - `enc_pub` generalizes it: the check fails exactly off a public
-    predicate `encp`. The paper's case is `encp = MS.msp`; for the
-    construction, `encp = tmsp` (admissible encoded topics), as in
-    `enc_ok` of part (ii).
-  - B then evaluates the check as `encp`.
+- `enc_pub`: paper revision `908a98e` tests lottery encodability publicly.
+  The STMS instantiation uses the key-independent predicate `encp pms x`.
+  Encoded topics are encodable and other admissible MS messages may still be
+  revealed. The reduction evaluates the test when setting its target, caches
+  the Boolean for subsequent challenges and finalization, and decodes its
+  selected lottery query once. The proof invariant identifies the cached
+  Boolean with `encp` whenever the target is present.
 - `A_ll`: three steps are up-to-bad arguments, which need the adversary to
   terminate:
   - stopping the run when a reveal names the target, or the first
@@ -764,9 +868,19 @@ the family. The DDH terms of (iii)–(v) and (vii) are therefore
 `|Pr[DDH1] - Pr[DDH0]|` for this one group. The paper's GrpGen also
 draws the group description; averaging the EasyCrypt bound over
 descriptions gives the expected absolute difference, which can exceed
-the paper's absolute expected difference. The proofs establish the
-signed difference before taking the absolute value, so this is a matter
-of statement form, not of the argument. `Hash_i.Eval(hk_i, x)` queries the component oracle at
+the paper's absolute expected difference. Signed variants are now exported
+for individual, projection and aggregate
+unforgeability and prediction (`schnorr_*_signed`), and carried through the
+oracle adapters to `schnorr_end_to_end_vc_ddh_security_signed`. Existing
+absolute-advantage statements follow without changing their premises.
+`DDHGapAveraging` checks signed expectation averaging and the square-root
+binding-term inequality for finite-support description distributions. The
+same uniform reductions and common conditional capacities give the paper's
+generated-description interpretation by the law of total probability;
+that interpretation is not a mechanized heterogeneous-group experiment.
+See `COMPOSITION.md`, "Signed DDH gaps and generated group descriptions".
+
+`Hash_i.Eval(hk_i, x)` queries the component oracle at
 `<hk_i, x>`, with the two domains separated (`Q1`, `Q2`).
 
 | Hypothesis | Statement | Why |
@@ -1118,7 +1232,7 @@ setup exit, not run adversary initialization twice.
   as the paper's counts.
 - **VC class.** `commit`, `vopen` and `verify` are operators that query no
   oracle, and `aux` is deterministic. Perfect correctness quantifies over
-  every entry list (there is no entry domain 𝒴). This covers the Merkle
+  lists of admissible entries. In the STMS instance these have a typed optional key and a threshold in [0,M]; `registry_admissible` establishes the premise from valid stakes. The position-binding game accepts unrestricted adversarial entries. This covers the Merkle
   VC over keyed hashing schemes of [thm:merkle-vc-security], but not a VC
   that queries a random oracle or has randomized `aux`. In particular it
   does not cover the Merkle VC with random-oracle hashes of
@@ -1185,7 +1299,7 @@ setup exit, not run adversary initialization twice.
     G0 the discarded evaluation H(y_j) still fixes H at y_j. The formal
     proof makes this evaluation a `sample` of the lazy oracle, which is a
     no-op (`PROM.RO_LRO`).
-- Points found while formalizing, sent to the authors:
+- Historical points sent to the authors (paper revision `908a98e` resolves P1 and P2):
   - **P1.** Part (iii) of [thm:stms-modular-security] assumes the
     projection hypothesis of part (ii) and `phi(r) = 1 - (1-f)^r`; the
     mechanized (iii) uses neither (its only premise is perfect VC

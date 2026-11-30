@@ -1,0 +1,660 @@
+(* Real-experiment fresh-generation budgets for aggregate correctness. *)
+require import AllCore List FSet FMap Distr RealExp.
+require STMSCorr.
+clone include STMSCorr.
+
+module Budget = {
+  var nn : int
+  var used : int
+  var seen : int fset
+}.
+
+(* The cap is on fresh positions, not on repeated GEN requests. Filtering
+   invalid indices is essential when the surrounding counter has an arbitrary
+   registry size. CORRUPT marks a position even when its response is None. *)
+module Cap (O : STMS.GOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    r <- None;
+    if (1 <= i <= Budget.nn /\ (i \in Budget.seen \/ Budget.used < qgen)) {
+      if (! (i \in Budget.seen)) {
+        Budget.used <- Budget.used + 1;
+        Budget.seen <- Budget.seen `|` fset1 i;
+      }
+      r <@ O.gen(i);
+    }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    r <- None;
+    if (1 <= i <= Budget.nn) {
+      Budget.seen <- Budget.seen `|` fset1 i;
+      r <@ O.corrupt(i);
+    }
+    return r;
+  }
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var r;
+    r <@ O.sign(i,m,vks);
+    return r;
+  }
+}.
+
+module Normalize (A : STMS.Adv_AggCorr) (RO : STMS.Oracle) (O : STMS.GOracles) = {
+  proc setw(pp : rpp * ps_pp) : int list = {
+    var w;
+    w <@ A(RO,Cap(O)).setw(pp);
+    Budget.nn <- size w;
+    return w;
+  }
+  proc find() : vk option list * avk * msg * int fset * STMS.family = {
+    var r;
+    Budget.used <- 0;
+    Budget.seen <- fset0;
+    r <@ A(RO,Cap(O)).find();
+    return r;
+  }
+}.
+
+section UniversalBudget.
+declare module A <: STMS.Adv_AggCorr {-Budget,-CntO,-FO}.
+declare module O <: STMS.GOracles {-A,-Budget,-CntO}.
+
+lemma normalized_qgen :
+ hoare [Normalize(A,FO,CntO(O)).find :
+  CntO.ng=0 /\ CntO.seen=fset0 ==> CntO.ng<=qgen].
+proof.
+proc.
+call (: 0<=Budget.used<=qgen /\ CntO.ng<=Budget.used /\
+        (forall i, 1<=i<=CntO.nn => i \in Budget.seen => i \in CntO.seen)).
++ proc; inline CntO(O).gen; sp; if; last by auto.
+  wp; call (: true); auto => />; smt(in_fsetU in_fset1).
++ proc; inline CntO(O).corrupt; sp; if; last by auto.
+  wp; call (: true); auto => />; smt(in_fsetU in_fset1).
++ by proc; inline CntO(O).sign; wp; call (: true); auto.
++ by proc; auto.
+auto => />; smt(ge1_qgen in_fset0).
+qed.
+end section UniversalBudget.
+
+(* Passive instrumentation: no request or response is changed. *)
+module Watch = {
+  var nn : int
+  var used : int
+  var seen : int fset
+}.
+module ObserveO (O : STMS.GOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    if (1<=i<=Watch.nn /\ !(i \in Watch.seen)) {
+      Watch.used <- Watch.used+1;
+      Watch.seen <- Watch.seen `|` fset1 i;
+    }
+    r <@ O.gen(i);
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    if (1<=i<=Watch.nn) { Watch.seen <- Watch.seen `|` fset1 i; }
+    r <@ O.corrupt(i);
+    return r;
+  }
+  proc sign(i : int, m : msg, vks : vk option list) : STMS.row option = {
+    var r;
+    r <@ O.sign(i,m,vks);
+    return r;
+  }
+}.
+module Observe (A : STMS.Adv_AggCorr) (RO : STMS.Oracle) (O : STMS.GOracles) = {
+  proc setw(pp : rpp * ps_pp) : int list = {
+    var w;
+    Watch.used <- 0;
+    Watch.seen <- fset0;
+    w <@ A(RO,ObserveO(O)).setw(pp);
+    Watch.nn <- size w;
+    return w;
+  }
+  proc find() : vk option list * avk * msg * int fset * STMS.family = {
+    var r;
+    r <@ A(RO,ObserveO(O)).find();
+    return r;
+  }
+}.
+
+module Finish (S : STMS.Scheme) (RO : STMS.Oracle) = {
+  proc run(vks : vk option list, a : avk, m : msg, p : int fset, sigma : STMS.family) : bool = {
+    var b, ok, tt, l, i, rw, tau;
+    b <- false;
+      if (size vks = STMS.STMSO.nn) {
+        ok <@ S(RO).acheck(STMS.STMSO.pp, vks, STMS.STMSO.ws, a);
+        tt <- filter (fun i => i \in STMS.STMSO.hon /\ STMS.nth1 vks i = STMS.STMSO.vk.[i] /\
+                               ! (i \in STMS.signers STMS.STMSO.sgnd m.`1 vks)) p;
+        if (ok /\ mdom a m /\
+            beta_ * STMS.STMSO.ww%r <= (STMS.stake STMS.STMSO.ws tt)%r) {
+          l <- elems tt;
+          while (l <> []) {
+            i  <- head witness l;
+            rw <@ STMS.STMSO(S, RO).sign_row(i, m, vks);
+            sigma.[i] <- rw;
+            l  <- behead l;
+          }
+          tau <@ S(RO).asig(STMS.STMSO.pp, a, m, sigma);
+          b <- true;
+          if (tau <> None) {
+            ok <@ S(RO).aver(STMS.STMSO.pp, a, m, oget tau, STMS.STMSO.ww);
+            b  <- !ok;
+          }
+        }
+      }
+    return b;
+  }
+}.
+module Experiment (S : STMS.Scheme) (A : STMS.Adv_AggCorr) = {
+  proc main() : bool = {
+    var b, w, ok, r;
+    b <- false;
+    FO.init();
+    STMS.STMSO(S,FO).init();
+    w <@ A(FO,STMS.STMSO(S,FO)).setw(STMS.STMSO.pp);
+    ok <@ STMS.STMSO(S,FO).setw(w);
+    if (ok) {
+      r <@ A(FO,STMS.STMSO(S,FO)).find();
+      b <@ Finish(S,FO).run(r);
+    }
+    return b;
+  }
+}.
+
+section RealExperiment.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-Watch,-Budget,-CntO}.
+declare module A <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO,-Watch,-Budget,-CntO}.
+
+lemma observe_game :
+ equiv [STMS.AggCorr(S,FO,A).main ~ STMS.AggCorr(S,FO,Observe(A)).main :
+  ={glob S,glob A} ==> ={res}].
+proof.
+proc.
+seq 5 5 : (={glob S,glob A,glob FO,glob STMS.STMSO,b,ok}).
++ inline Observe(A,FO,STMS.STMSO(S,FO)).setw.
+  wp; call (: ={glob STMS.STMSO}); first by sim.
+  wp; call (: ={glob FO}); first by sim.
+  wp; call (_ : ={glob S,glob FO} ==> ={glob S,glob FO,glob STMS.STMSO}); first by sim.
+  by inline FO.init; auto.
+if => //.
+seq 1 1 : (={glob S,glob FO,glob STMS.STMSO,b,vks,a,m,p,sigma}).
++ inline Observe(A,FO,STMS.STMSO(S,FO)).find.
+  wp; call (: ={glob S,glob FO,glob STMS.STMSO}).
+  - by proc*; inline ObserveO(STMS.STMSO(S,FO)).gen; wp;
+       call (: ={glob S,glob FO,glob STMS.STMSO}); [sim | auto].
+  - by proc*; inline ObserveO(STMS.STMSO(S,FO)).corrupt; wp;
+       call (: ={glob STMS.STMSO}); [sim | auto].
+  - by proc*; inline ObserveO(STMS.STMSO(S,FO)).sign; wp;
+       call (: ={glob S,glob FO,glob STMS.STMSO}); [sim | auto].
+  - by proc; auto.
+  by auto.
+by sim.
+qed.
+
+(* These are conditional lemmas, not new termination assumptions. Callers
+   discharge the inputs from the component contracts already used by Corr. *)
+lemma cap_gen_ll : islossless S(FO).kgen => islossless Cap(STMS.STMSO(S,FO)).gen.
+proof. move=> hgen; proc; inline STMS.STMSO(S,FO).gen; by islossless; exact hgen. qed.
+lemma observe_gen_ll : islossless S(FO).kgen => islossless ObserveO(STMS.STMSO(S,FO)).gen.
+proof. move=> hgen; proc; inline STMS.STMSO(S,FO).gen; by islossless; exact hgen. qed.
+
+local lemma gen_upto : islossless S(FO).kgen =>
+ equiv [Cap(STMS.STMSO(S,FO)).gen ~ ObserveO(STMS.STMSO(S,FO)).gen :
+  ={arg,glob S,glob FO,glob STMS.STMSO} /\
+  Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+  Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2}
+  ==> !(qgen<Watch.used{2}) =>
+   (={res,glob S,glob FO,glob STMS.STMSO} /\
+    Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+    Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2})].
+proof.
+move=> hgen; proc.
+case (1<=i{2}<=Watch.nn{2}).
++ case (i{2} \in Watch.seen{2} \/ Watch.used{2}<qgen).
+  - rcondt{1} 2; first by auto => /> /#.
+    seq 2 1 : (={i,glob S,glob FO,glob STMS.STMSO} /\
+      Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+      Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2}).
+    * by auto => /> /#.
+    by call (: ={glob S,glob FO,glob STMS.STMSO}); [sim | auto].
+  rcondf{1} 2; first by auto => /> /#.
+  call{2} (_ : true ==> true); first by proc; islossless; exact hgen.
+  by auto => /> /#.
+rcondf{1} 2; first by auto => /> /#.
+inline STMS.STMSO(S,FO).gen.
+rcondf{2} 4; first by auto => /> /#.
+by auto => /> /#.
+qed.
+
+local lemma corrupt_eq :
+ equiv [Cap(STMS.STMSO(S,FO)).corrupt ~ ObserveO(STMS.STMSO(S,FO)).corrupt :
+  ={arg,glob S,glob FO,glob STMS.STMSO} /\
+  Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+  Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2}
+  ==> ={res,glob S,glob FO,glob STMS.STMSO} /\
+    Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+    Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2}].
+proof.
+proc; inline STMS.STMSO(S,FO).corrupt.
+by auto => />; smt().
+qed.
+
+lemma real_sign_ll : islossless S(FO).sig => islossless STMS.STMSO(S,FO).sign.
+proof.
+move=> hs; proc; sp; if; last by auto.
+wp; while true (n-j+1).
++ move=> z; wp; call hs; auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma normalized_find_upto :
+ islossless S(FO).kgen => islossless S(FO).sig =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO,O).find) =>
+ equiv [Normalize(A,FO,STMS.STMSO(S,FO)).find ~ Observe(A,FO,STMS.STMSO(S,FO)).find :
+  ={glob A,glob S,glob FO,glob STMS.STMSO} /\
+  Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+  Watch.used{2}=0 /\ Watch.seen{2}=fset0
+  ==> !(qgen<Watch.used{2}) => ={res,glob S,glob FO,glob STMS.STMSO}].
+proof.
+move=> hgen hsig ha; proc.
+call (_ : qgen<Watch.used,
+  ={glob S,glob FO,glob STMS.STMSO} /\
+  Budget.nn{1}=Watch.nn{2} /\ Watch.nn{2}=STMS.STMSO.nn{2} /\
+  Budget.used{1}=Watch.used{2} /\ Budget.seen{1}=Watch.seen{2}).
++ by move=> RO O hr hg hc hs; apply (ha RO O).
++ conseq (gen_upto hgen) => /> /#.
++ by move=> &2 _; apply cap_gen_ll.
++ move=> &1; conseq (_ : true ==> true) (_ : qgen<Watch.used ==> qgen<Watch.used) => //.
+  - by proc; wp; call (_ : true); auto => /> /#.
+  by apply observe_gen_ll.
++ conseq corrupt_eq => /> /#.
++ by move=> &2 _; proc; inline STMS.STMSO(S,FO).corrupt; islossless.
++ by move=> &1; proc; inline STMS.STMSO(S,FO).corrupt; auto.
++ by proc; call (: ={glob S,glob FO,glob STMS.STMSO}); [sim | auto].
++ by move=> &2 _; proc; call (real_sign_ll hsig); auto.
++ move=> &1; proc.
+  conseq (_ : true ==> true) (_ : qgen<Watch.used ==> qgen<Watch.used) => //.
+  - by wp; call (_ : true); auto.
+  by call (real_sign_ll hsig); auto.
++ by proc; auto.
++ by move=> &2 _; proc; auto.
++ by move=> &1; proc; auto.
+by auto => />; smt(ge1_qgen).
+qed.
+
+lemma experiment_eq (B <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO}) :
+ equiv [STMS.AggCorr(S,FO,B).main ~ Experiment(S,B).main :
+  ={glob S,glob B} ==> ={res}].
+proof.
+proc.
+seq 5 5 : (={glob S,glob B,glob FO,glob STMS.STMSO,b,ok} /\ !b{1}).
++ wp; call (: ={glob STMS.STMSO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  call (_ : ={glob S,glob FO} ==> ={glob S,glob FO,glob STMS.STMSO}); first by sim.
+  by inline FO.init; auto.
+if => //.
+seq 1 1 : (={glob S,glob FO,glob STMS.STMSO} /\
+  (vks,a,m,p,sigma){1}=r{2} /\ !b{1}).
++ call (: ={glob S,glob FO,glob STMS.STMSO}); try by sim.
+  by auto => /> /#.
+inline Finish(S,FO).run; sp; sim; auto => /> /#.
+qed.
+
+lemma real_row_ll : islossless S(FO).sig => islossless STMS.STMSO(S,FO).sign_row.
+proof.
+move=> hs; proc; while true (n-j+1).
++ move=> z; wp; call hs; auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma finish_ll :
+ islossless S(FO).sig => islossless S(FO).acheck =>
+ islossless S(FO).asig => islossless S(FO).aver =>
+ islossless Finish(S,FO).run.
+proof.
+move=> hs hc ha hv; proc; sp; if; last by auto.
+seq 1 : true => //; first by call hc; auto.
+sp; if; last by auto.
+seq 2 : true => //.
++ while true (size l); last by auto => />; smt(size_eq0 size_ge0).
+  by move=> z; wp; call (real_row_ll hs); auto => />; smt(size_behead size_ge0).
+seq 1 : true => //; first by call ha; auto.
+sp; if; [wp; call hv | ]; by auto.
+qed.
+
+lemma finish_watch (u : int) :
+ hoare [Finish(S,FO).run : Watch.used=u ==> Watch.used=u].
+proof. by proc*; call (_ : true); auto. qed.
+
+lemma finish_upto :
+ islossless S(FO).sig => islossless S(FO).acheck =>
+ islossless S(FO).asig => islossless S(FO).aver =>
+ equiv [Finish(S,FO).run ~ Finish(S,FO).run :
+  (!(qgen<Watch.used{2}) => ={arg,glob S,glob FO,glob STMS.STMSO})
+  ==> !(qgen<Watch.used{2}) => ={res}].
+proof.
+move=> hs hc ha hv; proc*.
+case (qgen<Watch.used{2}).
++ conseq (_ : true ==> true) (_ : true ==> true)
+   (_ : qgen<Watch.used ==> qgen<Watch.used) => //.
+  - by call (_ : true); auto.
+  call{1} (finish_ll hs hc ha hv); call{2} (finish_ll hs hc ha hv); by auto.
+call (: ={glob S,glob FO,glob STMS.STMSO}); first by sim.
+by auto => /> /#.
+qed.
+
+lemma normalized_game_upto :
+ islossless S(FO).kgen => islossless S(FO).sig =>
+ islossless S(FO).acheck => islossless S(FO).asig => islossless S(FO).aver =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO,O).find) =>
+ equiv [Experiment(S,Normalize(A)).main ~ Experiment(S,Observe(A)).main :
+  ={glob S,glob A} ==> !(qgen<Watch.used{2}) => ={res}].
+proof.
+move=> hg hs hc ha hv hfind; proc.
+seq 5 5 : (={glob S,glob A,glob FO,glob STMS.STMSO,b,ok} /\
+  Watch.used{2}=0 /\ Watch.seen{2}=fset0 /\
+  Budget.nn{1}=Watch.nn{2} /\ (ok{2} => Watch.nn{2}=STMS.STMSO.nn{2})).
++ inline Normalize(A,FO,STMS.STMSO(S,FO)).setw Observe(A,FO,STMS.STMSO(S,FO)).setw
+    STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
+  wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => /> /#.
+if => //.
++ call (finish_upto hs hc ha hv).
+  call (normalized_find_upto hg hs hfind).
+  by auto.
+qed.
+
+(* The only budget assumption here is on the instrumented real experiment. *)
+lemma normalized_correctness &m :
+ islossless S(FO).kgen => islossless S(FO).sig =>
+ islossless S(FO).acheck => islossless S(FO).asig => islossless S(FO).aver =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO,O).find) =>
+ hoare [Experiment(S,Observe(A)).main : true ==> Watch.used<=qgen] =>
+ Pr[STMS.AggCorr(S,FO,A).main() @ &m : res]
+ = Pr[STMS.AggCorr(S,FO,Normalize(A)).main() @ &m : res].
+proof.
+move=> hg hs hc ha hv hfind hb.
+have he : Pr[Experiment(S,Normalize(A)).main() @ &m : res]
+        = Pr[Experiment(S,Observe(A)).main() @ &m : res].
++ byequiv (: ={glob S,glob A} ==> ={res}) => //.
+  conseq (normalized_game_upto hg hs hc ha hv hfind) _ hb => /> /#.
+have -> : Pr[STMS.AggCorr(S,FO,A).main() @ &m : res]
+        = Pr[STMS.AggCorr(S,FO,Observe(A)).main() @ &m : res]
+ by byequiv observe_game.
+have -> : Pr[STMS.AggCorr(S,FO,Observe(A)).main() @ &m : res]
+        = Pr[Experiment(S,Observe(A)).main() @ &m : res]
+ by byequiv (experiment_eq (Observe(A))).
+rewrite -he.
+have hx : Pr[STMS.AggCorr(S,FO,Normalize(A)).main() @ &m : res]
+ = Pr[Experiment(S,Normalize(A)).main() @ &m : res]
+ by byequiv (experiment_eq (Normalize(A))).
+smt().
+qed.
+
+(* The history counter really counts executions of KGen, not non-None
+   responses. Its invariant also includes corrupt-before-generate. *)
+lemma observe_registry :
+ hoare [A(FO,ObserveO(STMS.STMSO(S,FO))).find :
+  Watch.nn=STMS.STMSO.nn /\
+  (forall i, i \in Watch.seen <=> i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)
+  ==> Watch.nn=STMS.STMSO.nn /\
+  (forall i, i \in Watch.seen <=> i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)].
+proof.
+proc (Watch.nn=STMS.STMSO.nn /\
+  (forall i, i \in Watch.seen <=> i \in STMS.STMSO.hon \/ i \in STMS.STMSO.cor)) => //.
++ proc; inline STMS.STMSO(S,FO).gen; sp; if; last by auto => /> /#.
+  sp; if; [wp; call (_ : true) | ]; auto => />; smt(in_fsetU in_fset1).
++ by proc; inline STMS.STMSO(S,FO).corrupt; auto => />;
+    smt(in_fsetU in_fsetD in_fset1).
++ by proc; wp; call (_ : true); auto.
+by proc; auto.
+qed.
+
+lemma observe_fresh_count (c : int) (fresh : bool) :
+ hoare [ObserveO(STMS.STMSO(S,FO)).gen :
+  Watch.used=c /\ Watch.nn=STMS.STMSO.nn /\
+  (forall j, j \in Watch.seen <=> j \in STMS.STMSO.hon \/ j \in STMS.STMSO.cor) /\
+  fresh=(1<=i<=STMS.STMSO.nn /\ !(i \in STMS.STMSO.hon) /\ !(i \in STMS.STMSO.cor))
+  ==> Watch.used=c+(if fresh then 1 else 0)].
+proof. by proc; wp; call (_ : true); auto => /> /#. qed.
+end section RealExperiment.
+
+section ConstructionTermination.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-Watch,-Budget,-CntO}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-Watch,-Budget,-CntO,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-Watch,-Budget,-CntO,-MSc,-H}.
+
+lemma construction_termination :
+ (forall pms k m s (g : glob MSc),
+  phoare [MSc(FO).ver : arg=(pms,k,m,s) /\ (glob MSc)=g
+   ==> res=ver_f FO.h pms k m s /\ (glob MSc)=g] = 1%r) =>
+ (forall k x (g : glob H),
+  phoare [H(FO).eval : arg=(k,x) /\ (glob H)=g
+   ==> res=eval_f FO.h k x /\ (glob H)=g] = 1%r) =>
+ equiv [MSc(FO).gen ~ GenD.gen : ={arg,glob MSc,glob FO} ==> ={res,glob MSc,glob FO}] =>
+ (forall h pms, is_lossless (dgen h pms)) =>
+ islossless MSc(FO).sig => islossless P(RS(MSc,H,FO),FO).prove =>
+ islossless P(RS(MSc,H,FO),FO).verify =>
+ islossless STMSc(MSc,H,P,FO).kgen /\ islossless STMSc(MSc,H,P,FO).sig /\
+ islossless STMSc(MSc,H,P,FO).acheck /\ islossless STMSc(MSc,H,P,FO).asig /\
+ islossless STMSc(MSc,H,P,FO).aver.
+proof.
+move=> hver heval hgen hdgen hsig hprove hverify.
+have hv : islossless MSc(FO).ver.
++ by proc*; exlim pp,vk,m,s,(glob MSc) => a b c d g; call (hver a b c d g).
+have he : islossless H(FO).eval.
++ by proc*; exlim k,x,(glob H) => a b g; call (heval a b g).
+have hgd : islossless GenD.gen.
++ proc; rnd; skip => />.
+  smt().
+have hg : islossless MSc(FO).gen.
++ bypr => &m0 _.
+  have -> : Pr[MSc(FO).gen(arg{m0}) @ &m0 : true] = Pr[GenD.gen(arg{m0}) @ &m0 : true]
+   by byequiv hgen.
+  by byphoare hgd.
+have hel : islossless RS(MSc,H,FO).eligible.
++ proc; sp; if; last by auto.
+  sp; if; last by auto.
+  sp; if; last by auto.
+  by wp; call he; auto.
+split; first by proc; call hg; auto.
+split.
++ proc; sp; if; last by auto.
+  sp; if; last by auto.
+  seq 4 : true => //; first by wp; call hsig; auto.
+  sp; if; last by auto.
+  seq 1 : true => //; first by call he; auto.
+  sp; if; last by auto.
+  sp; if; [wp; call hsig | ]; by auto.
+split; first by proc; auto.
+split.
++ proc; sp; if; last by auto.
+  seq 4 : true => //.
+  - while true (size cands); last by auto => />; smt(size_eq0 size_ge0).
+    move=> z; sp; if; last by auto => />; smt(size_behead size_ge0).
+    seq 1 : (size cands<z) => //; first by call hel; auto => />; smt(size_behead size_ge0).
+    sp; if; last by auto.
+    seq 1 : (size cands<z) => //; first by call hv; auto.
+    sp; if; last by auto.
+    wp; call hv; auto.
+    + by hoare; call (_ : true); auto.
+    by hoare; call (_ : true); auto => />; smt(size_behead size_ge0).
+  sp; if; [wp; call hprove | ]; by auto.
+by proc; sp; if; [call hverify | ]; auto.
+qed.
+end section ConstructionTermination.
+
+section RealBudgetCorrectness.
+declare module MSc <: MS.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch}.
+declare module H <: LH.Scheme
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc}.
+declare module P <: PS.PS
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc, -H}.
+declare module A <: STMS.Adv_AggCorr
+  {-FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc, -H, -P}.
+
+
+(* All component premises below are the existing Corr premises. The
+   universal A_qgen premise is replaced by the real-experiment budget. *)
+lemma stms_modular_security_ii_real_budget &m :
+ (forall pms k m s (g : glob MSc),
+  phoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g] = 1%r) =>
+ (forall pms ks (g : glob MSc),
+  phoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+          ==> res = akey_f FO.h pms ks /\ (glob MSc) = g] = 1%r) =>
+ (forall pms l (g : glob MSc),
+  phoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+          ==> res = asig_f FO.h pms l /\ (glob MSc) = g] = 1%r) =>
+ (forall pms ak m tt (g : glob MSc),
+  phoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+          ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g] = 1%r) =>
+ (forall k x (g : glob H),
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r) =>
+ (equiv [MSc(FO).gen ~ GenD.gen : ={arg, glob MSc, glob FO}
+         ==> ={res, glob MSc, glob FO}]) =>
+ (hoare [MSc(FO).setup : true ==> pp_ok FO.h res]) =>
+ (forall h pms k,
+  pp_ok h pms => k \in dgen h pms => kp_valid h pms k.`1 k.`2) =>
+ (forall h pms s v,
+  kp_valid h pms s v => pp_ok h pms) =>
+ (forall h pms,
+  is_lossless (dgen h pms)) =>
+ (forall pms s v x,
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r) =>
+ (forall h pms s v (tp : topic) j,
+  kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
+  projf h pms s (enc_top tp) <> None
+  /\ enc_lot (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None) =>
+ (forall h pms x (l : (vk * sig) list),
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l) =>
+ (islossless MSc(FO).sig) =>
+ (islossless P(RS(MSc, H, FO), FO).prove) =>
+ (islossless P(RS(MSc, H, FO), FO).verify) =>
+ (islossless H(FO).gen) =>
+ (islossless MSc(FO).setup) =>
+ (islossless P(RS(MSc, H, FO), FO).setup) =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless A(RO, O).setw) =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO, O).find) =>
+ hoare [Experiment(STMSc(MSc,H,P),Observe(A)).main : true ==> Watch.used<=qgen] =>
+
+  VC.perfectly_correct =>
+  (forall (B <: PS.Adv_Complete {-P, -FO}),
+     hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]) =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[STMS.AggCorr(STMSc(MSc, H, P), FO, A).main() @ &m : res]
+  <=   Pr[STMS.AvkCR(STMSc(MSc, H, P), FO, BAvkC(MSc, H, P, Normalize(A))).main() @ &m : res]
+     + qgen%r * (2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, Normalize(A))).main() @ &m : res] - 1%r)
+     + exp (- eta_ * n%r).
+proof.
+move=> ver_det akey_det asig_det aver_det eval_det gen_dist msetup_ok dgen_valid kp_pp dgen_ll sig_ok enc_ok agg_ok msig_ll prove_ll verify_ll hgen_ll msetup_ll psetup_ll A_setw_ll A_find_ll hbudget hvc hps hf hphi hb.
+have [hg [hs [hc [ha hv]]]] := construction_termination MSc H P
+ ver_det eval_det gen_dist dgen_ll msig_ll prove_ll verify_ll.
+have he := normalized_correctness (STMSc(MSc,H,P)) A &m hg hs hc ha hv A_find_ll hbudget.
+have hsetw : forall (RO <: STMS.Oracle {-Normalize(A)}) (O <: STMS.GOracles {-Normalize(A)}),
+ islossless RO.get => islossless Normalize(A,RO,O).setw.
++ move=> RO O hr; proc; wp; call (A_setw_ll RO (Cap(O)) hr); auto.
+have hfind : forall (RO <: STMS.Oracle {-Normalize(A)}) (O <: STMS.GOracles {-Normalize(A)}),
+ islossless RO.get => islossless O.gen => islossless O.corrupt =>
+ islossless O.sign => islossless Normalize(A,RO,O).find.
++ move=> RO O hr hgo hco hso; proc; wp.
+  call (A_find_ll RO (Cap(O)) hr).
+  - by proc; sp; if; [wp; call hgo | ]; auto.
+  - by proc; sp; if; [wp; call hco | ]; auto.
+  - by proc; call hso; auto.
+  by auto.
+have hcount : forall (O <: STMS.GOracles {-Normalize(A),-CntO}),
+ hoare [Normalize(A,FO,CntO(O)).find : CntO.ng=0 /\ CntO.seen=fset0 ==> CntO.ng<=qgen].
++ move=> O; exact (normalized_qgen A O).
+have h := stms_modular_security_ii MSc H P (Normalize(A))
+ ver_det akey_det asig_det aver_det eval_det gen_dist msetup_ok dgen_valid kp_pp
+ dgen_ll sig_ok enc_ok agg_ok msig_ll prove_ll verify_ll hgen_ll msetup_ll psetup_ll
+ hsetw hfind hcount &m hvc hps hf hphi hb.
+by rewrite he.
+qed.
+end section RealBudgetCorrectness.
+
+(* Raw oracle-call accounting: normalization forwards no more GEN,
+   CORRUPT or SIGN calls than the adversary requests. *)
+module Requested = { var ng : int var nc : int var ns : int }.
+module Requests (O : STMS.GOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    Requested.ng <- Requested.ng+1;
+    r <@ O.gen(i);
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    Requested.nc <- Requested.nc+1;
+    r <@ O.corrupt(i);
+    return r;
+  }
+  proc sign(i : int,m : msg,vks : vk option list) : STMS.row option = {
+    var r;
+    Requested.ns <- Requested.ns+1;
+    r <@ O.sign(i,m,vks);
+    return r;
+  }
+}.
+module Forwarded = { var ng : int var nc : int var ns : int }.
+module Forwards (O : STMS.GOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    Forwarded.ng <- Forwarded.ng+1;
+    r <@ O.gen(i);
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    Forwarded.nc <- Forwarded.nc+1;
+    r <@ O.corrupt(i);
+    return r;
+  }
+  proc sign(i : int,m : msg,vks : vk option list) : STMS.row option = {
+    var r;
+    Forwarded.ns <- Forwarded.ns+1;
+    r <@ O.sign(i,m,vks);
+    return r;
+  }
+}.
+section ForwardedCalls.
+declare module A <: STMS.Adv_AggCorr {-FO,-Requested,-Forwarded,-Budget}.
+declare module O <: STMS.GOracles {-A,-Requested,-Forwarded,-Budget}.
+lemma cap_forwards_no_more :
+ hoare [A(FO,Requests(Cap(Forwards(O)))).find :
+  Requested.ng=0 /\ Requested.nc=0 /\ Requested.ns=0 /\
+  Forwarded.ng=0 /\ Forwarded.nc=0 /\ Forwarded.ns=0
+  ==> Forwarded.ng<=Requested.ng /\ Forwarded.nc<=Requested.nc /\
+      Forwarded.ns<=Requested.ns].
+proof.
+proc (Forwarded.ng<=Requested.ng /\ Forwarded.nc<=Requested.nc /\ Forwarded.ns<=Requested.ns) => //.
++ proc; inline Cap(Forwards(O)).gen Forwards(O).gen; sp; if; last by auto => /> /#.
+  wp; call (_ : true); auto => /> /#.
++ proc; inline Cap(Forwards(O)).corrupt Forwards(O).corrupt; sp; if; last by auto => /> /#.
+  wp; call (_ : true); auto => /> /#.
++ by proc; inline Cap(Forwards(O)).sign Forwards(O).sign; wp; call (_ : true); auto => /> /#.
+by proc; auto.
+qed.
+end section ForwardedCalls.
