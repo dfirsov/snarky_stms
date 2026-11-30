@@ -1,0 +1,236 @@
+(* A share outside the charged stake must involve an honest key that
+   has never signed the extracted topic in the MS challenger. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCBatch.
+clone include STMSOracleVCBatch.
+
+lemma key_topic_valid h pv ks ws a u :
+ keyval h pv ks ws=Some a => topic_valid (a,u).
+proof.
+rewrite /keyval /valid_keys /valid_stakes /topic_valid.
+case: (size ws=size ks /\ 0<wtotal ws<=wmax /\ all (fun x => 0<=x) ws /\ 1<=size ks<=nmax); smt().
+qed.
+
+op signing_log h (pvc : vc_pp) (ws : int list) (sg : (topic * vk option list, int fset) fmap)
+          (ms : (ms_msg, int fset) fmap) =
+  forall i tp, i \in MS.signed_on ms (enc_top tp) =>
+    exists vks, i \in STMS.signers sg tp vks /\ keyval h pvc vks ws = Some tp.`1.
+
+(* The same, during a signing query of position i0 on (tp0, vks0).      *)
+op pending_signature h (pvc : vc_pp) (ws : int list) (sg : (topic * vk option list, int fset) fmap)
+           (ms : (ms_msg, int fset) fmap) (i0 : int) (tp0 : topic)
+           (vks0 : vk option list) =
+  forall i tp, i \in MS.signed_on ms (enc_top tp) =>
+       (exists vks, i \in STMS.signers sg tp vks /\ keyval h pvc vks ws = Some tp.`1)
+    \/ (i = i0 /\ tp = tp0 /\ keyval h pvc vks0 ws = Some tp0.`1).
+
+lemma signing_log_empty h pvc ws sg : signing_log h pvc ws sg empty.
+proof. by move=> i tp; rewrite /MS.signed_on emptyE /= in_fset0. qed.
+
+lemma signing_log_pend h pvc ws sg ms i0 tp0 vks0 :
+  signing_log h pvc ws sg ms => pending_signature h pvc ws sg ms i0 tp0 vks0.
+proof. by move=> hist i tp /hist ->. qed.
+
+lemma pending_signature_inv h pvc ws sg ms i0 tp0 vks0 :
+  pending_signature h pvc ws sg ms i0 tp0 vks0 =>
+  signing_log h pvc ws sg.[(tp0, vks0) <- STMS.signers sg tp0 vks0 `|` fset1 i0] ms.
+proof.
+move=> hist i tp /hist [[vks [hi hak]] | [#] ->> ->> hak].
+- exists vks; move: hi; rewrite /STMS.signers get_setE hak /=.
+  by case: ((tp, vks) = (tp0, vks0)) => [[->> ->>] | _] //=; smt(in_fsetU).
+by exists vks0; rewrite /STMS.signers get_setE /= in_fsetU in_fset1.
+qed.
+
+lemma pending_signature_top h pvc ws sg ms i0 tp0 vks0 :
+  pending_signature h pvc ws sg ms i0 tp0 vks0 => keyval h pvc vks0 ws = Some tp0.`1 =>
+  pending_signature h pvc ws sg ms.[enc_top tp0 <- MS.signed_on ms (enc_top tp0) `|` fset1 i0]
+          i0 tp0 vks0.
+proof.
+move=> hist hak i tp; rewrite /MS.signed_on get_setE.
+case: (enc_top tp = enc_top tp0) => [he | hne /=].
+- have hv : topic_valid tp0 by have := key_topic_valid h pvc vks0 ws tp0.`1 tp0.`2 hak; smt().
+  have ->> := enc_top_inj tp tp0 hv he.
+  by rewrite /= in_fsetU in_fset1 => -[/hist | ->]; [ | right].
+exact: hist.
+qed.
+
+lemma pending_signature_full h pvc ws sg ms i0 tp0 vks0 m x :
+  pending_signature h pvc ws sg ms i0 tp0 vks0 =>
+  pending_signature h pvc ws sg ms.[enc_full m <- x] i0 tp0 vks0.
+proof.
+move=> hist i tp; rewrite /MS.signed_on get_setE.
+by rewrite (enc_top_full tp m) /=; exact: hist.
+qed.
+
+op counted_positions cor vkm nn sg (c:candidate) =
+ cor `|` STMS.substituted vkm c.`1 nn `|` STMS.signers sg c.`3.`1 c.`1.
+op counted_shares cor vkm nn sg (e:recovered) =
+ all (fun (g:share) => g.`s_pos \in counted_positions cor vkm nn sg (oget e).`1) (oget e).`2.
+op aggregate_submission h pm (c:candidate) (z:share list) =
+ (enc_top c.`3.`1, map (fun g => g.`s_vk) z, oget (asig_f h pm (top_list z))).
+op aggregate_accept h pm (vkm:(int,vk) fmap) (hon:int fset) ms (r:ms_msg*vk list*ms_asig) =
+ MS.msp pm r.`1 /\ 1<=size r.`2 /\
+ (exists i, i \in hon /\ !(i \in MS.signed_on ms r.`1) /\
+            vkm.[i]<>None /\ oget vkm.[i] \in r.`2) /\
+ akey_f h pm r.`2<>None /\ aver_f h pm (oget (akey_f h pm r.`2)) r.`1 r.`3.
+
+lemma uncounted_aggregate h (p:rpp) (c:candidate) z ws sg nn vkm hon cor ms :
+ (forall pv cc i y o, verifies h pv cc i y o => 1<=i) =>
+ size c.`1=nn => keyval h p.`3 c.`1 ws=Some c.`2 =>
+ relation_at h p (c.`2,c.`3) z => cons_open c.`1 ws z =>
+ !registry_clash h p.`3 ws sg c =>
+ (forall i, vkm.[i]<>None => i \in hon \/ i \in cor) =>
+ signing_log h p.`3 ws sg ms =>
+ !counted_shares cor vkm nn sg (Some (c,z)) =>
+ aggregate_accept h p.`1 vkm hon ms (aggregate_submission h p.`1 c z).
+proof.
+move=> positive hsz hc hrs hco hreg hdom hsg; rewrite /counted_shares /= => hnc.
+move: hrs; rewrite /relation_at /= => -[#] hmd hszt _ _ hak htt hav hall _ _.
+have [hmt _] := app_msp_ms p.`1 c.`3 _; first by move: hmd; rewrite /mdom.
+have [g [hgz hgn]] : exists g, g \in z /\ !(g.`s_pos \in counted_positions cor vkm nn sg c).
++ apply/negbNE/negP => hne; apply/hnc/allP => g hg /=.
+  by apply/negbNE/negP => hn; apply/hne; exists g.
+have := hall; move/allP => /(_ g hgz); rewrite /eligible_at => -[#] hpos hver _ _ _.
+have hp1 := positive _ _ _ _ _ hver.
+have hvk : valid_keys c.`1 ws by move: hc; rewrite /keyval; case: (valid_keys c.`1 ws).
+have hpa : g.`s_pos<=size c.`1 by move: hc hpos; rewrite /keyval hvk /=; smt().
+have hvsz : size ws=size c.`1 by move: hvk; rewrite /valid_keys /valid_stakes; smt().
+have := hco; move/allP => /(_ g hgz); rewrite /= registry_nth // 1:/# => -[#] hentry _.
+move: hgn; rewrite /counted_positions !in_fsetU !negb_or => -[#] hnc' hns hnsg.
+have hvkm : vkm.[g.`s_pos]=Some g.`s_vk.
++ move: hns; rewrite /STMS.substituted mem_oflist mem_filter mem_range /STMS.nth1; smt().
+have hhon : g.`s_pos \in hon by smt().
+rewrite /aggregate_accept /aggregate_submission /=; do! split => //; first smt(size_map ge1_t).
+exists g.`s_pos; rewrite hhon hvkm /=; split; last by apply/map_f.
+apply/negP => /hsg [vks' [hi' hak']].
+have hin : (c.`3.`1,vks') \in sg.
++ by move: hi'; rewrite /STMS.signers domE; case: (sg.[c.`3.`1,vks']) => //=; rewrite in_fset0.
+have heq := no_registry_clash h p.`3 ws sg c hreg c.`3.`1 vks' hin _; first by move: hmd hak'; rewrite /mdom; smt().
+by apply hnsg; move: heq hi' => /= ->.
+qed.
+
+module ByHandle (MO:MS.GOracles) = {
+ proc sign(i:int,x:ms_msg) : sig = {
+   var r; r <@ MO.sign(i,x); return oget r;
+ }
+}.
+module HandleSig (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (O:MS.Oracle) (MO:MS.GOracles) =
+ SignatureAlgorithms(V,J,MSc,H,P,PS.Traced(O)) with {
+ proc sig [
+   5.2.^stop<@ ~ { stop <@ ByHandle(MO).sign(i,enc_top m.`1); }
+   5.2.^if.^if.^if.^sb<@ ~ { sb <@ ByHandle(MO).sign(i,enc_full m); }
+ ]
+}.
+module HandleOracles (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (O:MS.Oracle) (MO:MS.GOracles) = FwdO(H,O,MO) with {
+ proc sign [
+   ^if.^while.^s<@ ~ { s <@ HandleSig(V,J,MSc,H,P,O,MO).sig(STMS.STMSO.pp,vks,STMS.STMSO.ws,i,witness,j,m); }
+ ]
+}.
+
+module HandlePrefix (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_UF) (O:MS.Oracle) (MO:MS.GOracles) =
+ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,PS.Traced(O)) with {
+ proc run [
+   ^w<@ ~ { w <@ A(PS.Traced(O),HandleOracles(V,J,MSc,H,P,O,MO)).setw(STMS.STMSO.pp); }
+   ^if.1 ~ { (ks,a,m,pi) <@ A(PS.Traced(O),HandleOracles(V,J,MSc,H,P,O,MO)).forge(); }
+ ]
+}.
+module HandleTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (MO:MS.GOracles) =
+ MSTrial(V,J,MSc,H,P,X,A,O) with {
+ proc main [
+   ^r<@ ~ { r <@ HandlePrefix(V,J,MSc,H,P,A,O,MO).run(p,q); }
+ ]
+}.
+module ExtractedAggregate (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (MO:MS.GOracles) = {
+ proc run(pm:ms_pp) : ms_msg * vk list * ms_asig = {
+   var r,c,z,tau; SuppliedMS.p <- pm;
+   r <@ HandleTrial(V,J,MSc,H,P,X,A,O,MO).main();
+   (c,z) <- oget r.`2;
+   tau <@ MSc(O).asig(pm,top_list z);
+   return (enc_top c.`3.`1,map (fun g => g.`s_vk) z,oget tau);
+ }
+}.
+
+section Forward.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-V,-J,-MSc,-H}.
+local module Log = PS.Traced(FO).
+local module MO = MS.MSO(MSc,FO).
+local module ActualSigner = SignatureAlgorithms(V,J,MSc,H,P,Log).
+local module Fwd = HandleSig(V,J,MSc,H,P,FO,MO).
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+local lemma traced_commit h p y : hoare [V(Log).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+proof.
+have eqv : equiv [V(Log).commit ~ V(FO).commit : ={arg,glob V,FO.h} ==> ={res}]
+ by proc (={FO.h}) => //; proc; inline *; auto.
+conseq eqv (commit_value h p y) => //.
+move=> &1 [#] ha hh ho hy; by exists (glob V){1} FO.h{1} arg{1}.
+qed.
+local lemma honest_query h pv ws sg i0 tp ks (x:ms_msg) :
+ equiv [MSc(Log).sig ~ ByHandle(MO).sign :
+ ={glob MSc,FO.h,PS.Traced.tr} /\
+ (x=enc_top tp /\ keyval h pv ks ws=Some tp.`1 \/ exists m, x=enc_full m) /\
+ arg{1}=(MS.MSO.pp{2},oget MS.MSO.sk{2}.[i0],x) /\ arg{2}=(i0,x) /\
+ i0 \in MS.MSO.hon{2} /\ MS.msp MS.MSO.pp{2} x /\
+ pending_signature h pv ws sg MS.MSO.sgnd{2} i0 tp ks ==>
+ ={res,glob MSc,FO.h,PS.Traced.tr} /\ pending_signature h pv ws sg MS.MSO.sgnd{2} i0 tp ks].
+proof.
+proc*; inline{2} ByHandle(MO).sign MO.sign.
+sp; rcondt{2} 1; first by auto => /> /#.
+wp; call sign_trace; auto => /> &2 kind _ _ hp.
+case: kind => [[-> hk]|[m ->]].
++ apply pending_signature_top => //.
+by apply pending_signature_full.
+qed.
+lemma signing_share_forward h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
+ equiv [SignatureAlgorithms(V,J,MSc,H,P,PS.Traced(FO)).sig ~ HandleSig(V,J,MSc,H,P,FO,MS.MSO(MSc,FO)).sig :
+ ={pp,vks,ws,i,j,m,glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr} /\
+ (pp,vks,ws,i,j,m){1}=(par,ks0,ws0,i0,j0,m0) /\ FO.h{1}=h /\ setup_ok h par.`1.`3 /\
+ s{1}=oget MS.MSO.sk{2}.[i0] /\ i0 \in MS.MSO.hon{2} /\ MS.MSO.pp{2}=par.`1.`1 /\
+ pending_signature h par.`1.`3 ws0 sg MS.MSO.sgnd{2} i0 m0.`1 ks0 ==>
+ ={res,glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr} /\
+ pending_signature h par.`1.`3 ws0 sg MS.MSO.sgnd{2} i0 m0.`1 ks0].
+proof.
+proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1 /\
+ (ca{1}<>None => keyval h par.`1.`3 ks0 ws0=Some ((oget ca{1}).`1,size ks0,wtotal ws0))).
++ sp; if; first by auto => />.
+  - call (_ : ={arg,glob V,FO.h,PS.Traced.tr} /\ arg{1}=(par.`1.`3,registry ks0 ws0) /\ FO.h{1}=h /\
+       setup_ok h par.`1.`3 /\ admissible (registry ks0 ws0) ==>
+       ={res,glob V,FO.h,PS.Traced.tr} /\ res{1}<>None /\ (oget res{1}).`1=cv h par.`1.`3 (registry ks0 ws0)).
+    * conseq (_ : ={arg,glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}) (traced_commit h par.`1.`3 (registry ks0 ws0)) _ => //; by sim.
+    by auto => />; rewrite /keyval; smt(valid_registry).
+  by auto => /> /#.
+if; first by auto => /> /#.
++ sp; if; first by auto => /> /#.
+  - sp; seq 1 1 : (#pre /\ ={stop}).
+    * call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_top m0.`1)).
+      by auto => />; rewrite /mdom; smt(app_msp_ms).
+    seq 1 1 : (#pre /\ ={zf}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+    sp; if; first by auto => /> /#.
+    * seq 1 1 : (#pre /\ ={v}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+      if; first by auto => /> /#.
+      + seq 1 1 : (#pre /\ ={p}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+        if; first by auto => /> /#.
+        - wp; call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_full m0)).
+          auto => />; rewrite /mdom; smt(app_msp_ms).
+        by auto => />.
+      by auto => />.
+    by auto => />.
+  by auto => />.
+by auto => />.
+qed.
+end section Forward.

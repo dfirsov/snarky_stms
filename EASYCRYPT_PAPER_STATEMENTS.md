@@ -48,6 +48,8 @@ The lemma `paper_uf_consistent_registries` also charges a different signed regis
 
 The lemma `paper_uf_individual_signatures` charges a failed individual verification to twice the success probability in the paper MS batch game. The reduction uses the challenger’s MS setup and oracle. A fair coin selects the topic or full-message signatures from the extracted witness. The remaining candidates pass both individual checks on every share. [Batch reduction and paper bound](proof/STMSOracleVCBatch.eca)
 
+For the aggregate UF term, `uncounted_aggregate` proves that an uncounted share gives the paper challenger an honest key that did not sign the topic, provided the MS and STMS signing logs agree. The reduction `ExtractedAggregate` forwards signing through MS handles. The lemma `signing_share_forward` checks this correspondence for one call to the actual randomized signer. The whole-game bound is still open. [Aggregate UF reduction](proof/STMSOracleVCAggregateUF.eca)
+
 ## Lottery from binding · `thm:lottery-ro-bounds`
 
 **What maps.** `lottery_ro_bounds` has all four terms, including the square-root binding loss `sqrt(Q_lot · Adv^Binding)`. Q_lot counts the distinct raw lottery queries of the real game, finalization included (`ug_qlot`), as in the paper.
