@@ -1,0 +1,138 @@
+(* A reserved signing key is accessed through full RandExt reveals. The
+   signer still uses the real VC auxiliary data, opening and projection. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCRandExt.
+clone include STMSOracleVCRandExt.
+
+module FullReveal (Q:REOracles) = {
+ proc sign(x:ms_msg) : sig = {
+   var o; o <@ Q.reveal(x); return oget o;
+ }
+}.
+module ReservedShare (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (O:MS.Oracle) (Q:REOracles) = SignatureAlgorithms(V,J,MSc,H,P,O) with {
+ proc sig [
+   5.2.^stop<@ ~ { stop <@ FullReveal(Q).sign(enc_top m.`1); }
+   5.2.^if.^if.^if.^sb<@ ~ { sb <@ FullReveal(Q).sign(enc_full m); }
+ ]
+}.
+
+op known_topics h pv ws sg i (qs:ms_msg fset) = forall tp, enc_top tp \in qs =>
+ exists ks, i \in STMS.signers sg tp ks /\ keyval h pv ks ws=Some tp.`1.
+op allowed_topic h pv ws sg i tp0 ks0 (tp:topic) =
+ (exists ks, i \in STMS.signers sg tp ks /\ keyval h pv ks ws=Some tp.`1) \/
+ (tp=tp0 /\ keyval h pv ks0 ws=Some tp0.`1).
+op consistent_reveals (allowed:topic->bool) (qs:ms_msg fset) =
+ forall tp, enc_top tp \in qs => allowed tp.
+
+lemma add_topic allowed qs tp0 : topic_valid tp0 => allowed tp0 => consistent_reveals allowed qs =>
+ consistent_reveals allowed (qs `|` fset1 (enc_top tp0)).
+proof.
+move=> hv ha hh tp; rewrite in_fsetU in_fset1 => -[/hh // | he].
+have -> := enc_top_inj tp tp0 hv he; done.
+qed.
+lemma add_body allowed qs m : consistent_reveals allowed qs =>
+ consistent_reveals allowed (qs `|` fset1 (enc_full m)).
+proof. move=> hn tp; rewrite in_fsetU in_fset1 enc_top_full /=; apply hn. qed.
+lemma finish_reveals h pv ws sg i tp0 ks0 qs :
+ consistent_reveals (allowed_topic h pv ws sg i tp0 ks0) qs =>
+ known_topics h pv ws sg.[(tp0,ks0)<-STMS.signers sg tp0 ks0 `|` fset1 i] i qs.
+proof.
+move=> hist tp /hist [[ks [hi hv]] | [->> hk]].
++ exists ks; move: hi; rewrite /STMS.signers get_setE hv /=.
+  by case: ((tp,ks)=(tp0,ks0)) => [[->> ->>] | _] //=; smt(in_fsetU).
+by exists ks0; rewrite /STMS.signers get_setE /= in_fsetU in_fset1.
+qed.
+lemma reserved_fresh_target h (pp:rpp*ps_pp) ws sg i qs (v:corr_output) hon vkm :
+ known_topics h pp.`1.`3 ws sg i qs =>
+ i \in tset hon vkm sg v.`1 v.`3 v.`4 =>
+ mdom v.`2 v.`3 => !has (matches h pp.`1.`3 ws v.`2 v.`1) (logged sg) =>
+ enc_top v.`3.`1 \notin qs.
+proof.
+move=> hist hit hd hc.
+have hn : i \notin STMS.signers sg v.`3.`1 v.`1 by move: hit; rewrite /tset in_filter; smt().
+apply/negP => /hist [ks [hs hk]].
+have hm : (v.`3.`1,ks) \in sg by move: hs; rewrite /STMS.signers; case: (sg.[(v.`3.`1,ks)]=None); smt(in_fset0 mem_fdom).
+have eqk : ks=v.`1.
++ apply (no_registry_clash h pp.`1.`3 ws sg (v.`1,v.`2,v.`3,witness) _ v.`3.`1 ks hm); first by exact hc.
+  move: hd hk; rewrite /mdom; smt().
+by move: hs; rewrite eqk.
+qed.
+
+section Reserved.
+declare module V <: OracleVC {-FO,-REO,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-REO,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-REO,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-REO,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-REO,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-REO,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+local module Q = OracleRE(D,J,MSc,H,FO).
+local module Native = SignatureAlgorithms(V,J,MSc,H,P,FO).
+local module Guest = ReservedShare(V,J,MSc,H,P,FO,Q).
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+local lemma reveal_signature h p sk0 x allowed :
+ domain_at h p x =>
+ (forall qs, consistent_reveals allowed qs => consistent_reveals allowed (qs `|` fset1 x)) =>
+ equiv [MSc(FO).sig ~ FullReveal(Q).sign :
+ arg{1}=(p,sk0,x) /\ arg{2}=x /\ ={glob MSc,FO.h} /\ FO.h{2}=h /\ REO.pms{2}=p /\ REO.sk{2}=sk0 /\
+ !REO.fl{2} /\ consistent_reveals allowed REO.q{2} ==>
+ ={res,glob MSc,FO.h} /\ !REO.fl{2} /\ consistent_reveals allowed REO.q{2}].
+proof.
+move=> hd hq; proc*; inline{2} FullReveal(Q).sign Q.reveal; sp.
+rcondt{2} 1; first by auto.
+seq 0 1 : (#pre /\ ok{2}); first by call{2} (membership h p x); auto => /> /#.
+rcondt{2} 1; first by auto.
+wp; call (_ : ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}); first by sim.
+by auto => /> /#.
+qed.
+
+lemma reserved_signing_share h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
+ equiv [SignatureAlgorithms(V,J,MSc,H,P,FO).sig ~ ReservedShare(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).sig :
+ ={pp,vks,ws,i,j,m,glob V,glob J,glob MSc,glob H,FO.h} /\ (pp,vks,ws,i,j,m){1}=(par,ks0,ws0,i0,j0,m0) /\
+ FO.h{1}=h /\ setup_ok h par.`1.`3 /\ s{1}=REO.sk{2} /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
+ consistent_reveals (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) REO.q{2} ==>
+ ={res,glob V,glob J,glob MSc,glob H,FO.h} /\ !REO.fl{2} /\
+ consistent_reveals (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) REO.q{2}].
+proof.
+proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1 /\
+ (ca{1}<>None => keyval h par.`1.`3 ks0 ws0=Some ((oget ca{1}).`1,size ks0,wtotal ws0))).
++ sp; if; first by auto => />.
+  - call (_ : ={arg,glob V,FO.h} /\ arg{1}=(par.`1.`3,registry ks0 ws0) /\ FO.h{1}=h /\ setup_ok h par.`1.`3 /\ admissible (registry ks0 ws0) ==>
+       ={res,glob V,FO.h} /\ res{1}<>None /\ (oget res{1}).`1=cv h par.`1.`3 (registry ks0 ws0)).
+    * conseq (_ : ={arg,glob V,FO.h} ==> ={res,glob V,FO.h}) (commit_value h par.`1.`3 (registry ks0 ws0)) _ => //; by sim.
+    by auto => />; rewrite /keyval; smt(valid_registry).
+  by auto => /> /#.
+if; first by auto => /> /#.
++ sp; if; first by auto => /> /#.
+  - have [good|bad] : (app_msp m0 /\ keyval h par.`1.`3 ks0 ws0=Some m0.`1.`1) \/ !(app_msp m0 /\ keyval h par.`1.`3 ks0 ws0=Some m0.`1.`1) by smt().
+    + have [hm hkey] := good; have [ht hb] := app_domain h par.`1.`1 m0 hm.
+      sp; seq 1 1 : (#pre /\ ={stop}).
+      * exlim s{1} => sk0.
+        call (reveal_signature h par.`1.`1 sk0 (enc_top m0.`1) (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) ht _).
+        - move=> qs; apply add_topic; first by smt().
+          by rewrite /allowed_topic; smt().
+        by auto => /> /#.
+      seq 1 1 : (#pre /\ ={zf}); first by call (: ={FO.h}); [sim | auto].
+      sp; if; first by auto => /> /#.
+      * seq 1 1 : (#pre /\ ={v}); first by call (: ={FO.h}); [sim | auto].
+        if; first by auto => /> /#.
+        - seq 1 1 : (#pre /\ ={p}); first by call (: ={FO.h}); [sim | auto].
+          if; first by auto => /> /#.
+          + exlim s{1} => sk0; wp; call (reveal_signature h par.`1.`1 sk0 (enc_full m0) (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) hb _).
+by move=> qs; apply add_body.
+by auto => /> /#.
+by auto => />.
+by auto => />.
+by auto => />.
+by exfalso => &1 &2 />; rewrite /mdom /#.
+by auto => />.
+by auto => />.
+qed.
+end section Reserved.
