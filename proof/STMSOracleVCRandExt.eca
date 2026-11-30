@@ -1,0 +1,159 @@
+(* The RandExt challenger for the STMS topic encoding. Membership and
+   projection run as public procedures against the same random oracle. *)
+require import AllCore List FSet FMap Distr DInterval DList.
+require STMSOracleVCCoverageHybrid.
+clone include STMSOracleVCCoverageHybrid.
+
+module type MessageSpace (O:MS.Oracle) = {
+ proc contains(p:ms_pp,m:ms_msg) : bool
+}.
+
+module OracleRE (D:MessageSpace) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) = {
+ proc reveal(m:ms_msg) : sig option = {
+   var r,ok,s;
+   r <- None;
+   if (!REO.fl) {
+     ok <@ D(O).contains(REO.pms,m);
+     if (ok) { REO.q <- REO.q `|` fset1 m; s <@ MSc(O).sig(REO.pms,REO.sk,m); r <- Some s; }
+     else { REO.fl <- true; }
+   }
+   return r;
+ }
+ proc challenge(m:ms_msg,j:int) : int option = {
+   var r,ok,s,l,v;
+   r <- None;
+   if (!REO.fl) {
+     ok <@ D(O).contains(REO.pms,m);
+     if (ok /\ 1<=j<=n /\ j \notin REO.jj) {
+       if (REO.mstar=None) {
+         REO.mstar <- Some m;
+         s <@ MSc(O).sig(REO.pms,REO.sk,m);
+         REO.zstar <@ J(O).proj(REO.pms,s);
+       }
+       if (REO.mstar=Some m) {
+         REO.jj <- REO.jj `|` fset1 j;
+         l <- if REO.zstar=None then None else enc_lot m j (oget REO.zstar);
+         if (l<>None) {
+           v <@ H(O).eval(REO.hk,oget l);
+           if (REO.b) { v <$ [0..M-1]; }
+           r <- Some v;
+         } else { REO.fl <- true; }
+       } else { REO.fl <- true; }
+     } else { REO.fl <- true; }
+   }
+   return r;
+ }
+}.
+module OracleRandExt (D:MessageSpace) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (O:MS.Oracle_i) (A:Adv_RandExt) = RandExt(MSc,H,O,A) with {
+ proc main [ ^b'<@ ~ { b' <@ A(O,OracleRE(D,J,MSc,H,O)).guess(REO.hk,REO.pms,REO.vk); } ]
+}.
+
+module ChallengeRow (Q:REOracles) = {
+ proc run(x:ms_msg) : int list = {
+   var rw,j,v;
+   rw <- []; j <- 1;
+   while (j<=n) { v <@ Q.challenge(x,j); rw <- rw++[odflt M v]; j <- j+1; }
+   return rw;
+ }
+}.
+op target_cache h p sk0 x mx zx =
+ mx=None \/ (mx=Some x /\ zx=projf h p sk0 x).
+op cell h p k s x j = eval_f h k (oget (enc_lot x j (oget (projf h p s x)))).
+
+module Reference = {
+ proc cell(b:bool,v:int) : int = {
+   if (b) { v <$ [0..M-1]; }
+   return v;
+ }
+ proc row(b:bool,values:int list) : int list = {
+   var rw,j,v; rw <- []; j <- 1;
+   while (j<=n) { v <@ cell(b,nth M values (j-1)); rw <- rw++[v]; j <- j+1; }
+   return rw;
+ }
+}.
+
+section Challenge.
+declare module D <: MessageSpace {-FO,-REO}.
+declare module J <: OracleProjection {-FO,-REO,-D}.
+declare module MSc <: MS.Scheme {-FO,-REO,-D,-J}.
+declare module H <: LH.Scheme {-FO,-REO,-D,-J,-MSc}.
+local module Q = OracleRE(D,J,MSc,H,FO).
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+local lemma challenge_cell h p k sk0 vk0 x0 j0 jj0 b0 :
+ kp_valid h p sk0 vk0 => domain_at h p x0 => 1<=j0<=n => j0 \notin jj0 =>
+ equiv [Q.challenge ~ Reference.cell :
+ arg{1}=(x0,j0) /\ arg{2}=(b0,cell h p k sk0 x0 j0) /\ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\
+ REO.b{1}=b0 /\ !REO.fl{1} /\ REO.jj{1}=jj0 /\ target_cache h p sk0 x0 REO.mstar{1} REO.zstar{1} ==>
+ res{1}=Some res{2} /\ !REO.fl{1} /\ REO.jj{1}=jj0 `|` fset1 j0 /\
+ REO.mstar{1}=Some x0 /\ REO.zstar{1}=projf h p sk0 x0].
+proof.
+move=> hk hd hj hf; have [hz he] := encoded h p sk0 vk0 x0 j0 hk hd hj.
+proc; sp; rcondt{1} 1; first by auto.
+seq 1 0 : (#pre /\ ok{1}); first by call{1} (membership h p x0); auto => /> /#.
+rcondt{1} 1; first by auto => /> /#.
+seq 1 0 : (#pre /\ REO.mstar{1}=Some x0 /\ REO.zstar{1}=projf h p sk0 x0).
++ if{1}; last by auto => />; rewrite /target_cache /#.
+seq 2 0 : (r{1}=None /\ (m{1},j{1})=(x0,j0) /\ (b{2},v{2})=(b0,cell h p k sk0 x0 j0) /\ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\ REO.b{1}=b0 /\ !REO.fl{1} /\ REO.jj{1}=jj0 /\ ok{1} /\ REO.mstar{1}=Some x0 /\ project_at h p s{1}=projf h p sk0 x0).
+- call{1} (honest_signature h p sk0 vk0 x0); by auto => /> /#.
+exlim s{1} => ss; call{1} (projection h p ss); by auto => />; rewrite /target_cache /#.
+rcondt{1} 1; first by auto => /> /#.
+sp; rcondt{1} 1; first by auto => /> /#.
+seq 1 0 : (#pre /\ v{1}=cell h p k sk0 x0 j0).
++ call{1} (hash_value h k (oget (enc_lot x0 j0 (oget (projf h p sk0 x0))))); by auto => />; rewrite /cell /#.
+if; [by auto => /> /# | by wp; rnd; auto => /> /# | by auto => /> /#].
+qed.
+lemma challenge_row h p k sk0 vk0 x0 b0 :
+ kp_valid h p sk0 vk0 => domain_at h p x0 =>
+ equiv [ChallengeRow(OracleRE(D,J,MSc,H,FO)).run ~ Reference.row :
+ x{1}=x0 /\ arg{2}=(b0,lrow h p k sk0 vk0 x0) /\ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\
+ REO.b{1}=b0 /\ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ REO.zstar{1}=projf h p sk0 x0].
+proof.
+move=> hk hd; proc.
+while (={rw,j} /\ 1<=j{1} /\ x{1}=x0 /\ b{2}=b0 /\ values{2}=lrow h p k sk0 vk0 x0 /\
+ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\ REO.b{1}=b0 /\ !REO.fl{1} /\
+ target_cache h p sk0 x0 REO.mstar{1} REO.zstar{1} /\ (1<j{1} => REO.mstar{1}=Some x0) /\
+ (forall z, z \in REO.jj{1} => z<j{1})).
++ exlim j{1},REO.jj{1} => j0 jj0.
+have [hh|hh] : (1<=j0<=n /\ j0 \notin jj0) \/ !(1<=j0<=n /\ j0 \notin jj0) by smt().
+- have [hj hn] := hh.
+  wp; call (challenge_cell h p k sk0 vk0 x0 j0 jj0 b0 hk hd hj hn).
+  have [hz he] := encoded h p sk0 vk0 x0 j0 hk hd hj.
+have hc : nth M (lrow h p k sk0 vk0 x0) (j0-1)=cell h p k sk0 x0 j0 by rewrite (lrow_nth _ _ _ _ _ _ _ hj) /cell; smt().
+auto => />; rewrite /target_cache; smt(in_fsetU in_fset1).
+by exfalso => &1 &2 /> /#.
+auto => />; rewrite /target_cache; smt(in_fset0 ge1_t t_le_n).
+qed.
+end section Challenge.
+lemma reference_uniform : equiv [Reference.row ~ PI.Sample.sample : b{1} /\ n{2}=n ==> ={res}].
+proof.
+transitivity PI.LoopSnoc.sample (b{1} /\ n{2}=n ==> ={res}) (={n} ==> ={res}) => //.
+by move=> &1 &2 [hb ->]; exists n.
+proc; while (b{1} /\ j{1}=i{2}+1 /\ rw{1}=l{2} /\ n{2}=n); last by auto => /> /#.
+inline Reference.cell; sp; rcondt{1} 1; first by auto.
+by auto => /> /#.
+by symmetry; conseq PI.Sample_LoopSnoc_eq.
+qed.
+lemma reference_real xs : size xs=n =>
+ phoare [Reference.row : arg=(false,xs) ==> res=xs]=1%r.
+proof.
+move=> hx; proc; while (!b /\ values=xs /\ 1<=j<=n+1 /\ rw=take (j-1) xs) (n+1-j).
++ move=> k; inline Reference.cell; sp; rcondf 1; first by auto.
+  auto => /> &hr *.
+
+have hh := take_nth M (j{hr}-1) xs _; first by smt().
+move: hh; rewrite -cats1; smt().
+auto => />; smt(take0 take_size ge1_t t_le_n).
+qed.
