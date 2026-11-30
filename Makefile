@@ -48,7 +48,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSSchedulerQueries.eca proof/SchnorrSTMSSchedulerCredit.eca proof/SchnorrSTMSCanonicalQueries.eca \
        proof/SchnorrSTMSAggregateQueryPrimitives.eca proof/SchnorrSTMSAggregateQueries.eca proof/SchnorrSTMSPredictionQueries.eca \
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
-       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/Consistency.ec
+       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/Consistency.ec
 
 .PHONY: check
 check:

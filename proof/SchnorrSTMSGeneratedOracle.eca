@@ -1,0 +1,107 @@
+(* Run a composed-game adversary with ordinary generated Schnorr oracles.
+   It samples the independent lottery and auxiliary tables itself. *)
+require import AllCore FMap FSet List Distr DProd.
+require SchnorrSTMSGeneratedModular.
+clone include SchnorrSTMSGeneratedModular.
+
+op other_reply r = with r=SchnorrReply _ => witness with r=OtherReply y => y.
+op split_aux (f:aux_query->aux_reply) =
+ (native_part f,fun a => other_reply (f (Other a))).
+lemma jointK (p:(N.in_t->N.out_t)*(aux_in->aux_out)) : split_aux (joint p.`1 p.`2)=p.
+proof. case: p => f g; rewrite /split_aux /native_part /=; split; apply fun_ext; done. qed.
+lemma joint_inj (p q:(N.in_t->N.out_t)*(aux_in->aux_out)) :
+ joint p.`1 p.`2=joint q.`1 q.`2 => p=q.
+proof. by move=> he; rewrite -(jointK p) -(jointK q) he. qed.
+
+clone DProd.ProdSampling as Independent with type t1 <- N.in_t->N.out_t, type t2 <- aux_in->aux_out.
+module AuxSample = {
+ proc joined() : aux_query -> aux_reply = { var f; f <$ joint_law; return f; }
+ proc pair() : aux_query -> aux_reply = {
+   var p; p <@ Independent.S.sample(N.raw_law,daux); return joint p.`1 p.`2;
+ }
+ proc factors() : aux_query -> aux_reply = {
+   var p; p <@ Independent.S.sample2(N.raw_law,daux); return joint p.`1 p.`2;
+ }
+}.
+lemma aux_factors : equiv [AuxSample.joined ~ AuxSample.factors : true ==> ={res}].
+proof.
+transitivity AuxSample.pair (true ==> ={res}) (true ==> ={res}) => //.
++ proc; inline Independent.S.sample; wp.
+  rnd split_aux (fun (p:(N.in_t->N.out_t)*(aux_in->aux_out)) => joint p.`1 p.`2).
+  auto => />; split; first by move=> p _; rewrite jointK.
+  move=> _; split.
+  - move=> p _; rewrite /joint_law dmap1E /(\o) /pred1; apply mu_eq => q /=.
+    by apply eq_iff; split => [-> // | /joint_inj ->].
+  by move=> _ h; rewrite /joint_law => /supp_dmap [p [hp ->>]]; rewrite jointK.
+by proc; call Independent.sample_sample2; auto.
+qed.
+
+module Side = {
+ var lottery : hin->int
+ var aux : aux_in->aux_out
+ proc init() = { lottery <$ T.dH; aux <$ daux; }
+}.
+module Route (R:N.MS.Oracle) = {
+ proc get(q:T.rin) : T.rout = {
+   var r,y;
+   match q with
+   | T.HQ a => { r <- T.HR (Side.lottery a); }
+   | T.OQ x => {
+     match x with
+     | SchnorrQuery k => { y <@ R.get(k); r <- T.OR (SchnorrReply y); }
+     | Other k => { r <- T.OR (OtherReply (Side.aux k)); }
+     end;
+   }
+   end;
+   return r;
+ }
+}.
+module Split = {
+ proc init() = {
+   var h,f;
+   h <$ T.dH; f <@ AuxSample.factors();
+   T.FO.h <- T.combine h f;
+ }
+}.
+lemma factors_init : equiv [T.FO.init ~ Split.init : true ==> ={T.FO.h}].
+proof.
+transitivity T.OracleFactors.init (true ==> ={T.FO.h}) (true ==> ={T.FO.h}) => //.
++ exact T.oracle_factors.
+proc; inline T.PSa.S.sample2; sp.
+outline{1} 2 by { r2 <@ AuxSample.joined(); }.
+wp; call aux_factors; by auto.
+qed.
+
+module type Experiment (R:T.MS.Oracle) = { proc test() : bool }.
+module Composed (K:Experiment) = {
+ proc main() = { var b; T.FO.init(); b <@ K(T.FO).test(); return b; }
+}.
+module Factored (K:Experiment) = {
+ proc main() = { var b; Split.init(); b <@ K(T.FO).test(); return b; }
+}.
+module NativeTrial (K:Experiment) (R:N.MS.Oracle) = {
+ proc play() = { var b; Side.init(); b <@ K(Route(R)).test(); return b; }
+}.
+
+lemma routed_eager : equiv [T.FO.get ~ Route(N.Eager.FunRO).get :
+ ={arg} /\ T.FO.h{1}=T.combine Side.lottery{2} (joint N.Eager.FunRO.f{2} Side.aux{2}) ==>
+ ={res}].
+proof.
+proc; match{2}; first by auto => />.
+by match{2}; [inline N.Eager.FunRO.get | ]; auto => />.
+qed.
+
+lemma native_oracle (K <: Experiment {-T.FO,-Side,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO}) &m :
+ Pr[Composed(K).main() @ &m : res]=Pr[N.LazyTrial(NativeTrial(K)).main() @ &m : res].
+proof.
+rewrite (N.real_full (NativeTrial(K)) &m).
+have -> : Pr[Composed(K).main() @ &m : res]=Pr[Factored(K).main() @ &m : res].
++ byequiv (: ={glob K} ==> ={res}) => //; proc; call (: ={glob T.FO}); first by sim.
+  by call factors_init; auto.
+byequiv (: ={glob K} ==> ={res}) => //.
+proc; inline Split.init AuxSample.factors Independent.S.sample2
+ N.Eager.FunRO.init NativeTrial(K,N.Eager.FunRO).play Side.init.
+wp; call (: T.FO.h{1}=T.combine Side.lottery{2} (joint N.Eager.FunRO.f{2} Side.aux{2})).
++ by conseq routed_eager.
+swap{2} 1 1; by auto.
+qed.

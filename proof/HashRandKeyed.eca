@@ -114,6 +114,40 @@ proof ge1_M by exact: construction_range_pos,
       dh_ll by exact: dh_lossless.
 
 (* -------------------------------------------------------------------- *)
+(* Splitting the oracle into its H and Omega parts.                     *)
+module OraclePair = {
+  proc init() : unit = {
+    var p;
+
+    p <@ PSa.S.sample(dH, dO);
+    FO.h <- combine p.`1 p.`2;
+  }
+}.
+
+module OracleFactors = {
+  proc init() : unit = {
+    var p;
+
+    p <@ PSa.S.sample2(dH, dO);
+    FO.h <- combine p.`1 p.`2;
+  }
+}.
+
+lemma oracle_factors : equiv [FO.init ~ OracleFactors.init : true ==> ={FO.h}].
+proof.
+transitivity OraclePair.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
+- proc; inline PSa.S.sample; wp.
+  rnd splitf (fun (p : (hin -> value) * (oin -> oout)) => combine p.`1 p.`2).
+  auto => />; split.
+  + by move=> p _; rewrite splitf_combine.
+  move=> _; split.
+  + move=> p _; rewrite dh_split dmap1E /(\o) /pred1; apply mu_eq => q /=.
+    by apply eq_iff; split => [-> // | /combine_inj ->].
+  move=> _ h; rewrite dh_split => /supp_dmap [p [hp ->>]].
+  by rewrite splitf_combine.
+by proc; wp; call PSa.sample_sample2; auto.
+qed.
+
 (* Encodings                                                            *)
 (* -------------------------------------------------------------------- *)
 
@@ -792,40 +826,6 @@ qed.
 
 
 (* -------------------------------------------------------------------- *)
-(* Splitting the oracle into its H and Omega parts.                     *)
-local module FI1 = {
-  proc init() : unit = {
-    var p;
-
-    p <@ PSa.S.sample(dH, dO);
-    FO.h <- combine p.`1 p.`2;
-  }
-}.
-
-local module FI2 = {
-  proc init() : unit = {
-    var p;
-
-    p <@ PSa.S.sample2(dH, dO);
-    FO.h <- combine p.`1 p.`2;
-  }
-}.
-
-local lemma fo_split : equiv [FO.init ~ FI2.init : true ==> ={FO.h}].
-proof.
-transitivity FI1.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
-- proc; inline PSa.S.sample; wp.
-  rnd splitf (fun (p : (hin -> value) * (oin -> oout)) => combine p.`1 p.`2).
-  auto => />; split.
-  + by move=> p _; rewrite splitf_combine.
-  move=> _; split.
-  + move=> p _; rewrite dh_split dmap1E /(\o) /pred1; apply mu_eq => q /=.
-    by apply eq_iff; split => [-> // | /combine_inj ->].
-  move=> _ h; rewrite dh_split => /supp_dmap [p [hp ->>]].
-  by rewrite splitf_combine.
-by proc; wp; call PSa.sample_sample2; auto.
-qed.
-
 (* GE with the split initialization.                                    *)
 local module GE' = {
   proc main(b0 : bool) : bool = {
@@ -837,7 +837,7 @@ local module GE' = {
     REO.mstar <- None;
     REO.zstar <- None;
     REO.fl    <- false;
-    FI2.init();
+    OracleFactors.init();
     REO.hk    <@ H(FO).gen();
     REO.pms   <@ MSc(FO).setup();
     k         <@ MSc(FO).gen(REO.pms);
@@ -853,7 +853,7 @@ proc; call (: ={glob MSc, glob H, glob REO, FO.h}); 1..13: by sim.
 wp; call (: ={FO.h}); 1: by sim.
 call (: ={FO.h}); 1: by sim.
 call (: ={FO.h}); 1: by sim.
-by call fo_split; auto.
+by call oracle_factors; auto.
 qed.
 
 (* -------------------------------------------------------------------- *)
@@ -974,7 +974,7 @@ local lemma GE'_D :
   equiv [GE'.main ~ HRO.MainD(D, HFE.FunRO).distinguish :
          ={arg, glob A, glob MSc, glob H} ==> ={res}].
 proof.
-proc; inline D(HFE.FunRO).distinguish FI2.init PSa.S.sample2 HFE.FunRO.init.
+proc; inline D(HFE.FunRO).distinguish OracleFactors.init PSa.S.sample2 HFE.FunRO.init.
 wp.
 call (: ={glob MSc, glob H, REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
           REO.mstar, REO.zstar, REO.fl}
@@ -1693,8 +1693,8 @@ local module FI3 = {
 
 local lemma fo_split3 : equiv [FI3.init ~ FO.init : true ==> ={FO.h}].
 proof.
-symmetry; transitivity FI2.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
-- by conseq fo_split.
+symmetry; transitivity OracleFactors.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
+- by conseq oracle_factors.
 by proc; inline *; auto.
 qed.
 
