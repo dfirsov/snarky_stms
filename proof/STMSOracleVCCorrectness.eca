@@ -35,6 +35,9 @@ module WitnessSelection (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme)
  }
 }.
 
+op terminal_pass h (p:rpp) ks ws nn ww a m tt =
+ size ks=nn /\ keyval h p.`3 ks ws=Some a /\ mdom a m /\ beta_*ww%r <= (STMS.stake ws tt)%r.
+
 section Factor.
 declare module V <: OracleVC {-FO,-STMS.STMSO}.
 declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
@@ -122,6 +125,25 @@ wp; call (commit_valid h p.`3 (registry ks ws)).
 auto => />; rewrite /keyval; smt(valid_registry).
 qed.
 
+
+lemma prepare_pass h (p0:rpp) q ks0 ws0 nn0 ww0 a0 m0 tt0 :
+ setup_ok h p0.`3 =>
+ hoare [WitnessSelection(V,J,MSc,H,P,FO).prepare :
+ vks=ks0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+ STMS.STMSO.ws=ws0 /\ STMS.STMSO.nn=nn0 /\ STMS.STMSO.ww=ww0 /\
+ tt0=tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd ks0 m0 p ==>
+ res<>None => terminal_pass h p0 ks0 ws0 nn0 ww0 a0 m0 tt0].
+proof.
+move=> hs; case: (terminal_pass h p0 ks0 ws0 nn0 ww0 a0 m0 tt0) => hb.
++ by conseq (_ : true ==> true); auto.
+proc; sp; if; last by auto.
+seq 2 : (ok=(keyval h p0.`3 ks0 ws0=Some a0) /\ tt=tt0 /\ r=None /\
+ a=a0 /\ m=m0 /\ STMS.STMSO.ws=ws0 /\ STMS.STMSO.ww=ww0 /\ size ks0=nn0).
++ wp; call (checked_key h p0 q ks0 ws0 a0 hs); by auto => /> /#.
+rcondf 1; first by auto => />; move: hb; rewrite /terminal_pass; smt().
+by auto.
+qed.
+
 lemma terminal_witness h (p0:rpp) q ks0 ws0 a0 m0 tt0 skm vkm :
  setup_ok h p0.`3 => pp_ok h p0.`1 =>
  terminal_keys h p0 ks0 tt0 skm vkm =>
@@ -154,5 +176,21 @@ wp; call (selected_witness V J MSc H verify_value proj_value hash_value ver_valu
 have hrel := witness_relation V J MSc H verify_value proj_value hash_value ver_value akey_value asig_value aver_value agg_ok h p0 a0 m0.
 have hw : a0.`3=wtotal ws0 by move: hk; rewrite /keyval; case: (valid_keys ks0 ws0); smt().
 by auto => />; smt().
+qed.
+
+lemma witness_failure h (p0:rpp) q ks ws nn ww a m tt skm vkm :
+ setup_ok h p0.`3 => pp_ok h p0.`1 => ww=wtotal ws => terminal_keys h p0 ks tt skm vkm =>
+ hoare [WitnessSelection(V,J,MSc,H,P,FO).prepare :
+ arg.`1=ks /\ arg.`2=a /\ arg.`3=m /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\ STMS.STMSO.ws=ws /\
+ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm /\ STMS.STMSO.nn=nn /\ STMS.STMSO.ww=ww /\
+ tt=tset STMS.STMSO.hon vkm STMS.STMSO.sgnd ks m arg.`4 ==>
+ res<>None => (!relation_at h p0 (a,m) (oget res) \/ a.`3<>ww) =>
+ terminal_pass h p0 ks ws nn ww a m tt /\ short_real h p0.`1 p0.`2 skm vkm ws ww m tt].
+proof.
+move=> hs hp hww ht.
+have [hw|hw] : short_real h p0.`1 p0.`2 skm vkm ws (wtotal ws) m tt \/
+ !short_real h p0.`1 p0.`2 skm vkm ws (wtotal ws) m tt by smt().
++ by conseq (prepare_pass h p0 q ks ws nn (wtotal ws) a m tt hs) => /> /#.
+by conseq (terminal_witness h p0 q ks ws a m tt skm vkm hs hp ht hw) => /> /#.
 qed.
 end section Factor.

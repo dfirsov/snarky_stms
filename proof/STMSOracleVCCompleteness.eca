@@ -45,6 +45,45 @@ module SelectionTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Sc
    return (b,invalid);
  }
 }.
+(* The table is read only by the game to score the lottery shortfall. *)
+module ShortfallTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc run(p0:rpp,q:ps_pp) : bool = {
+   var w,ok,ks,a,m,f,sigma,tt,b,ignored;
+   STMS.STMSO.ws <- []; STMS.STMSO.nn <- 0; STMS.STMSO.ww <- 0;
+   STMS.STMSO.sk <- empty; STMS.STMSO.vk <- empty; STMS.STMSO.hon <- fset0;
+   STMS.STMSO.cor <- fset0; STMS.STMSO.sgnd <- empty; STMS.STMSO.pp <- (p0,q);
+   b <- false;
+   w <@ A(FO,STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO)).setw(STMS.STMSO.pp);
+   ok <@ STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).setw(w);
+   if (ok) {
+     (ks,a,m,f,sigma) <@ A(FO,STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO)).find();
+     tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd ks m f;
+     b <- terminal_pass FO.h p0 ks STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww a m tt /\
+       short_real FO.h p0.`1 p0.`2 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.ws STMS.STMSO.ww m tt;
+     ignored <@ WitnessSelection(V,J,MSc,H,P,FO).prepare(ks,a,m,f,sigma);
+   }
+   return b;
+ }
+ proc main() : bool = {
+   var p,q,b;
+   FO.init();
+   p <@ OracleRS(V,J,MSc,H,FO).setup();
+   q <@ P(OracleRS(V,J,MSc,H,FO),FO).setup(p);
+   b <@ run(p,q);
+   return b;
+ }
+}.
+
+op honest_keys h p (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (hon:int fset) =
+ forall i, i \in hon => skm.[i]<>None /\ vkm.[i]<>None /\ kp_valid h p (oget skm.[i]) (oget vkm.[i]).
+lemma terminal_honest h (p:rpp) skm vkm hon sg ks m f :
+ honest_keys h p.`1 skm vkm hon =>
+ terminal_keys h p ks (tset hon vkm sg ks m f) skm vkm.
+proof.
+rewrite /honest_keys /terminal_keys /tset => hh i; rewrite in_filter => />; smt().
+qed.
+
 section Completeness.
 declare module V <: OracleVC {-FO,-STMS.STMSO}.
 declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
@@ -246,4 +285,127 @@ have hp := selection_completeness &m.
 have hi : Pr[G.main() @ &m : res.`1 /\ res.`2] <= Pr[G.main() @ &m : res.`2] by rewrite Pr[mu_sub].
 smt().
 qed.
+
+declare axiom ms_setup_valid : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom vc_setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom ms_gen_valid p : hoare [MSc(FO).gen :
+ arg=p /\ pp_ok FO.h p ==> kp_valid FO.h p res.`1 res.`2].
+local module KeysGame = STMS.STMSO(S,FO).
+local lemma honest_find :
+ hoare [A(FO,KeysGame).find :
+ pp_ok FO.h STMS.STMSO.pp.`1.`1 /\
+ honest_keys FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon ==>
+ pp_ok FO.h STMS.STMSO.pp.`1.`1 /\
+ honest_keys FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon].
+proof.
+proc (pp_ok FO.h STMS.STMSO.pp.`1.`1 /\
+ honest_keys FO.h STMS.STMSO.pp.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon) => //.
++ proc; inline S(FO).kgen; sp; if; last by auto.
+  if; last by auto.
+  exlim STMS.STMSO.pp => pp0; wp; call (ms_gen_valid pp0.`1.`1).
+  auto => />; rewrite /honest_keys; move=> &hr hp hkeys _ _ _ _ k hk i0; rewrite in_fsetU in_fset1 !get_setE; case: (i0=i{hr}); smt().
++ proc; auto => />; rewrite /honest_keys; smt(in_fsetD in_fset1).
++ conseq (_ : true ==> true); auto.
+by proc; auto.
+qed.
+declare op honest_aux : (in_t->out_t) -> vc_pp -> entry list -> aux -> bool.
+declare axiom commit_valid h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y /\ honest_aux h p y (oget res).`2].
+declare axiom open_valid h p y a i : hoare [V(FO).vopen :
+ arg=(p,cv h p y,a,i) /\ FO.h=h /\ setup_ok h p /\ honest_aux h p y a /\
+ admissible y /\ 1<=i<=size y ==> opens h p y i res].
+declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
+ arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
+ ver_f h p k x res /\ project_at h p res=projf h p s x].
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
+ projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
+
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+
+
+local module Short = ShortfallTrial(V,J,MSc,H,P,A).
+
+local lemma prefix_invalid h0 (rp:rpp) q0 :
+ pp_ok h0 rp.`1 => setup_ok h0 rp.`3 =>
+ equiv [B(FO).run ~ Short.run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO} /\
+ arg{1}=(rp,q0) /\ FO.h{1}=h0 ==>
+ res{1}<>None =>
+ (!relation_at FO.h{1} rp (oget res{1}).`1 (oget res{1}).`2 \/
+ (oget res{1}).`1.`1.`3<>STMS.STMSO.ww{1}) => res{2}].
+proof.
+move=> hp hs; proc.
+seq 12 12 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO,ok} /\
+ p0{1}=rp /\ p0{2}=rp /\ STMS.STMSO.pp{1}=(rp,q0) /\ FO.h{1}=h0 /\
+ honest_keys h0 rp.`1 STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.hon{1} /\
+ STMS.STMSO.ww{1}=wtotal STMS.STMSO.ws{1} /\ r{1}=None /\ !b{2}).
++ inline KeysGame.setw; wp; call (: ={glob FO}); first by sim.
+  by auto => />; rewrite /honest_keys /wtotal; smt(in_fset0).
+if; first by auto => /> /#.
+
++ seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,ks,a,m,f,sigma} /\
+ p0{1}=rp /\ p0{2}=rp /\ STMS.STMSO.pp{1}=(rp,q0) /\ FO.h{1}=h0 /\
+ honest_keys h0 rp.`1 STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.hon{1} /\
+ STMS.STMSO.ww{1}=wtotal STMS.STMSO.ws{1} /\ r{1}=None).
+  - call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,glob A,arg} /\ pp_ok FO.h{1} STMS.STMSO.pp{1}.`1.`1 /\
+     honest_keys FO.h{1} STMS.STMSO.pp{1}.`1.`1 STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.hon{1} ==>
+     ={res,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO} /\
+     honest_keys FO.h{1} STMS.STMSO.pp{1}.`1.`1 STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.hon{1}).
+    * conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,glob A} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}) honest_find _ => //; by sim.
+    by auto => /> /#.
+  sp.
+  exlim ks{1},a{1},m{1},STMS.STMSO.sk{1},STMS.STMSO.vk{1},STMS.STMSO.ws{1},STMS.STMSO.nn{1},tt{2} => ks0 a0 m0 skm vkm ws0 nn0 tt0.
+  have [ht|ht] : terminal_keys h0 rp ks0 tt0 skm vkm \/ !terminal_keys h0 rp ks0 tt0 skm vkm by smt().
+  wp.
+  have hw := witness_failure V J MSc H P honest_aux commit_valid open_valid sig_value proj_value hash_value app_domain defined verify_value ver_value akey_value asig_value aver_value agg_ok h0 rp q0 ks0 ws0 nn0 (wtotal ws0) a0 m0 tt0 skm vkm hs hp (eq_refl _) ht.
+  call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO} /\
+   arg{1}.`1=ks0 /\ arg{1}.`2=a0 /\ arg{1}.`3=m0 /\ FO.h{1}=h0 /\ STMS.STMSO.pp{1}=(rp,q0) /\ STMS.STMSO.ws{1}=ws0 /\
+   STMS.STMSO.sk{1}=skm /\ STMS.STMSO.vk{1}=vkm /\ STMS.STMSO.nn{1}=nn0 /\ STMS.STMSO.ww{1}=wtotal ws0 /\
+   tt0=tset STMS.STMSO.hon{1} vkm STMS.STMSO.sgnd{1} ks0 m0 arg{1}.`4 ==>
+   res{1}<>None => (!relation_at h0 rp (a0,m0) (oget res{1}) \/ a0.`3<>wtotal ws0) =>
+   terminal_pass h0 rp ks0 ws0 nn0 (wtotal ws0) a0 m0 tt0 /\ short_real h0 rp.`1 rp.`2 skm vkm ws0 (wtotal ws0) m0 tt0).
+  - conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO} ==> ={res}) hw _ => //; by sim.
+  by auto => /> /#.
+  exfalso => &1 &2 />.
+  have h := terminal_honest h0 rp skm vkm STMS.STMSO.hon{2} STMS.STMSO.sgnd{2} ks0 m0 f{2}.
+  by smt().
+by auto => />.
+qed.
+local lemma honest_setup : hoare [R(FO).setup : true ==> pp_ok FO.h res.`1 /\ setup_ok FO.h res.`3].
+proof.
+proc.
+call (: true); first by hoare.
+call vc_setup_valid; call ms_setup_valid; by auto.
+qed.
+lemma selection_shortfall &m : Pr[SelectionTrial(V,J,MSc,H,P,A).main() @ &m : res.`2] <= Pr[ShortfallTrial(V,J,MSc,H,P,A).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1}.`2 => res{2}) => //; proc.
+seq 3 3 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,glob FO,p,q} /\
+ pp_ok FO.h{1} p{1}.`1 /\ setup_ok FO.h{1} p{1}.`3).
++ call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  call (_ : ={glob V,glob J,glob MSc,glob H,glob FO} ==> ={glob V,glob J,glob MSc,glob H,glob FO,res} /\ pp_ok FO.h{1} res{1}.`1 /\ setup_ok FO.h{1} res{1}.`3).
+  - conseq (_ : ={glob V,glob J,glob MSc,glob H,glob FO} ==> ={glob V,glob J,glob MSc,glob H,glob FO,res}) honest_setup _ => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},p{1},q{1} => h0 rp qp.
+seq 1 1 : (r{1}<>None => (!relation_at FO.h{1} p{1} (oget r{1}).`1 (oget r{1}).`2 \/ (oget r{1}).`1.`1.`3<>STMS.STMSO.ww{1}) => b{2}).
++ have [hok|hok] : (pp_ok h0 rp.`1 /\ setup_ok h0 rp.`3) \/ !(pp_ok h0 rp.`1 /\ setup_ok h0 rp.`3) by smt().
+  - call (prefix_invalid h0 rp qp _ _); by auto => /> /#.
+  by exfalso => &1 &2 /> /#.
+sp; if{1}; last by auto.
+sp; if{1}; last by auto => /> /#.
+have hl : islossless S(FO).aver by proc; sp; if; [call verify_ll | ]; auto.
+wp; call{1} hl; call{1} prove_ll; by auto => /> /#.
+qed.
+
+lemma correctness_shortfall_ps &m :
+ Pr[STMS.AggCorr(OracleSTMS(V,J,MSc,H,P),FO,A).main() @ &m : res] <=
+ Pr[ShortfallTrial(V,J,MSc,H,P,A).main() @ &m : res] +
+ Pr[PS.Complete(OracleRS(V,J,MSc,H),P,FO,SelectionPrefix(V,J,MSc,H,P,A)).main() @ &m : res].
+proof. have := correctness_ps_bound &m; have := selection_shortfall &m; smt(). qed.
 end section Completeness.
