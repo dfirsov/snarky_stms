@@ -281,30 +281,31 @@ move=> hu hw; apply (stake_mono ws _ _ hw).
 rewrite subsetP => i; have h := hu tp ks; rewrite !in_fsetU; smt(in_fsetU).
 qed.
 
-section OracleTransfer.
-declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
-declare module H <: LH.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc}.
-declare module P <: PS.PS {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H}.
-declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
-declare module B <: STMS.Adv_UF {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
-declare module C <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
-local module S = STMSc(MSc,H,P).
+section SchemeTransfer.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-S}.
+declare module B <: STMS.Adv_UF {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-S}.
+declare module C <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-S}.
+declare axiom invalid_domain_row (g : glob S) (h : in_t -> out_t) (v : vk) :
+ phoare [STMS.STMSO(S,FO).sign_row :
+  !app_msp m /\ oget STMS.STMSO.vk.[i]=v /\ (glob S)=g /\ FO.h=h
+  ==> res=nseq n (v,None) /\ (glob S)=g /\ FO.h=h] = 1%r.
 local lemma paper_gen :
  equiv [PaperAdapterO(STMS.STMSO(S,FO)).gen ~ PaperO(S).gen :
- ={arg} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ={arg} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}
- ==> ={res} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ==> ={res} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}].
 proof.
-proc; inline StopO(STMS.STMSO(S,FO)).gen AbortO(S).gen STMS.STMSO(S,FO).gen S(FO).kgen.
+proc; inline StopO(STMS.STMSO(S,FO)).gen AbortO(S).gen STMS.STMSO(S,FO).gen.
 sp; if => //.
 + sp; if => //.
   - sp; if => //.
@@ -318,13 +319,13 @@ by auto => /> /#.
 qed.
 local lemma paper_corrupt :
  equiv [PaperAdapterO(STMS.STMSO(S,FO)).corrupt ~ PaperO(S).corrupt :
- ={arg} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ={arg} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}
- ==> ={res} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ==> ={res} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -336,38 +337,38 @@ auto => />; smt(in_fsetU in_fsetD in_fset1).
 qed.
 local lemma row_eq :
  equiv [STMS.STMSO(S,FO).sign_row ~ STMS.STMSO(S,FO).sign_row :
- ={arg} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ={arg} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2} ==> ={res} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2} ==> ={res} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}].
 proof.
-proc; while (={i,m,vks,j,rw} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+proc; while (={i,m,vks,j,rw} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
++ wp; call (: ={glob FO}); first by sim.
   by auto.
 by auto.
 qed.
 
 local lemma paper_sign :
  equiv [PaperAdapterO(STMS.STMSO(S,FO)).sign ~ PaperO(S).sign :
- ={arg} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ={arg} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}
- ==> ={res} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ ==> ={res} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -379,24 +380,24 @@ proc; sp; if => //.
   - if{1}.
     * inline STMS.STMSO(S,FO).sign STMS.STMSO(S,FO).sign_row.
       sp; rcondt{1} 1; first by auto => /> /#.
-      wp; while (={j,i,m,vks} /\ rw{1}=rw0{2} /\ i0{1}=i{1} /\ i0{2}=i{2} /\ m0{1}=m{1} /\ m0{2}=m{2} /\ vks0{1}=vks{1} /\ vks0{2}=vks{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+      wp; while (={j,i,m,vks} /\ rw{1}=rw0{2} /\ i0{1}=i{1} /\ i0{2}=i{2} /\ m0{1}=m{1} /\ m0{2}=m{2} /\ vks0{1}=vks{1} /\ vks0{2}=vks{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-      + wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
+      + wp; call (: ={glob FO}); first by sim.
         by auto.
       auto => />; smt(exposure_update_base).
     wp.
-    ecall{2} (invalid_row MSc H P (glob MSc){1} (glob H){1} (glob P){1} FO.h{1} (oget Public.keys{1}.[i{1}])).
+    ecall{2} (invalid_domain_row (glob S){1} FO.h{1} (oget Public.keys{1}.[i{1}])).
     auto => />; smt(exposure_update_extra).
   by auto.
 qed.
 local lemma paper_finish :
  equiv [Finish(S,FO).run ~ Finish(S,FO).run :
  ={vks,a,m,sigma} /\ p{1}=p{2} `\` STMS.signers Public.extra{1} m{2}.`1 vks{2} /\
-={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -404,22 +405,22 @@ local lemma paper_finish :
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2} ==> ={res}].
 proof.
 proc; sp; if => //.
-seq 2 2 : (={vks,a,m,sigma,ok,tt,b} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+seq 2 2 : (={vks,a,m,sigma,ok,tt,b} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
++ wp; call (: ={glob FO}); first by sim.
   auto => /> &1 &2 h; have hf := exposure_filter STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2} STMS.STMSO.hon{2} STMS.STMSO.vk{2} p{2} m{2}.`1 vks{2}; smt().
 if => //.
-seq 2 2 : (={vks,a,m,sigma} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+seq 2 2 : (={vks,a,m,sigma} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ while (={vks,a,m,sigma,l} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
++ while (={vks,a,m,sigma,l} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -427,20 +428,20 @@ seq 2 2 : (={vks,a,m,sigma} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,S
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
   - wp; call row_eq; by auto.
   by auto.
-seq 2 2 : (={tau,b,a,m} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.pp,STMS.STMSO.ww}).
-+ wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
+seq 2 2 : (={tau,b,a,m} /\ ={glob S,glob FO,STMS.STMSO.pp,STMS.STMSO.ww}).
++ wp; call (: ={glob FO}); first by sim.
   by auto.
 if => //.
-wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
+wp; call (: ={glob FO}); first by sim.
 by auto.
 qed.
 local lemma paper_game :
  equiv [Experiment(S,PaperCorrectnessAdapter(A)).main ~ PaperCorrectness(S,A).main :
- ={glob MSc,glob H,glob P,glob A} ==> ={res}].
+ ={glob S,glob A} ==> ={res}].
 proof.
 proc.
 seq 5 6 : (={glob A,b,ok} /\ !b{1} /\
- (ok{2} => 0<STMS.STMSO.nn{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ (ok{2} => 0<STMS.STMSO.nn{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -449,19 +450,19 @@ seq 5 6 : (={glob A,b,ok} /\ !b{1} /\
 + inline PaperCorrectnessAdapter(A,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
   wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
   - by proc; inline FO.get; auto => /> /#.
-  wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
+  wp; call (: ={glob FO}); first by sim.
   inline FO.init; auto => />; rewrite /exposure_union /STMS.signers /=.
   smt(size_ge0 size_eq0 fsetUid).
 if => //.
 inline PaperCorrectnessAdapter(A,FO,STMS.STMSO(S,FO)).find.
 seq 1 1 : ((vks{1},a{1},m{1},p{1},sigma{1})=r{2} /\
- !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
  Public.keys{1}=STMS.STMSO.vk{2} /\
  exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ call (: ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
++ call (: ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
  STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
  Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
  Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
@@ -483,9 +484,9 @@ rcondt{2} 1; first by auto.
 wp; call paper_finish; by auto => /> /#.
 qed.
 
-lemma paper_correctness &m :
- Pr[PaperCorrectness(STMSc(MSc,H,P),A).main() @ &m : res]
- = Pr[STMS.AggCorr(STMSc(MSc,H,P),FO,PaperCorrectnessAdapter(A)).main() @ &m : res].
+lemma paper_correctness_interface &m :
+ Pr[PaperCorrectness(S,A).main() @ &m : res]
+ = Pr[STMS.AggCorr(S,FO,PaperCorrectnessAdapter(A)).main() @ &m : res].
 proof.
 have h1 : Pr[Experiment(S,PaperCorrectnessAdapter(A)).main() @ &m : res]
  = Pr[PaperCorrectness(S,A).main() @ &m : res] by byequiv paper_game.
@@ -493,6 +494,173 @@ have h2 : Pr[STMS.AggCorr(S,FO,PaperCorrectnessAdapter(A)).main() @ &m : res]
  = Pr[Experiment(S,PaperCorrectnessAdapter(A)).main() @ &m : res]
  by byequiv (experiment_eq S (PaperCorrectnessAdapter(A))).
 smt().
+qed.
+local lemma paper_uf_game : islossless S(FO).acheck => islossless S(FO).aver =>
+ equiv [STMS.UF(S,FO,PaperUFAdapter(B)).main ~ PaperUF(S,B).main :
+ ={glob S,glob B} ==> res{2} => res{1}].
+proof.
+move=> check_ll hv; proc.
+seq 5 6 : (={glob B,b,ok} /\ !b{1} /\
+ (ok{2} => 0<STMS.STMSO.nn{2} /\ all (fun x => 0<=x) STMS.STMSO.ws{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2})).
++ inline PaperUFAdapter(B,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
+  wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
+  - by proc; inline FO.get; auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  inline FO.init; auto => />; rewrite /exposure_union /STMS.signers /=.
+  smt(size_ge0 size_eq0 fsetUid).
+if => //.
+inline PaperUFAdapter(B,FO,STMS.STMSO(S,FO)).forge.
+seq 1 1 : ((vks0{1},a0{1},m0{1},tau0{1})=(vks{2},a{2},m{2},tau{2}) /\
+ !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ all (fun x => 0<=x) STMS.STMSO.ws{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
++ call (: ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
+  - conseq paper_gen => /> /#.
+  - conseq paper_corrupt => /> /#.
+  - conseq paper_sign => /> /#.
+  - by proc; inline FO.get; auto => /> /#.
+  by auto => /> /#.
+case (Abort.failed{2}).
++ rcondt{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto.
+  sp; rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
+rcondf{1} 1; first by auto => /> /#.
+rcondt{2} 1; first by auto.
+sp; if{2}.
++ rcondt{1} 1.
+  - auto => /> &1.
+    have hm := exposure_stake STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{m}
+      STMS.STMSO.ws{m} (STMS.STMSO.cor{m} `|` STMS.substituted STMS.STMSO.vk{m} vks{m} (size vks{m})) m{m}.`1 vks{m}.
+    smt().
+  seq 1 1 : (={ok,a,m,tau,b} /\ ={glob S,glob FO,STMS.STMSO.pp,STMS.STMSO.ww}).
+  - call (: ={glob FO}); first by sim.
+    by auto => /> /#.
+  if => //.
+  call (: ={glob FO}); first by sim.
+  by auto.
+if{1}; last by auto => /> /#.
+seq 1 0 : (!b{2}).
++ call{1} check_ll.
+  by auto.
+if{1}; [call{1} hv | ]; by auto.
+qed.
+
+lemma paper_unforgeability_interface &m :
+ islossless S(FO).acheck =>
+ islossless S(FO).aver =>
+ Pr[PaperUF(S,B).main() @ &m : res]
+ <= Pr[STMS.UF(S,FO,PaperUFAdapter(B)).main() @ &m : res].
+proof.
+move=> hc hv.
+byequiv (: ={glob S,glob B} ==> res{1} => res{2}) => //.
+symmetry; conseq (paper_uf_game hc hv) => /> /#.
+qed.
+local lemma paper_avkcorr_game :
+ equiv [STMS.AvkCorr(S,FO,PaperAvkCorrAdapter(C)).main ~ PaperAvkCorr(S,C).main :
+ ={glob S,glob C} ==> ={res}].
+proof.
+proc.
+seq 5 6 : (={glob C,b,ok} /\ !b{1} /\
+ (ok{2} => 0<STMS.STMSO.nn{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2})).
++ inline PaperAvkCorrAdapter(C,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
+  wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
+  - by proc; inline FO.get; auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  inline FO.init; auto => />; rewrite /exposure_union /STMS.signers /=.
+  smt(size_ge0 size_eq0 fsetUid).
+if => //.
+inline PaperAvkCorrAdapter(C,FO,STMS.STMSO(S,FO)).find.
+seq 1 1 : (vks0{1}=vks{2} /\
+ !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
++ call (: ={glob S,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
+ STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
+ Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
+ Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
+ Public.keys{1}=STMS.STMSO.vk{2} /\
+ exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
+  - conseq paper_gen => /> /#.
+  - conseq paper_corrupt => /> /#.
+  - conseq paper_sign => /> /#.
+  - by proc; inline FO.get; auto => /> /#.
+  by auto => /> /#.
+case (Abort.failed{2}).
++ rcondt{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto.
+  sp; rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
+rcondf{1} 1; first by auto => /> /#.
+rcondt{2} 1; first by auto.
+sim; auto => /> /#.
+qed.
+
+lemma paper_avk_correctness_interface &m :
+ Pr[PaperAvkCorr(S,C).main() @ &m : res]
+ = Pr[STMS.AvkCorr(S,FO,PaperAvkCorrAdapter(C)).main() @ &m : res].
+proof.
+have h : Pr[STMS.AvkCorr(S,FO,PaperAvkCorrAdapter(C)).main() @ &m : res]
+ = Pr[PaperAvkCorr(S,C).main() @ &m : res] by byequiv paper_avkcorr_game.
+smt().
+qed.
+end section SchemeTransfer.
+
+section OracleTransfer.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
+declare module B <: STMS.Adv_UF {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
+declare module C <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}.
+local module S = STMSc(MSc,H,P).
+local lemma invalid_domain (g:glob S) h v :
+ phoare [STMS.STMSO(S,FO).sign_row :
+ !app_msp m /\ oget STMS.STMSO.vk.[i]=v /\ (glob S)=g /\ FO.h=h ==>
+ res=nseq n (v,None) /\ (glob S)=g /\ FO.h=h]=1%r.
+proof.
+proc*; exlim (glob MSc), (glob H), (glob P) => gm gh gp.
+call (invalid_row MSc H P gm gh gp h v); by auto => /> /#.
+qed.
+lemma paper_correctness &m :
+ Pr[PaperCorrectness(STMSc(MSc,H,P),A).main() @ &m : res]
+ = Pr[STMS.AggCorr(STMSc(MSc,H,P),FO,PaperCorrectnessAdapter(A)).main() @ &m : res].
+proof.
+exact (paper_correctness_interface S A invalid_domain &m).
+qed.
+lemma paper_unforgeability &m :
+ islossless STMSc(MSc,H,P,FO).aver =>
+ Pr[PaperUF(STMSc(MSc,H,P),B).main() @ &m : res]
+ <= Pr[STMS.UF(STMSc(MSc,H,P),FO,PaperUFAdapter(B)).main() @ &m : res].
+proof.
+apply (paper_unforgeability_interface S B invalid_domain &m); by proc; auto.
+qed.
+lemma paper_avk_correctness &m :
+ Pr[PaperAvkCorr(STMSc(MSc,H,P),C).main() @ &m : res]
+ = Pr[STMS.AvkCorr(STMSc(MSc,H,P),FO,PaperAvkCorrAdapter(C)).main() @ &m : res].
+proof.
+exact (paper_avk_correctness_interface S C invalid_domain &m).
 qed.
 lemma paper_find_ll :
  (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
@@ -538,135 +706,6 @@ have he := normalized_correctness S (PaperCorrectnessAdapter(A)) &m hg hs hc ha 
 by rewrite (paper_correctness &m).
 qed.
 
-local lemma paper_uf_game : islossless S(FO).aver =>
- equiv [STMS.UF(S,FO,PaperUFAdapter(B)).main ~ PaperUF(S,B).main :
- ={glob MSc,glob H,glob P,glob B} ==> res{2} => res{1}].
-proof.
-move=> hv; proc.
-seq 5 6 : (={glob B,b,ok} /\ !b{1} /\
- (ok{2} => 0<STMS.STMSO.nn{2} /\ all (fun x => 0<=x) STMS.STMSO.ws{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2})).
-+ inline PaperUFAdapter(B,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
-  wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
-  - by proc; inline FO.get; auto => /> /#.
-  wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
-  inline FO.init; auto => />; rewrite /exposure_union /STMS.signers /=.
-  smt(size_ge0 size_eq0 fsetUid).
-if => //.
-inline PaperUFAdapter(B,FO,STMS.STMSO(S,FO)).forge.
-seq 1 1 : ((vks0{1},a0{1},m0{1},tau0{1})=(vks{2},a{2},m{2},tau{2}) /\
- !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ all (fun x => 0<=x) STMS.STMSO.ws{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ call (: ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-  - conseq paper_gen => /> /#.
-  - conseq paper_corrupt => /> /#.
-  - conseq paper_sign => /> /#.
-  - by proc; inline FO.get; auto => /> /#.
-  by auto => /> /#.
-case (Abort.failed{2}).
-+ rcondt{1} 1; first by auto => /> /#.
-  rcondf{2} 1; first by auto.
-  sp; rcondf{1} 1; first by auto => /> /#.
-  by auto => /> /#.
-rcondf{1} 1; first by auto => /> /#.
-rcondt{2} 1; first by auto.
-sp; if{2}.
-+ rcondt{1} 1.
-  - auto => /> &1.
-    have hm := exposure_stake STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{m}
-      STMS.STMSO.ws{m} (STMS.STMSO.cor{m} `|` STMS.substituted STMS.STMSO.vk{m} vks{m} (size vks{m})) m{m}.`1 vks{m}.
-    smt().
-  seq 1 1 : (={ok,a,m,tau,b} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.pp,STMS.STMSO.ww}).
-  - call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
-    by auto => /> /#.
-  if => //.
-  call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
-  by auto.
-if{1}; last by auto => /> /#.
-seq 1 0 : (!b{2}).
-+ call{1} (_: true ==> true); first by proc; auto.
-  by auto.
-if{1}; [call{1} hv | ]; by auto.
-qed.
-
-lemma paper_unforgeability &m :
- islossless STMSc(MSc,H,P,FO).aver =>
- Pr[PaperUF(STMSc(MSc,H,P),B).main() @ &m : res]
- <= Pr[STMS.UF(STMSc(MSc,H,P),FO,PaperUFAdapter(B)).main() @ &m : res].
-proof.
-move=> hv.
-byequiv (: ={glob MSc,glob H,glob P,glob B} ==> res{1} => res{2}) => //.
-symmetry; conseq (paper_uf_game hv) => /> /#.
-qed.
-local lemma paper_avkcorr_game :
- equiv [STMS.AvkCorr(S,FO,PaperAvkCorrAdapter(C)).main ~ PaperAvkCorr(S,C).main :
- ={glob MSc,glob H,glob P,glob C} ==> ={res}].
-proof.
-proc.
-seq 5 6 : (={glob C,b,ok} /\ !b{1} /\
- (ok{2} => 0<STMS.STMSO.nn{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2})).
-+ inline PaperAvkCorrAdapter(C,FO,STMS.STMSO(S,FO)).setw STMS.STMSO(S,FO).setw STMS.STMSO(S,FO).init.
-  wp; call (: ={glob FO} /\ !Stop.failed{1} /\ !Abort.failed{2}).
-  - by proc; inline FO.get; auto => /> /#.
-  wp; call (: ={glob MSc,glob H,glob P,glob FO}); first by sim.
-  inline FO.init; auto => />; rewrite /exposure_union /STMS.signers /=.
-  smt(size_ge0 size_eq0 fsetUid).
-if => //.
-inline PaperAvkCorrAdapter(C,FO,STMS.STMSO(S,FO)).find.
-seq 1 1 : (vks0{1}=vks{2} /\
- !b{1} /\ !b{2} /\ 0<STMS.STMSO.nn{2} /\ ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-+ call (: ={glob MSc,glob H,glob P,glob FO,STMS.STMSO.hon,STMS.STMSO.cor,
- STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.sk,STMS.STMSO.vk,STMS.STMSO.ws,STMS.STMSO.ww} /\
- Stop.failed{1}=Abort.failed{2} /\ Stop.nn{1}=STMS.STMSO.nn{2} /\
- Public.hon{1}=STMS.STMSO.hon{2} /\ Public.cor{1}=STMS.STMSO.cor{2} /\
- Public.keys{1}=STMS.STMSO.vk{2} /\
- exposure_union STMS.STMSO.sgnd{1} Public.extra{1} STMS.STMSO.sgnd{2}).
-  - conseq paper_gen => /> /#.
-  - conseq paper_corrupt => /> /#.
-  - conseq paper_sign => /> /#.
-  - by proc; inline FO.get; auto => /> /#.
-  by auto => /> /#.
-case (Abort.failed{2}).
-+ rcondt{1} 1; first by auto => /> /#.
-  rcondf{2} 1; first by auto.
-  sp; rcondf{1} 1; first by auto => /> /#.
-  by auto => /> /#.
-rcondf{1} 1; first by auto => /> /#.
-rcondt{2} 1; first by auto.
-sim; auto => /> /#.
-qed.
-
-lemma paper_avk_correctness &m :
- Pr[PaperAvkCorr(STMSc(MSc,H,P),C).main() @ &m : res]
- = Pr[STMS.AvkCorr(STMSc(MSc,H,P),FO,PaperAvkCorrAdapter(C)).main() @ &m : res].
-proof.
-have h : Pr[STMS.AvkCorr(S,FO,PaperAvkCorrAdapter(C)).main() @ &m : res]
- = Pr[PaperAvkCorr(S,C).main() @ &m : res] by byequiv paper_avkcorr_game.
-smt().
-qed.
 end section OracleTransfer.
 
 (* Abort transfer for the existing lottery grinding game. *)
