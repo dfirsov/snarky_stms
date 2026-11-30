@@ -153,3 +153,134 @@ rewrite RandomFacts.dlet_mu_main /E; apply RealSeries.eq_sum => g /=.
 by rewrite /k (hD &m (fun b=>b) g) /=; smt().
 qed.
 end section SourceLaw.
+
+(* Replay can use only the challenger-supplied query interface and public
+   commitment evaluator. In particular it cannot resample the auxiliary
+   table when restoring a declaration. *)
+module type CommitEval (O:C.FOracle) = {
+ proc eval(p:L.vc_pp,ks:L.vk option list,ws:int list) : digest option
+}.
+module MachineOn (O:C.FOracle) (AL:C.FAlg) (B:C.Adv_Fix) (I:C.FOracle) (AI:C.FAlgI) = {
+ proc init = B(O,AL(O)).init
+ proc next = B(O,AL(O)).next
+ proc getState = B(O,AL(O)).getState
+ proc setState = B(O,AL(O)).setState
+}.
+module SharedReplay (AL:C.FAlg) (B:C.Adv_Fix) (Com:CommitEval) (O:C.FOracle) = {
+ proc start(p:L.vc_pp) : unit = {
+   C.Fix.pvc <- p;
+   C.Fix.k <- 0; C.Fix.tr <- []; C.Fix.decl <- empty; C.Fix.pre <- empty; C.Fix.fl <- false;
+   C.FRun.s <@ B(O,AL(O)).init(p);
+   C.FRun.r <- C.RDeclare;
+   if (C.is_ask C.FRun.s) { C.FRun.r <@ C.Fix(AL,MachineOn(O,AL,B)).answer(C.ask_of C.FRun.s); }
+ }
+ proc find(pvc:L.vc_pp) : L.vk option list * int list * L.vk option list * int list = {
+   var y,l2,y2,c,st,out,d;
+   start(pvc); C.FRun(AL,MachineOn(O,AL,B)).loop();
+   C.CFix.l <- 0; out <- (witness,witness,witness,witness);
+   if (!C.Fix.fl) {
+     (C.CFix.l,y) <- C.done_of C.FRun.s;
+     d <@ Com(O).eval(pvc,y.`1,y.`2);
+     if (1 <= C.CFix.l <= C.Fix.k /\ d=C.Fix.decl.[C.CFix.l]) {
+       c <- (oget C.Fix.pre.[C.CFix.l]).`3;
+       st <- (oget C.Fix.pre.[C.CFix.l]).`5;
+       C.Fix.k <- C.CFix.l;
+       B(O,AL(O)).setState(st);
+       C.FRun.s <- C.FAsk (C.FDeclare c); C.FRun.r <- C.RDeclare;
+       C.FRun(AL,MachineOn(O,AL,B)).loop();
+       if (!C.Fix.fl) {
+         (l2,y2) <- C.done_of C.FRun.s;
+         d <@ Com(O).eval(pvc,y2.`1,y2.`2);
+         if (l2=C.CFix.l /\ d=C.Fix.decl.[C.CFix.l]) { out <- (y.`1,y.`2,y2.`1,y2.`2); }
+       }
+     }
+   }
+   return out;
+ }
+}.
+module type BindingAdversary (O:C.FOracle) = {
+ proc find(p:L.vc_pp) : L.vk option list * int list * L.vk option list * int list
+}.
+module Binding (A:BindingAdversary) = {
+ proc at(g:environment) : bool = {
+   var p,r,left,right;
+   Install.init(g);
+   p <$ dmap setup_coins (setup (C.omega L.FO.h));
+   r <@ A(C.OmO).find(p);
+   left <- evaluate (C.omega L.FO.h) p r.`1 r.`2;
+   right <- evaluate (C.omega L.FO.h) p r.`3 r.`4;
+   return left<>None /\ left=right /\ (r.`1,r.`2)<>(r.`3,r.`4);
+ }
+ proc main(law:environment distr) : bool = {
+   var g,b; g <$ law; b <@ at(g); return b;
+ }
+}.
+
+section ReplayTransfer.
+declare module AL <: C.FAlg {-L.FO,-C.Fix,-C.FRun,-C.CFix}.
+declare module B <: C.Adv_Fix {-L.FO,-C.Fix,-C.FRun,-C.CFix,-AL}.
+declare module Com <: CommitEval {-L.FO,-C.Fix,-C.FRun,-C.CFix,-AL,-B}.
+
+(* Public commitment evaluation is deterministic once its input and the
+   auxiliary oracle are fixed. Its implementation can query that oracle. *)
+declare axiom eval_spec g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+
+local module Replay = SharedReplay(AL,B,Com,C.OmO).
+local module B0 = MachineOn(C.OmO,AL,B).
+local lemma same_loop : equiv [C.FRun(AL,B0).loop ~ C.FRun(AL,B).loop :
+ ={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO} ==>
+ ={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO}].
+proof. proc; inline C.Fix(AL,B0).answer C.Fix(AL,B).answer; by sim. qed.
+
+local module ClassicStart = {
+ proc run(p:L.vc_pp) : unit = {
+   C.Fix.pvc <- p;
+   C.Fix.k <- 0; C.Fix.tr <- []; C.Fix.decl <- empty; C.Fix.pre <- empty; C.Fix.fl <- false;
+   C.FRun.s <@ B(C.OmO,AL(C.OmO)).init(p);
+   C.FRun.r <- C.RDeclare;
+   if (C.is_ask C.FRun.s) { C.FRun.r <@ C.Fix(AL,B).answer(C.ask_of C.FRun.s); }
+ }
+}.
+local lemma same_start : equiv [Replay.start ~ ClassicStart.run :
+ ={arg,glob B,glob AL,glob L.FO} ==> ={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO}].
+proof. proc; inline C.Fix(AL,B0).answer C.Fix(AL,B).answer; by sim. qed.
+local module FixedReplay = C.CFix(AL,B) with {
+ proc find [1 ~ { ClassicStart.run(pvc); }]
+}.
+local lemma same_replay : equiv [Replay.find ~ FixedReplay.find :
+ ={arg,glob B,glob AL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO,pvc,out} /\ C.omega L.FO.h{1}=fixed).
++ wp; call same_loop; call same_start; by auto.
+if; [by auto | | by auto].
+sp.
+exlim pvc{1},y{1} => p0 y0.
+seq 1 0 : (={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO,pvc,out,y} /\
+ C.CFix.l{1}=FixedReplay.l{2} /\ C.omega L.FO.h{1}=fixed /\ d{1}=evaluate fixed pvc{2} y{2}.`1 y{2}.`2).
++ call{1} (eval_spec fixed p0 y0.`1 y0.`2); by auto => /> /#.
+if; [by auto => /> /# | | by auto].
+seq 7 7 : (={glob B,glob AL,glob C.FRun,glob C.Fix,glob L.FO,pvc,out,y} /\
+ C.CFix.l{1}=FixedReplay.l{2} /\ C.omega L.FO.h{1}=fixed).
++ call same_loop; wp; call (: true); by auto => /> /#.
+if; [by auto | | by auto].
+sp; exlim pvc{1},y2{1} => p1 yy.
+wp; call{1} (eval_spec fixed p1 yy.`1 yy.`2); by auto => /> /#.
+qed.
+local module FixedBinding = C.LotBinding(FixedReplay) with { proc main [ 1 + ^ { L.FO.init(); } ] }.
+lemma binding_at &m :
+ Pr[Binding(SharedReplay(AL,B,Com)).at(fixed) @ &m : res]=Pr[C.LotBinding(C.CFix(AL,B)).main() @ &m : res].
+proof.
+have -> : Pr[Binding(SharedReplay(AL,B,Com)).at(fixed) @ &m : res]=Pr[FixedBinding.main() @ &m : res].
++ byequiv (: ={glob B,glob AL} /\ arg{1}=fixed ==> ={res}) => //; proc.
+  seq 1 1 : (={glob B,glob AL,glob L.FO} /\ C.omega L.FO.h{1}=fixed).
+  - call fixed_install; by auto.
+  proc change {1} 1 : {p <$ dmap setup_coins (setup fixed); }; first by rnd; skip => /> &1 ->.
+  wp; call same_replay; by rnd; auto => /> /#.
+byequiv (: ={glob B,glob AL} ==> ={res}) => //; proc.
+inline FixedReplay.find ClassicStart.run C.CFix(AL,B).find C.FRun(AL,B).start.
+
+swap{2} 4 -3; by sim.
+qed.
+end section ReplayTransfer.
