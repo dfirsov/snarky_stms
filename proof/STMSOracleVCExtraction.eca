@@ -1,0 +1,248 @@
+(* The oracle-aware UF source and PS extractor share the real adversarial
+   prefix, including all registry, signing and domain checks. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCPaper.
+clone include STMSOracleVCPaper.
+
+type candidate = vk option list * avk * msg * prf.
+op submitted (r:candidate option) : (avk*msg)*prf =
+ if r=None then witness else (((oget r).`2,(oget r).`3),(oget r).`4).
+
+module ForgePrefix (S:STMS.Scheme) (A:STMS.Adv_UF) (RO:MS.Oracle) = {
+ proc run(p:rpp,q:ps_pp) : candidate option = {
+   var w,ok,ks,a,m,pi,u,r;
+   STMS.STMSO.ws <- []; STMS.STMSO.nn <- 0; STMS.STMSO.ww <- 0;
+   STMS.STMSO.sk <- empty; STMS.STMSO.vk <- empty; STMS.STMSO.hon <- fset0;
+   STMS.STMSO.cor <- fset0; STMS.STMSO.sgnd <- empty; STMS.STMSO.pp <- (p,q);
+   r <- None;
+   w <@ A(RO,STMS.STMSO(S,RO)).setw(STMS.STMSO.pp);
+   ok <@ STMS.STMSO(S,RO).setw(w);
+   if (ok) {
+     (ks,a,m,pi) <@ A(RO,STMS.STMSO(S,RO)).forge();
+     u <- STMS.STMSO.cor `|` STMS.substituted STMS.STMSO.vk ks STMS.STMSO.nn
+                         `|` STMS.signers STMS.STMSO.sgnd m.`1 ks;
+     if (size ks=STMS.STMSO.nn /\ (STMS.stake STMS.STMSO.ws u)%r<=alpha*STMS.STMSO.ww%r /\ app_msp m) {
+       ok <@ S(RO).acheck(STMS.STMSO.pp,ks,STMS.STMSO.ws,a);
+       if (ok /\ STMS.STMSO.ww=a.`3 /\ mdom a m) { r <- Some (ks,a,m,pi); }
+     }
+   }
+   return r;
+ }
+ proc find(p:rpp,q:ps_pp) : (avk*msg)*prf = {
+   var r; r <@ run(p,q); return submitted r;
+ }
+}.
+
+module Forgery (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_UF) (RO:MS.Oracle_i) = {
+ proc main() : bool = {
+   var p,q,r,x,pi,b;
+   RO.init();
+   p <@ OracleRS(V,J,MSc,H,RO).setup();
+   q <@ P(OracleRS(V,J,MSc,H,RO),RO).setup(p);
+   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,RO).run(p,q);
+   (x,pi) <- submitted r; b <- false;
+   if (r<>None) { b <@ P(OracleRS(V,J,MSc,H,RO),RO).verify(q,x,pi); }
+   return b;
+ }
+}.
+
+module ExtractTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
+ proc main() : bool * (candidate * share list) option = {
+   var p,q,td0,r,x,pi,acc,z,ok,evidence;
+   FO.init(); PS.Traced(FO).init();
+   p <@ OracleRS(V,J,MSc,H,PS.Traced(FO)).setup();
+   (q,td0) <@ X(PS.Traced(FO)).setup_plus(p);
+   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,PS.Traced(FO)).run(p,q);
+   (x,pi) <- submitted r;
+   acc <@ P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify(q,x,pi);
+   evidence <- None;
+   if (acc) {
+     z <@ X(PS.Traced(FO)).extract(td0,q,x,pi,PS.Traced.tr);
+     if (z<>None) {
+       ok <@ OracleRS(V,J,MSc,H,FO).eval(p,x,oget z);
+       if (r<>None /\ ok) { evidence <- Some (oget r,oget z); }
+     }
+   }
+   return (r<>None /\ acc,evidence);
+ }
+}.
+
+section Extract.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module B = ForgePrefix(S,A).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Log = PS.Traced(FO).
+
+lemma failed_extraction &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : res.`1 /\ res.`2=None] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),A)).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ res{1}.`1 /\ res{1}.`2=None => res{2}) => //; proc.
+inline{2} B(Log).find.
+seq 7 10 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob FO,PS.Traced.tr,p,x,pi,r,acc} /\ q{1}=pp{2} /\ td0{1}=t{2} /\ !b{2}).
++ call (: ={glob V,glob J,glob MSc,glob H,glob FO,PS.Traced.tr}); try by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,PS.Traced.tr,glob STMS.STMSO}); try by sim.
+  wp; call (: ={glob FO,PS.Traced.tr}); try by sim.
+  call (: ={glob V,glob J,glob MSc,glob H,glob FO,PS.Traced.tr}); try by sim.
+  by inline FO.init Log.init; auto.
+sp; if; first by auto.
++ seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob FO,p,x,r,z} /\ acc{1} /\ evidence{1}=None).
+  - call (: ={glob FO,PS.Traced.tr}); try by sim.
+    by auto => />.
+  sp; if; first by auto.
+  - wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+    by auto => /> /#.
+  by auto => />.
+by auto => /> /#.
+qed.
+lemma untraced_uf &m :
+ Pr[STMS.UF(OracleSTMS(V,J,MSc,H,P),FO,A).main() @ &m : res]=
+ Pr[Forgery(V,J,MSc,H,P,A,FO).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A} ==> ={res}) => //; proc.
+inline{1} STMS.STMSO(S,FO).init S(FO).setup Components(V,J,MSc,H,P,FO).complete.
+inline{2} R(FO).setup B(FO).run.
+swap{1} 13 -2.
+seq 19 20 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO,ok} /\
+ STMS.STMSO.pp{1}=(p{2},q{2}) /\ !b{1} /\ r0{2}=None).
++ call (: ={glob STMS.STMSO}); try by sim.
+  call (: ={glob FO}); try by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  wp; call (: ={glob FO}); try by sim.
+  call (: ={glob FO}); try by sim.
+  by inline FO.init; auto.
+if; first by auto.
++ seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,a,m} /\
+ vks{1}=ks{2} /\ tau{1}=pi0{2} /\ STMS.STMSO.pp{1}=(p{2},q{2}) /\ !b{1} /\ r0{2}=None).
+  - call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}); try by sim.
+    by auto => />.
+  sp; if; first by auto => /> /#.
+  - seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,a,m,ok} /\
+   vks{1}=ks{2} /\ tau{1}=pi0{2} /\ STMS.STMSO.pp{1}=(p{2},q{2}) /\ !b{1} /\ r0{2}=None).
+    * call (: ={glob V,glob FO}); try by sim.
+      by auto.
+    inline{1} S(FO).aver.
+    if{2}.
+    * rcondt{1} 1; first by auto => /> /#.
+      sp; rcondt{1} 1; first by auto => /> /#.
+      rcondt{2} 1; first by auto => />.
+      wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+      by auto => />; rewrite /submitted /= /#.
+    sp; rcondf{2} 1; first by auto => />.
+    if{1}; last by auto => /> /#.
+    sp; rcondf{1} 1; first by auto => /> /#.
+    by auto => /> /#.
+  sp; rcondf{2} 1; by auto => /> /#.
+sp; rcondf{2} 1; by auto => /> /#.
+qed.
+local lemma trace_get : equiv [FO.get ~ Log.get : ={arg,FO.h} ==> ={res,FO.h}].
+proof. proc; inline FO.get; auto. qed.
+local lemma trace_relation_setup : equiv [R(FO).setup ~ R(Log).setup :
+ ={glob V,glob MSc,glob H,FO.h} ==> ={res,glob V,glob MSc,glob H,FO.h}].
+proof.
+proc; call (: ={FO.h}); first by exact trace_get.
+call (: ={FO.h}); first by exact trace_get.
+call (: ={FO.h}); first by exact trace_get.
+by auto.
+qed.
+local lemma trace_relation_eval : equiv [R(FO).eval ~ R(Log).eval :
+ ={arg,glob V,glob J,glob MSc,glob H,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,FO.h}].
+proof. by proc; sim (: ={FO.h}); proc; inline *; auto. qed.
+local lemma trace_prefix : equiv [B(FO).run ~ B(Log).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,glob STMS.STMSO} ==>
+ ={res,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,glob STMS.STMSO}].
+proof. proc; sim (: ={FO.h}); proc; inline *; auto. qed.
+local lemma trace_verify : equiv [P(R(FO),FO).verify ~ P(R(Log),Log).verify :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+proof.
+proc (={glob V,glob J,glob MSc,glob H,FO.h}) => //.
++ by proc; inline FO.get; auto.
++ by conseq trace_relation_setup => />.
+by conseq trace_relation_eval => /> /#.
+qed.
+lemma untraced_verify_ll :
+ islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify =>
+ islossless P(OracleRS(V,J,MSc,H,FO),FO).verify.
+proof.
+move=> hv; bypr => &m _.
+have -> : Pr[P(R(FO),FO).verify(pp{m},x{m},pi{m}) @ &m : true] =
+ Pr[P(R(Log),Log).verify(pp{m},x{m},pi{m}) @ &m : true] by byequiv trace_verify.
+by byphoare hv.
+qed.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+lemma accepted_score &m :
+ Pr[Forgery(V,J,MSc,H,P,A,FO).main() @ &m : res]=Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : res.`1].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1}=res{2}.`1) => //; proc.
+seq 4 5 : (={glob V,glob J,glob MSc,glob H,glob P,FO.h,r,p,q}).
++ call trace_prefix; call augmented_setup; call trace_relation_setup.
+  by inline FO.init Log.init; auto.
+sp; if{1}.
++ seq 1 1 : (r{2}<>None /\ b{1}=acc{2}).
+  - call trace_verify; by auto => /> /#.
+  sp; if{2}; last by auto => /> /#.
+  seq 0 1 : (r{2}<>None /\ b{1}=acc{2}); first by call{2} extract_ll; auto.
+  if{2}; last by auto => /> /#.
+  wp; call{2} relation_ll; by auto => /> /#.
+seq 0 1 : (r{2}=None /\ !b{1}); first by call{2} verify_ll; auto => /> /#.
+sp; if{2}; last by auto => /> /#.
+seq 0 1 : (r{2}=None /\ !b{1}); first by call{2} extract_ll; auto.
+if{2}; last by auto => /> /#.
+wp; call{2} relation_ll; by auto => /> /#.
+qed.
+lemma oracle_uf_extraction &m :
+ Pr[STMS.UF(OracleSTMS(V,J,MSc,H,P),FO,A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),A)).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : res.`2<>None].
+proof.
+rewrite untraced_uf accepted_score Pr[mu_split res.`2=None].
+have hf := failed_extraction &m.
+have hv : Pr[Trial.main() @ &m : res.`1 /\ !(res.`2=None)] <= Pr[Trial.main() @ &m : res.`2<>None] by rewrite Pr[mu_sub].
+smt().
+qed.
+end section Extract.
+
+section PaperExtraction.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+lemma paper_uf_extraction &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m : res.`2<>None].
+proof.
+have hh := untraced_verify_ll V J MSc H P verify_ll.
+have hp := paper_oracle_vc_uf V J MSc H P A commit_frame &m hh.
+have he := oracle_uf_extraction V J MSc H P X (PaperUFAdapter(A)) augmented_setup verify_ll extract_ll relation_ll &m.
+smt().
+qed.
+end section PaperExtraction.
