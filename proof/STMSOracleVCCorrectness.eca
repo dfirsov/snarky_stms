@@ -1,0 +1,158 @@
+(* Factor the actual aggregate-correctness finalizer at its PS witness. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCAggregation.
+clone include STMSOracleVCAggregation.
+
+module WitnessSelection (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme)
+ (H:LH.Scheme) (P:PS.PS) (O:MS.Oracle) = {
+ proc prepare(vks:vk option list,a:avk,m:msg,p:int fset,sigma:STMS.family) : share list option = {
+   var ok,tt,sel,r;
+   r <- None;
+   if (size vks=STMS.STMSO.nn) {
+     ok <@ OracleSTMS(V,J,MSc,H,P,O).acheck(STMS.STMSO.pp,vks,STMS.STMSO.ws,a);
+     tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd vks m p;
+     if (ok /\ mdom a m /\ beta_*STMS.STMSO.ww%r <= (STMS.stake STMS.STMSO.ws tt)%r) {
+       sigma <@ TerminalRows(OracleSTMS(V,J,MSc,H,P),O).run(vks,m,tt,sigma);
+       sel <@ AggregateSelection(V,J,MSc,H,O).select(STMS.STMSO.pp.`1,a,m,sigma);
+       r <- Some sel;
+     }
+   }
+   return r;
+ }
+ proc finish(vks:vk option list,a:avk,m:msg,p:int fset,sigma:STMS.family) : bool = {
+   var r,b,pi,ok;
+   r <@ prepare(vks,a,m,p,sigma);
+   b <- false;
+   if (r<>None) {
+     b <- true;
+     if (size (oget r)=t) {
+       pi <@ P(OracleRS(V,J,MSc,H,O),O).prove(STMS.STMSO.pp.`2,(a,m),oget r);
+       ok <@ OracleSTMS(V,J,MSc,H,P,O).aver(STMS.STMSO.pp,a,m,pi,STMS.STMSO.ww);
+       b <- !ok;
+     }
+   }
+   return b;
+ }
+}.
+
+section Factor.
+declare module V <: OracleVC {-FO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-V,-J,-MSc,-H}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module W = WitnessSelection(V,J,MSc,H,P,FO).
+
+lemma finish_selection :
+ equiv [Finish(OracleSTMS(V,J,MSc,H,P),FO).run ~ WitnessSelection(V,J,MSc,H,P,FO).finish :
+  ={arg,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}
+  ==> ={res,glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}].
+proof.
+proc; inline{2} W.prepare.
+sp; if; first by auto => /> /#.
+seq 2 2 : (={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P,tt} /\ ok{1}=ok0{2} /\
+ a{1}=a0{2} /\ m{1}=m0{2} /\ vks{1}=vks0{2} /\ sigma{1}=sigma0{2} /\
+ a{1}=a{2} /\ m{1}=m{2} /\ !b{1} /\ r0{2}=None).
++ wp; call (: ={glob V,glob FO}); try by sim.
+  by auto => />; smt().
+if; first by auto => /> /#.
+inline{2} TerminalRows(S,FO).run; sp.
+seq 1 2 : (={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P,a,m} /\ a{1}=a0{2} /\ m{1}=m0{2} /\ sigma{1}=sigma0{2} /\ mdom a{1} m{1}).
++ wp; while (={l,glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P} /\
+ sigma{1}=sigma1{2} /\ m{1}=m1{2} /\ vks{1}=ks{2}).
+  - wp; call (: ={glob STMS.STMSO,glob V,glob J,glob MSc,glob H,glob P,glob FO}); try by sim.
+    by auto => />.
+  by auto => /> /#.
+inline{1} S(FO).asig; sp; rcondt{1} 1; first by auto => /> /#.
+seq 1 1 : (={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P,a,m,sel} /\ a0{1}=a{1} /\ m0{1}=m{1} /\ pp{1}=STMS.STMSO.pp{1} /\ r{1}=None).
++ call (: ={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P}); try by sim.
+  by auto => /> /#.
+sp; rcondt{2} 1; first by auto => /> /#.
+sp; if; first by auto => /> /#.
++ seq 1 1 : (={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P,a,m,pi}).
+  - call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+    by auto => /> /#.
+  sp; rcondt{1} 1; first by auto => /> /#.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO}); try by sim.
+  by auto => /> /#.
++ sp; rcondf{1} 1; by auto => /> /#.
++ sp; rcondf{2} 1; by auto => /> /#.
+sp; rcondf{2} 1; by auto => /> /#.
+qed.
+declare op honest_aux : (in_t->out_t) -> vc_pp -> entry list -> aux -> bool.
+declare axiom commit_valid h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y /\ honest_aux h p y (oget res).`2].
+declare axiom open_valid h p y a i : hoare [V(FO).vopen :
+ arg=(p,cv h p y,a,i) /\ FO.h=h /\ setup_ok h p /\ honest_aux h p y a /\
+ admissible y /\ 1<=i<=size y ==> opens h p y i res].
+declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
+ arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
+ ver_f h p k x res /\ project_at h p res=projf h p s x].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
+ projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
+
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom ver_value h p k m s : hoare [MSc(FO).ver : arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s].
+
+declare axiom akey_value h p ks : hoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+declare axiom asig_value h p l : hoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l].
+declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
+
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+
+local lemma checked_key h (p:rpp) q ks ws a :
+ setup_ok h p.`3 =>
+ hoare [S(FO).acheck : arg=((p,q),ks,ws,a) /\ FO.h=h ==> res=(keyval h p.`3 ks ws=Some a)].
+proof.
+move=> hp; proc; inline Keys(V,FO).make; sp; if; last by auto => />; rewrite /keyval; smt().
+wp; call (commit_valid h p.`3 (registry ks ws)).
+auto => />; rewrite /keyval; smt(valid_registry).
+qed.
+
+lemma terminal_witness h (p0:rpp) q ks0 ws0 a0 m0 tt0 skm vkm :
+ setup_ok h p0.`3 => pp_ok h p0.`1 =>
+ terminal_keys h p0 ks0 tt0 skm vkm =>
+ !short_real h p0.`1 p0.`2 skm vkm ws0 (wtotal ws0) m0 tt0 =>
+ hoare [WitnessSelection(V,J,MSc,H,P,FO).prepare :
+ vks=ks0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+ STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm /\
+ tt0=tset STMS.STMSO.hon vkm STMS.STMSO.sgnd ks0 m0 p ==>
+ res<>None => size (oget res)=t /\ relation_at h p0 (a0,m0) (oget res) /\ a0.`3=wtotal ws0].
+proof.
+move=> hs hp ht hshort; proc; sp; if; last by auto.
+seq 2 : (ok=(keyval h p0.`3 ks0 ws0=Some a0) /\ tt=tt0 /\ r=None /\
+ vks=ks0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+ STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm).
++ wp; call (checked_key h p0 q ks0 ws0 a0 hs); by auto => /> /#.
+if; last by auto.
+have [hk|hk] : !(keyval h p0.`3 ks0 ws0=Some a0) \/ keyval h p0.`3 ks0 ws0=Some a0 by smt().
++ by conseq (_ : false ==> true); auto => /> /#.
+have [hm|hm] : !mdom a0 m0 \/ mdom a0 m0 by smt().
++ by conseq (_ : false ==> true); auto => /> /#.
+seq 1 : (vks=ks0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
+ terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sigma).
++ call (refresh_rows V J MSc H P honest_aux commit_valid open_valid sig_value proj_value hash_value app_domain defined
+ h p0 q a0 m0 ks0 ws0 tt0 skm vkm hs hk hm ht); by auto => /> /#.
+exlim sigma => sg.
+have [hr|hr] : !terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sg \/
+ terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sg by smt().
++ by conseq (_ : false ==> true); auto => /> /#.
+wp; call (selected_witness V J MSc H verify_value proj_value hash_value ver_value h p0 a0 m0 skm vkm ws0 tt0 sg hr hshort).
+have hrel := witness_relation V J MSc H verify_value proj_value hash_value ver_value akey_value asig_value aver_value agg_ok h p0 a0 m0.
+have hw : a0.`3=wtotal ws0 by move: hk; rewrite /keyval; case: (valid_keys ks0 ws0); smt().
+by auto => />; smt().
+qed.
+end section Factor.
