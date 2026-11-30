@@ -50,6 +50,8 @@ The lemma `paper_uf_individual_signatures` charges a failed individual verificat
 
 The lemma `paper_uf_counted_signatures` adds the paper aggregate-UF term with coefficient one. The reduction forwards the real signer’s key generation, corruption, and signing calls to the MS challenger. If an extracted position is uncounted, its honest key never signed the extracted topic, and the challenger accepts the aggregate signature. The remaining event has individually verifying shares at counted positions only. [Aggregate UF reduction and paper bound](proof/STMSOracleVCAggregateUF.eca)
 
+For the last term of (iii), `counted_lottery` proves that a consistent, individually verifying, all-counted witness meets the lottery checks when the signing and reveal logs correspond. The lemma `lottery_finish` proves that the oracle-aware lottery challenger accepts those slots with probability one. Connecting the actual reveal-oracle execution to those logs is still open. [Lottery checks](proof/STMSOracleVCLottery.eca)
+
 ## Lottery from binding · `thm:lottery-ro-bounds`
 
 **What maps.** `lottery_ro_bounds` has all four terms, including the square-root binding loss `sqrt(Q_lot · Adv^Binding)`. Q_lot counts the distinct raw lottery queries of the real game, finalization included (`ug_qlot`), as in the paper.

@@ -1,0 +1,199 @@
+(* The all-counted case of modular UF. The lottery challenger recomputes
+   the commitment and evaluates the signature projection through its oracle. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCAggregateUF.
+clone include STMSOracleVCAggregateUF.
+
+op reveal_log h (pvc : vc_pp) (ws : int list) (sg : (topic * vk option list, int fset) fmap)
+           (rv : (ms_msg, int fset) fmap) =
+  forall i tp vks, i \in STMS.signers sg tp vks => keyval h pvc vks ws = Some tp.`1 =>
+    i \in MS.signed_on rv (enc_top tp).
+
+op oracle_slot h (pms : ms_pp) (hk : hk) (ws : int list) (ww : int) (cu : int fset)
+           (x : ms_msg) (vks : vk option list) (s : int * int * sig) =
+  let k0 = oget (STMS.nth1 vks s.`2) in
+     s.`2 \in cu /\ STMS.nth1 vks s.`2 <> None
+  /\ ver_f h pms k0 x s.`3
+  /\ project_at h pms s.`3 <> None
+  /\ enc_lot x s.`1 (oget (project_at h pms s.`3)) <> None
+  /\ eval_f h hk (oget (enc_lot x s.`1 (oget (project_at h pms s.`3))))
+     < theta (nth 0 ws (s.`2 - 1)) ww.
+
+op lottery_accept h (pms : ms_pp) (hk : hk) (pvc : vc_pp) (ws : int list) (ww nn : int)
+         (cor : int fset) (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap)
+         (u : utag) (vks : vk option list) (sl : (int * int * sig) list) =
+  let c  = keyval h pvc vks ws in
+  let x  = enc_top (oget c, u) in
+  let cu = cor `|` STMS.substituted vkm vks nn `|` odflt fset0 rv.[x] in
+     size vks = nn /\ c <> None
+  /\ (STMS.stake ws cu)%r <= alpha * ww%r
+  /\ size sl = t
+  /\ sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl
+  /\ all (fun (s : int * int * sig) => 1 <= s.`1 <= n) sl
+  /\ (forall k, 0 <= k < t => oracle_slot h pms hk ws ww cu x vks (nth witness sl k)).
+
+lemma reveal_log_empty h pvc ws (rv : (ms_msg, int fset) fmap) : reveal_log h pvc ws empty rv.
+proof. by move=> i tp vks; rewrite /STMS.signers emptyE /= in_fset0. qed.
+
+lemma reveal_log_grow h pvc ws sg (rv : (ms_msg, int fset) fmap) x j :
+  reveal_log h pvc ws sg rv => reveal_log h pvc ws sg rv.[x <- MS.signed_on rv x `|` fset1 j].
+proof. by move=> hr i tp vks hi hak; apply/signed_on_grow/(hr i tp vks hi hak). qed.
+
+lemma reveal_log_add h pvc ws sg rv i (tp : topic) vks :
+  reveal_log h pvc ws sg rv =>
+  (keyval h pvc vks ws = Some tp.`1 => i \in MS.signed_on rv (enc_top tp)) =>
+  reveal_log h pvc ws sg.[(tp, vks) <- STMS.signers sg tp vks `|` fset1 i] rv.
+proof.
+move=> hr hi i' tp' vks'; rewrite /STMS.signers get_setE.
+case: ((tp', vks') = (tp, vks)) => [[->> ->>] | hne] /=; last by exact: hr.
+by rewrite in_fsetU in_fset1 => -[/hr | ->].
+qed.
+lemma counted_lottery h (p:rpp) (c:candidate) z ws sg nn ww vkm cor rv :
+ (forall pv cc i y o, verifies h pv cc i y o => 1<=i) =>
+ size c.`1=nn => keyval h p.`3 c.`1 ws=Some c.`2 => ww=wtotal ws =>
+ (STMS.stake ws (counted_positions cor vkm nn sg c))%r<=alpha*ww%r =>
+ relation_at h p (c.`2,c.`3) z => cons_open c.`1 ws z =>
+ !registry_clash h p.`3 ws sg c => ind_f h p.`1 c.`3 z =>
+ signing_log h p.`3 ws sg rv => reveal_log h p.`3 ws sg rv =>
+ counted_shares cor vkm nn sg (Some (c,z)) =>
+ lottery_accept h p.`1 p.`2 p.`3 ws ww nn cor vkm rv c.`3.`1.`2 c.`1 (slots z).
+proof.
+move=> positive hsz hc hww stake_ok hrs hco hreg hind up down.
+rewrite /counted_shares /= => counted.
+move: hrs; rewrite /relation_at /= => -[#] hmd hszt _ hsort _ _ _ hall _ _.
+have hm : c.`3.`1.`1=c.`2 by move: hmd; rewrite /mdom.
+have htopic : (c.`2,c.`3.`1.`2)=c.`3.`1 by rewrite -hm; case: (c.`3.`1).
+have hvk : valid_keys c.`1 ws by move: hc; rewrite /keyval; case: (valid_keys c.`1 ws).
+have hlen : c.`2.`2=size c.`1 by move: hc; rewrite /keyval hvk /=; smt().
+have hvsz : size ws=size c.`1 by move: hvk; rewrite /valid_keys /valid_stakes; smt().
+have hrv : MS.signed_on rv (enc_top c.`3.`1)=STMS.signers sg c.`3.`1 c.`1.
++ apply/fsetP => i; split.
+  - move=> /up [ks [hi hk]].
+    have hin : (c.`3.`1,ks) \in sg.
+    * by move: hi; rewrite /STMS.signers domE; case: (sg.[c.`3.`1,ks]) => //=; rewrite in_fset0.
+    have heq := no_registry_clash h p.`3 ws sg c hreg c.`3.`1 ks hin _; first by rewrite -hm.
+    by move: heq hi => ->.
+  move=> hi; apply (down i c.`3.`1 c.`1 hi); by rewrite hm.
+rewrite /lottery_accept hc /= htopic -/(MS.signed_on rv (enc_top c.`3.`1)) hrv hsz /=.
+split; first by move: stake_ok; rewrite /counted_positions.
+split; first by rewrite /slots size_map.
+split; first by rewrite /slots sorted_map.
+split.
++ apply/allP => s /mapP [g [hg ->]] /=.
+  move/allP: hall => /(_ g hg); rewrite /eligible_at => -[#] _ _ _ hl _.
+  exact: (enc_lot_idx _ _ _ hl).
+move=> k hk; have hkz : 0<=k<size z by smt().
+rewrite /slots (nth_map witness) //= /oracle_slot.
+pose g := nth witness z k; have hg : g \in z by apply mem_nth.
+move/allP: hall => /(_ g hg); rewrite /eligible_at => -[#] hpos hver hp hl hv.
+have hmin := positive _ _ _ _ _ hver.
+move/allP: hco => /(_ g hg); rewrite /= registry_nth // 1:/# => -[#] he ht.
+have hk1 : STMS.nth1 c.`1 g.`s_pos=Some g.`s_vk by rewrite /STMS.nth1 -he.
+move/allP: hind => /(_ g hg) /= [hvt _].
+rewrite hk1 /= hvt hp hl hww -ht hv /=.
+by move/allP: counted => /(_ g hg); rewrite /counted_positions.
+qed.
+
+module LotteryChecks (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) = {
+ proc slot(pm:ms_pp,k:hk,ws:int list,ww:int,cu:int fset,x:ms_msg,ks:vk option list,
+           s:int*int*sig) : bool = {
+   var j,i,om,b,ok,zf,l,v;
+   (j,i,om) <- s; b <- false;
+   if (i \in cu /\ STMS.nth1 ks i<>None) {
+     ok <@ MSc(O).ver(pm,oget (STMS.nth1 ks i),x,om);
+     zf <@ J(O).proj(pm,om);
+     l <- if zf=None then None else enc_lot x j (oget zf);
+     if (ok /\ l<>None) {
+       v <@ H(O).eval(k,oget l);
+       b <- v<theta (nth 0 ws (i-1)) ww;
+     }
+   }
+   return b;
+ }
+ proc slots(pm:ms_pp,k:hk,ws:int list,ww:int,cu:int fset,x:ms_msg,ks:vk option list,
+            sl:(int*int*sig) list) : bool = {
+   var j,b; j <- 0; b <- true;
+   while (b /\ j<t) {
+     b <@ slot(pm,k,ws,ww,cu,x,ks,nth witness sl j); j <- j+1;
+   }
+   return b;
+ }
+ proc finish(p:rpp,ws:int list,ww:int,nn:int,cor:int fset,vkm:(int,vk) fmap,rv:(ms_msg,int fset) fmap,
+             u:utag,ks:vk option list,sl:(int*int*sig) list) : bool = {
+   var c,x,cu,b; b <- false;
+   c <@ Keys(V,O).make(p.`3,ks,ws);
+   if (size ks=nn /\ c<>None) {
+     x <- enc_top (oget c,u); cu <- cor `|` STMS.substituted vkm ks nn `|` odflt fset0 rv.[x];
+     if ((STMS.stake ws cu)%r<=alpha*ww%r /\ size sl=t /\
+         sorted (fun (s1 s2:int*int*sig) => s1.`1<s2.`1) sl /\
+         all (fun (s:int*int*sig) => 1<=s.`1<=n) sl) {
+       b <@ slots(p.`1,p.`2,ws,ww,cu,x,ks,sl);
+     }
+   }
+   return b;
+ }
+}.
+module PaperOracleUnGrind (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (A:Adv_UnGrind) =
+ PaperUnGrind(MSc,H,A) with {
+ proc main [
+   ^UGO.pvc<$ ~ { UGO.pvc <@ V(FO).setup(); }
+   ^if.^if ~ { if (!Abort.failed) {
+     b <@ LotteryChecks(V,J,MSc,H,FO).finish((UGO.pms,UGO.hk,UGO.pvc),UGO.ws,UGO.ww,UGO.nn,UGO.cor,UGO.vk,UGO.rvld,u,vks,sl);
+   } }
+ ]
+}.
+
+section Check.
+declare module V <: OracleVC {-FO}.
+declare module J <: OracleProjection {-FO,-V}.
+declare module MSc <: MS.Scheme {-FO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-V,-J,-MSc}.
+local module Check = LotteryChecks(V,J,MSc,H,FO).
+declare axiom proj_value h p s : phoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom ver_value h p vk x s : phoare [MSc(FO).ver : arg=(p,vk,x,s) /\ FO.h=h ==> res=ver_f h p vk x s]=1%r.
+local lemma one_slot h pm0 k0 ws0 ww0 cu0 x0 ks0 s0 :
+ oracle_slot h pm0 k0 ws0 ww0 cu0 x0 ks0 s0 =>
+ phoare [Check.slot : arg=(pm0,k0,ws0,ww0,cu0,x0,ks0,s0) /\ FO.h=h ==> res]=1%r.
+proof.
+rewrite /oracle_slot => -[#] hin hk hv hp he hwin.
+proc; sp; rcondt 1; first by auto => /> /#.
+rcondt 4.
++ wp; call (_ : arg=(pm0,s0.`3) /\ FO.h=h ==> res=project_at h pm0 s0.`3); first by conseq (proj_value h pm0 s0.`3).
+  call (_ : arg=(pm0,oget (STMS.nth1 ks0 s0.`2),x0,s0.`3) /\ FO.h=h ==> res=ver_f h pm0 (oget (STMS.nth1 ks0 s0.`2)) x0 s0.`3);
+  first by conseq (ver_value h pm0 (oget (STMS.nth1 ks0 s0.`2)) x0 s0.`3).
+  by auto => /> /#.
+wp; call (hash_value h k0 (oget (enc_lot x0 s0.`1 (oget (project_at h pm0 s0.`3))))).
+wp; call (proj_value h pm0 s0.`3); call (ver_value h pm0 (oget (STMS.nth1 ks0 s0.`2)) x0 s0.`3).
+by auto => /> /#.
+qed.
+local lemma winning_slots h pm0 k0 ws0 ww0 cu0 x0 ks0 sl0 :
+ (forall j, 0<=j<t => oracle_slot h pm0 k0 ws0 ww0 cu0 x0 ks0 (nth witness sl0 j)) =>
+ phoare [Check.slots : arg=(pm0,k0,ws0,ww0,cu0,x0,ks0,sl0) /\ FO.h=h ==> res]=1%r.
+proof.
+move=> good; proc; while (b /\ 0<=j<=t /\ FO.h=h /\ (pm,k,ws,ww,cu,x,ks,sl)=(pm0,k0,ws0,ww0,cu0,x0,ks0,sl0)) (t-j).
++ move=> n0; exlim j => j0.
+  have [hj|hj] : 0<=j0<t \/ !(0<=j0<t) by smt().
+  - wp; call (one_slot h pm0 k0 ws0 ww0 cu0 x0 ks0 (nth witness sl0 j0) (good j0 hj)); by auto => /> /#.
+  by exfalso => &hr /> /#.
+by auto => />; smt(ge1_t).
+qed.
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==> res<>None /\ (oget res).`1=cv h p y]=1%r.
+lemma lottery_finish h (par:rpp) ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 :
+ setup_ok h par.`3 => lottery_accept h par.`1 par.`2 par.`3 ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 =>
+ phoare [LotteryChecks(V,J,MSc,H,FO).finish :
+ arg=(par,ws0,ww0,nn0,cor0,vkm0,rv0,u0,ks0,sl0) /\ FO.h=h ==> res]=1%r.
+proof.
+move=> hs; rewrite /lottery_accept /= => -[#] hsz hn hst hsl hsort hind good.
+pose xx := enc_top (oget (keyval h par.`3 ks0 ws0),u0).
+pose charged := cor0 `|` STMS.substituted vkm0 ks0 nn0 `|` odflt fset0 rv0.[xx].
+proc; rcondt 3.
++ call (make_value_h V h par.`3 ks0 ws0 (commitment h)); by auto => /> /#.
+rcondt 5.
++ wp; call (make_value_h V h par.`3 ks0 ws0 (commitment h)); by auto => /> /#.
+call (winning_slots h par.`1 par.`2 ws0 ww0 charged xx ks0 sl0 good).
+wp; call (make_value V h par.`3 ks0 ws0 (commitment h)).
+by auto => />; rewrite /charged /xx /#.
+qed.
+end section Check.
