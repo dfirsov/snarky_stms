@@ -1,0 +1,77 @@
+(* Generated-group corollaries of the Schnorr ROM reductions. *)
+require import AllCore Distr Finite.
+require SchnorrGroupBudget.
+clone include SchnorrGroupBudget.
+
+section Sample_uf.
+declare module A <: MS.Adv_HMS {-UniformRO,-MS.MSO,-Stop,-Abort,-Given,-Reduction,-Count,-MeterKeys,-IndvUFBudget.Limit}.
+declare axiom injective_encoding d u v : member d u => member d v => encode d u=encode d v => u=v.
+declare axiom terminate (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run.
+declare axiom qchal_ok : 0<=qchal.
+declare axiom qsign_ok : 0<=qsign.
+declare axiom qgen_ok : 1<=qgen.
+
+section AtDescription.
+declare op gd : desc.
+local clone GroupBudget as At with op d <- gd proof encoding by smt(injective_encoding).
+
+lemma per_description_uf &m :
+ Pr[ContinuingUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))).main(gd) @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*((Pr[DH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).real(gd) @ &m : res]-Pr[DH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).random(gd) @ &m : res])+(qchal+2)%r/F.p%r).
+proof.
+apply (At.conditional_uf (IndvUFBudget.Stopped(A)) &m qchal_ok qsign_ok qgen_ok).
+exact (IndvUFBudget.stopped_ll A terminate).
+qed.
+end section AtDescription.
+
+lemma generated_uf &m : is_finite (support grpgen) =>
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*(`|Pr[Generated(RealDH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))))).main() @ &m : res]|+(qchal+2)%r/F.p%r).
+proof.
+move=> hf hb.
+have hn := paper_native_indv_uf_normalized A &m qchal_ok qsign_ok qgen_ok terminate hb.
+rewrite (condition_ContinuingUF (IndvUFBudget.Capped(IndvUFBudget.Stopped(A))) &m) -(condition (ContinuingUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))) &m) in hn.
+have h := generated_ddh_bound (ContinuingUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))) (NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))))
+ ((qchal+1+qsign*(qchal+qsign))%r/F.p%r + qgen%r*(qchal+2)%r/F.p%r) qgen%r &m hf _ _; first by smt(qgen_ok).
++ move=> g hg; have hp := per_description_uf g &m; smt().
+smt().
+qed.
+end section Sample_uf.
+section Sample_pred.
+declare module A <: MS.Adv_HMP {-UniformRO,-MS.MSO,-Stop,-Abort,-Given,-Reduction,-Count,-MeterKeys,-ProjPredBudget.Limit}.
+declare axiom injective_encoding d u v : member d u => member d v => encode d u=encode d v => u=v.
+declare axiom terminate (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run.
+declare axiom qchal_ok : 0<=qchal.
+declare axiom qsign_ok : 0<=qsign_pred.
+declare axiom qgen_ok : 1<=qgen_pred.
+
+section AtDescription.
+declare op gd : desc.
+local clone GroupBudget as At with op d <- gd proof encoding by smt(injective_encoding).
+
+lemma per_description_pred &m :
+ Pr[ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))).main(gd) @ &m : res] <= (qsign_pred*(qchal+qsign_pred))%r/F.p%r +
+ qgen_pred%r*((Pr[DH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).real(gd) @ &m : res]-Pr[DH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).random(gd) @ &m : res])+3%r/F.p%r).
+proof.
+apply (At.conditional_pred (ProjPredBudget.Stopped(A)) &m qchal_ok qsign_ok qgen_ok).
+exact (ProjPredBudget.stopped_ll A terminate).
+qed.
+end section AtDescription.
+
+lemma generated_pred &m : is_finite (support grpgen) =>
+ hoare [ProjPredBudget.PaperSession(A).main : true ==> ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperProjPred(Native,UniformRO,A).main() @ &m : res] <= (qsign_pred*(qchal+qsign_pred))%r/F.p%r +
+ qgen_pred%r*(`|Pr[Generated(RealDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]|+3%r/F.p%r).
+proof.
+move=> hf hb.
+have hn := paper_native_proj_pred_normalized A &m qchal_ok qsign_ok qgen_ok terminate hb.
+rewrite (condition_ContinuingPred (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) &m) -(condition (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) &m) in hn.
+have h := generated_ddh_bound (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) (NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))
+ ((qsign_pred*(qchal+qsign_pred))%r/F.p%r + qgen_pred%r*3%r/F.p%r) qgen_pred%r &m hf _ _; first by smt(qgen_ok).
++ move=> g hg; have hp := per_description_pred g &m; smt().
+smt().
+qed.
+end section Sample_pred.

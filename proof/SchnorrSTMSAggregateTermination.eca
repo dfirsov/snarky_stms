@@ -6,7 +6,7 @@ module RuntimeOracle (O:S.MS.Oracle) = WithLottery(S.WithAux(O)).
 lemma runtime_lottery_distribution_ll : is_lossless T.dH.
 proof.
 rewrite /T.dH; apply T.HFE.MUniFinFun.dfun_ll => x.
-rewrite /T.dHout; apply dinter_ll; smt(T.M_ge2).
+rewrite /T.dHout; apply dinter_ll; smt(T.M_ge1).
 qed.
 section AMDirectTermination.
 declare module R <: T.AM.Oracle.

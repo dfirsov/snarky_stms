@@ -1,7 +1,7 @@
 (* ==================================================================== *)
 (* [thm:lottery-ro-fixing] and [thm:lottery-ro-bounds]: random-oracle   *)
 (* ungrindability bounds for the lottery Lot = (Hash, Com, MS) with     *)
-(* Com = STMS.AKey.                                                     *)
+(* a deterministic commitment, specialized below to STMS.AKey.         *)
 (*                                                                      *)
 (*   Adv^{alpha-UnGrind} <= Adv^{E-Fix}_{B_fix} + Adv^{Proj-Canon}_{B_can} *)
 (*                          + N Q_lot Adv^{Proj-Pred}_B                  *)
@@ -14,14 +14,22 @@
 require import AllCore List FSet FMap Distr DBool DInterval RealExp.
 require import StdOrder StdBigop.
 import RealOrder Bigreal.
-require LotteryFixSelector LotteryCount.
+require LotteryCommitSelector LotteryCount.
 
-clone include LotteryFixSelector.
+clone include LotteryCommitSelector.
 
 (* -------------------------------------------------------------------- *)
 (* Decoding ("the lottery encoding is efficiently decodable"): the      *)
 (* encodings are injective, so they have inverses.                      *)
 (* -------------------------------------------------------------------- *)
+axiom enc_lot_inj x j z x' j' z' :
+  enc_lot x j z <> None =>
+  enc_lot x j z = enc_lot x' j' z' =>
+  (x, j, z) = (x', j', z').
+
+abstract theory CommitmentBounds.
+clone include CommitmentSelectors.
+
 op dec_lot (l : lin) : (ms_msg * int * sproj) option =
   if exists (c : ms_msg * int * sproj), enc_lot c.`1 c.`2 c.`3 = Some l
   then Some (choiceb (fun (c : ms_msg * int * sproj) => enc_lot c.`1 c.`2 c.`3 = Some l) witness)
@@ -45,23 +53,23 @@ have := choicebP (fun (c : ms_msg * int * sproj) => enc_lot c.`1 c.`2 c.`3 = Som
 by move: hc => /= ->.
 qed.
 
-op dec_top (x : ms_msg) : topic option =
-  if exists tp, topic_valid tp /\ enc_top tp = x
-  then Some (choiceb (fun tp => topic_valid tp /\ enc_top tp = x) witness)
+op dec_top (x : ms_msg) : (digest * utag) option =
+  if exists tp, context_ok tp /\ context tp = x
+  then Some (choiceb (fun tp => context_ok tp /\ context tp = x) witness)
   else None.
 
-lemma dec_top_enc tp : topic_valid tp => dec_top (enc_top tp) = Some tp.
+lemma dec_top_enc tp : context_ok tp => dec_top (context tp) = Some tp.
 proof.
 move=> hv.
-rewrite /dec_top (_ : exists tp', topic_valid tp' /\ enc_top tp' = enc_top tp) /=; 1: by exists tp.
-have := choicebP (fun tp' => topic_valid tp' /\ enc_top tp' = enc_top tp) witness _; 1: by exists tp.
-by move=> /= [_ h]; apply (enc_top_inj _ _ hv h).
+rewrite /dec_top (_ : exists tp', context_ok tp' /\ context tp' = context tp) /=; 1: by exists tp.
+have := choicebP (fun tp' => context_ok tp' /\ context tp' = context tp) witness _; 1: by exists tp.
+by move=> /= [_ h]; apply (context_inj _ _ hv h).
 qed.
 
-lemma dec_topK x tp : dec_top x = Some tp => enc_top tp = x.
+lemma dec_topK x tp : dec_top x = Some tp => context tp = x.
 proof.
-rewrite /dec_top; case: (exists tp, topic_valid tp /\ enc_top tp = x) => //= h htp.
-have := choicebP (fun tp => topic_valid tp /\ enc_top tp = x) witness h.
+rewrite /dec_top; case: (exists tp, context_ok tp /\ context tp = x) => //= h htp.
+have := choicebP (fun tp => context_ok tp /\ context tp = x) witness h.
 by move: htp => /= ->.
 qed.
 
@@ -297,7 +305,7 @@ module UCore (As : Adv_UGS) (O : FOracle) (AL : FAlgI) (HO : HOr) (UO : UOr) = {
     return oget lt.[a];
   }
 
-  (* The finalizer of Game UnGrind (verification of slot 1 done).       *)
+  (* The finalizer of Game LotUnGrind (verification of slot 1 done).       *)
   proc fin() : unit = {
     var u, vks, sl, c, x, cu, k, j, i, om, ok, zf, l, v, b;
 
@@ -305,9 +313,9 @@ module UCore (As : Adv_UGS) (O : FOracle) (AL : FAlgI) (HO : HOr) (UO : UOr) = {
     vks <- fo.`2;
     sl  <- fo.`3;
     b <- false;
-    c <- akey pvc vks ws;
+    c <- lot_commit pvc vks ws;
     if (size vks = nn /\ c <> None) {
-      x  <- enc_top (oget c, u);
+      x  <- context (oget c, u);
       cu <- UOL.cor `|` STMS.substituted UOL.vk vks nn `|` odflt fset0 UOL.rvld.[x];
       if ((STMS.stake ws cu)%r <= alpha * ww%r /\ size sl = t /\
           sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl /\
@@ -349,9 +357,9 @@ module UCore (As : Adv_UGS) (O : FOracle) (AL : FAlgI) (HO : HOr) (UO : UOr) = {
     sl  <- fo.`3;
     r   <- None;
     ok1 <- false;
-    c   <- akey pvc vks ws;
+    c   <- lot_commit pvc vks ws;
     if (size vks = nn /\ c <> None) {
-      x  <- enc_top (oget c, u);
+      x  <- context (oget c, u);
       cu <- UOL.cor `|` STMS.substituted UOL.vk vks nn `|` odflt fset0 UOL.rvld.[x];
       if ((STMS.stake ws cu)%r <= alpha * ww%r /\ size sl = t /\
           sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) sl /\
@@ -652,7 +660,7 @@ module UGS (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) = {
 
     FO.init();
     HE.f <$ dH;
-    pv <$ VC.dsetup;
+    pv <$ commit_setup;
     s <@ UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).init(pv);
     while (is_ask s) {
       s <@ UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).next(RDeclare);
@@ -821,7 +829,7 @@ module BCan (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O
     var pv, s, u, vks, sl, x, r;
 
     HE.f <$ dH;
-    pv <$ VC.dsetup;
+    pv <$ commit_setup;
     s <@ UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).init2(pv, pp);
     while (is_ask s) {
       s <@ UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).next(RDeclare);
@@ -829,7 +837,7 @@ module BCan (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O
     r <- [];
     if (UCore.wn) {
       (u, vks, sl) <- UCore.fo;
-      x <- enc_top (oget (akey UCore.pvc vks UCore.ws), u);
+      x <- context (oget (lot_commit UCore.pvc vks UCore.ws), u);
       r <- map (fun (s : int * int * sig) => (oget (STMS.nth1 vks s.`2), x, s.`3)) sl;
     }
     return r;
@@ -949,7 +957,7 @@ module BPF (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) (RO : MS.Oracle) (O 
     UOP.stop <- false;
     UOP.px   <- None;
     UOP.out  <- witness;
-    pv <$ VC.dsetup;
+    pv <$ commit_setup;
     s <@ UCore(As, OmO, ALI(MSc, H, OmO), HPP, UOP(ALI(MSc, H, OmO), O)).init2(pv, pp);
     while (is_ask s /\ ! UOP.stop) {
       s <@ UCore(As, OmO, ALI(MSc, H, OmO), HPP, UOP(ALI(MSc, H, OmO), O)).next(RDeclare);
@@ -990,10 +998,10 @@ declare module H   <: LH.Scheme.
 declare module As  <: Adv_UGS.
 
 local lemma games_wf &m e :
-     Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res] = Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
+     Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res] = Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
   /\ Pr[UGS(MSc, H, As).main() @ &m : res] = Pr[UGS(MSc, H, As).main() @ &m : res]
   /\ Pr[Fix(ALI(MSc, H), BFix(As)).main(e) @ &m : res] = Pr[Fix(ALI(MSc, H), BFix(As)).main(e) @ &m : res]
-  /\ Pr[ComBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res] = Pr[ComBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res]
+  /\ Pr[LotBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res] = Pr[LotBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res]
   /\ Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res] = Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
   /\ Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res] = Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res].
 proof. by []. qed.
@@ -1117,7 +1125,7 @@ module GLP (MSc : MS.Scheme) (H : LH.Scheme) (As : Adv_UGS) = {
     HGL.g <- g;
     HGL.l <- l;
     FO.init();
-    Fix.pvc  <$ VC.dsetup;
+    Fix.pvc  <$ commit_setup;
     Fix.k    <- 0;
     Fix.tr   <- [];
     Fix.decl <- empty;
@@ -1349,7 +1357,7 @@ end section CoreHO.
 
 (* The context of the final output.                                     *)
 op x1 (pvc : vc_pp) (ws : int list) (fo : uout) : ms_msg =
-  enc_top (oget (akey pvc fo.`2 ws), fo.`1).
+  context (oget (lot_commit pvc fo.`2 ws), fo.`1).
 
 op cu1 (cor : int fset) (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap)
        (nn : int) (fo : uout) (x : ms_msg) : int fset =
@@ -1358,7 +1366,7 @@ op cu1 (cor : int fset) (vkm : (int, vk) fmap) (rv : (ms_msg, int fset) fmap)
 (* The checks of the finalizer before its first lottery query.          *)
 op chk0 (pvc : vc_pp) (ws : int list) (nn ww : int) (cor : int fset) (vkm : (int, vk) fmap)
         (rv : (ms_msg, int fset) fmap) (fo : uout) : bool =
-  size fo.`2 = nn /\ akey pvc fo.`2 ws <> None /\
+  size fo.`2 = nn /\ lot_commit pvc fo.`2 ws <> None /\
   (STMS.stake ws (cu1 cor vkm rv nn fo (x1 pvc ws fo)))%r <= alpha * ww%r /\
   size fo.`3 = t /\
   sorted (fun (s1 s2 : int * int * sig) => s1.`1 < s2.`1) fo.`3 /\
@@ -1377,7 +1385,7 @@ op chk1 (pvc : vc_pp) (ws : int list) (nn ww : int) (cor : int fset) (vkm : (int
   l1of pms (x1 pvc ws fo) fo <> None.
 
 (* Declared contexts and the declarations of Game Fix.                  *)
-op dcok (dc : (ms_msg, int) fmap) (k : int) (decl : (int, avk) fmap) : bool =
+op dcok (dc : (ms_msg, int) fmap) (k : int) (decl : (int, digest) fmap) : bool =
   forall x, x \in dc =>
     dec_top x <> None /\ 1 <= oget dc.[x] <= k /\
     decl.[oget dc.[x]] = Some (oget (dec_top x)).`1.
@@ -1385,16 +1393,16 @@ op dcok (dc : (ms_msg, int) fmap) (k : int) (decl : (int, avk) fmap) : bool =
 (* The output when the game is won.                                     *)
 op final (pvc : vc_pp) (ws : int list) (dc : (ms_msg, int) fmap) (fo : uout)
          (lw : int) (yw : vk option list * int list) : bool =
-  akey pvc fo.`2 ws <> None /\ x1 pvc ws fo \in dc /\
+  lot_commit pvc fo.`2 ws <> None /\ x1 pvc ws fo \in dc /\
   lw = oget dc.[x1 pvc ws fo] /\ yw = (fo.`2, ws) /\ size fo.`3 = t.
 
 lemma dcok_final pvc ws dc k decl fo lw yw :
   dcok dc k decl => final pvc ws dc fo lw yw =>
-  1 <= lw <= k /\ akey pvc yw.`1 yw.`2 = decl.[lw].
+  1 <= lw <= k /\ lot_commit pvc yw.`1 yw.`2 = decl.[lw].
 proof.
 move=> hd [hc [hx [-> [-> _]]]] /=; have [ht [hk hdl]] := hd _ hx.
-split=> //; rewrite hdl /x1 (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hc)) /=.
-by move: hc; case: (akey pvc fo.`2 ws).
+split=> //; rewrite hdl /x1 (dec_top_enc _ (commit_context_ok pvc fo.`2 ws fo.`1 hc)) /=.
+by move: hc; case: (lot_commit pvc fo.`2 ws).
 qed.
 
 (* A submitted slot verifies with a noncanonical projection.            *)
@@ -1427,7 +1435,7 @@ clone LotteryCount.Counting as LC with
   op M <- M,
   op Q <- qlot,
   op zb <- phi alpha
-proof ge1_n by smt(ge1_t t_le_n), t_bnd by smt(ge1_t t_le_n), ge1_M by smt(ge2_M).
+proof ge1_n by smt(ge1_t t_le_n), t_bnd by smt(ge1_t t_le_n), ge1_M by smt(ge1_M).
 
 (* The cap of row z in context x for a selected opening (VK, w): the    *)
 (* largest threshold of a position whose key has canonical projection   *)
@@ -1714,7 +1722,7 @@ proof.
 move=> [[hf0 hf1] hphi] hW hws hst hrep hinj.
 pose L := ln (1%r - f).
 have hL : L < 0%r by rewrite /L -ln1 ln_mono_ltr /#.
-have hM : 0%r < M%r by smt(ge2_M).
+have hM : 0%r < M%r by smt(ge1_M).
 have hw0 : forall i, 0 <= nth 0 ws i.
 - move=> i; case: (0 <= i < size ws) => hi; last by rewrite nth_out.
   by move/allP: hws => /(_ (nth 0 ws i)); apply; apply mem_nth.
@@ -2312,7 +2320,7 @@ declare axiom projf_val h pms s v x :
   kp_valid h pms s v => MS.msp pms x => projf h pms s x = val (omega h) pms v x.
 
 (* Every context belongs to the message space of MS.                    *)
-declare axiom ctx_msp pms tp : MS.msp pms (enc_top tp).
+declare axiom ctx_msp pms tp : MS.msp pms (context tp).
 
 (* PPT: the algorithms and the adversary terminate.                     *)
 declare axiom msig_ll   : islossless MSc(FO).sig.
@@ -2328,9 +2336,9 @@ declare axiom hgen_ll   : islossless H(FO).gen.
 declare axiom ge0_qlot : 0 <= qlot.
 declare axiom ge0_nN : 0 <= nN.
 declare axiom ug_qlot :
-  hoare [UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main : true ==> card (Drive.qs `|` HLog.q) <= qlot].
+  hoare [LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main : true ==> card (Drive.qs `|` HLog.q) <= qlot].
 declare axiom ug_nN :
-  hoare [UnGrind(MSc, H, FO, Drive(MSc, As)).main : true ==> UGO.nn <= nN].
+  hoare [LotUnGrind(MSc, H, FO, Drive(MSc, As)).main : true ==> UGO.nn <= nN].
 
 (* phi(r) = 1 - (1 - f)^r.                                              *)
 declare axiom hphi : phi_exp.
@@ -2464,7 +2472,7 @@ local module D (G : HRO.RO) = {
     var pv, s;
 
     FO.init();
-    pv <$ VC.dsetup;
+    pv <$ commit_setup;
     s <@ UCore(As, OmO, ALI(MSc, H, OmO), HD(G), UOL(ALI(MSc, H, OmO))).init(pv);
     while (is_ask s) {
       s <@ UCore(As, OmO, ALI(MSc, H, OmO), HD(G), UOL(ALI(MSc, H, OmO))).next(RDeclare);
@@ -2474,7 +2482,7 @@ local module D (G : HRO.RO) = {
 }.
 
 local lemma dHout_ll x : is_lossless (dHout x).
-proof. by rewrite /dHout; apply dinter_ll; smt(M_ge2). qed.
+proof. by rewrite /dHout; apply dinter_ll; smt(M_ge1). qed.
 
 (* ==================================================================== *)
 (* Game UnGrind with the driven adversary is Game UGS                   *)
@@ -3041,7 +3049,7 @@ local lemma hc_eval k x (g : glob H) q0 :
 proof. by proc; call (eval_ro k x g); auto. qed.
 
 local lemma ungrind_ugs :
-  equiv [UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main ~ UGS(MSc, H, As).main :
+  equiv [LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main ~ UGS(MSc, H, As).main :
          ={glob As, glob MSc, glob H}
          ==> ={res} /\ fdom UCore.lt{2} = Drive.qs{1} `|` HLog.q{1} /\ UGO.nn{1} = UCore.nn{2}].
 proof.
@@ -3121,7 +3129,7 @@ qed.
 
 (* The ghost log of the finalizer's evaluations changes nothing.        *)
 local lemma ungrind_hc :
-  equiv [UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main ~ UnGrind(MSc, H, FO, Drive(MSc, As)).main :
+  equiv [LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main ~ LotUnGrind(MSc, H, FO, Drive(MSc, As)).main :
          ={glob As, glob MSc, glob H} ==> ={res, UGO.nn}].
 proof.
 proc; inline{1} HLog(H, FO).gen.
@@ -3147,10 +3155,10 @@ qed.
 
 (* Game UnGrind with the driven stoppable adversary is Game UGS.        *)
 lemma ungrind_ugs_pr &m :
-  Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res] = Pr[UGS(MSc, H, As).main() @ &m : res].
+  Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res] = Pr[UGS(MSc, H, As).main() @ &m : res].
 proof.
-have <- : Pr[UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main() @ &m : res]
-          = Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res].
+have <- : Pr[LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main() @ &m : res]
+          = Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res].
 - by byequiv ungrind_hc.
 by byequiv ungrind_ugs => /#.
 qed.
@@ -3159,7 +3167,7 @@ qed.
 (* logged queries, and its N is the N of Game UnGrind.                  *)
 local lemma ugs_qlot : hoare [UGS(MSc, H, As).main : true ==> card (fdom UCore.lt) <= qlot].
 proof.
-have heq : equiv [UGS(MSc, H, As).main ~ UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main :
+have heq : equiv [UGS(MSc, H, As).main ~ LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main :
                   ={glob As, glob MSc, glob H} ==> fdom UCore.lt{1} = (Drive.qs `|` HLog.q){2}].
 - by symmetry; conseq ungrind_ugs => /#.
 conseq heq ug_qlot => //.
@@ -3169,10 +3177,10 @@ qed.
 
 local lemma ugs_nN : hoare [UGS(MSc, H, As).main : true ==> UCore.nn <= nN].
 proof.
-have hc : hoare [UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main : true ==> UGO.nn <= nN].
+have hc : hoare [LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main : true ==> UGO.nn <= nN].
 - conseq ungrind_hc ug_nN => //.
   by move=> &1 _; exists (glob As){1} (glob H){1} (glob MSc){1}.
-have heq : equiv [UGS(MSc, H, As).main ~ UnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main :
+have heq : equiv [UGS(MSc, H, As).main ~ LotUnGrind(MSc, HLog(H), FO, Drive(MSc, As)).main :
                   ={glob As, glob MSc, glob H} ==> UCore.nn{1} = UGO.nn{2}].
 - by symmetry; conseq ungrind_ugs => /#.
 conseq heq hc => //.
@@ -3377,14 +3385,14 @@ local lemma cellof_hq k l : cellof k (hq k l) = dec_lot l.
 proof. by rewrite /cellof hdec_hq. qed.
 
 local lemma wtq_l1 (k : hk) (pvc : vc_pp) (ws : int list) (fo : uout) (pms : ms_pp) :
-  akey pvc fo.`2 ws <> None => l1of pms (x1 pvc ws fo) fo <> None =>
+  lot_commit pvc fo.`2 ws <> None => l1of pms (x1 pvc ws fo) fo <> None =>
   wtq k (hq k (oget (l1of pms (x1 pvc ws fo) fo)))
   /\ (oget (cellof k (hq k (oget (l1of pms (x1 pvc ws fo) fo))))).`1 = x1 pvc ws fo.
 proof.
 move=> hc; rewrite /l1of; case: (MS.proj pms (nth witness fo.`3 0).`3 = None) => //= hz.
 case _ : (enc_lot _ _ _) => // l hl _ /=.
 rewrite cellof_hq (dec_lot_enc _ _ _ _ hl) /wtq cellof_hq (dec_lot_enc _ _ _ _ hl) /= /x1.
-by rewrite (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hc)).
+by rewrite (dec_top_enc _ (commit_context_ok pvc fo.`2 ws fo.`1 hc)).
 qed.
 
 local lemma fq_spec : hoare [UCore(As, OmO, ALI(MSc, H, OmO), HG(HL), UOL(ALI(MSc, H, OmO))).fq : true ==>
@@ -3412,13 +3420,13 @@ proof.
 proc; sp; if; last by auto.
 sp; if; last by auto => /> &hr *; rewrite /final.
 seq 2 : (b /\ k = 0 /\ vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1
-         /\ x = x1 UCore.pvc UCore.ws UCore.fo /\ akey UCore.pvc vks UCore.ws <> None
+         /\ x = x1 UCore.pvc UCore.ws UCore.fo /\ lot_commit UCore.pvc vks UCore.ws <> None
          /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
          /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
          /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)).
 - by auto => /> &hr *; rewrite /chk0 /x1 /cu1 /#.
 wp; while (vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1 /\ x = x1 UCore.pvc UCore.ws UCore.fo
-           /\ akey UCore.pvc vks UCore.ws <> None /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+           /\ lot_commit UCore.pvc vks UCore.ws <> None /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
            /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
            /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
            /\ 0 <= k /\ (b /\ 0 < k => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)).
@@ -3598,7 +3606,7 @@ proof.
 proc; sp; if; last by auto.
 sp; if; last by auto.
 seq 2 : (b /\ k = 0 /\ vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1
-         /\ x = x1 UCore.pvc UCore.ws UCore.fo /\ akey UCore.pvc vks UCore.ws <> None
+         /\ x = x1 UCore.pvc UCore.ws UCore.fo /\ lot_commit UCore.pvc vks UCore.ws <> None
          /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
          /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
          /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
@@ -3606,7 +3614,7 @@ seq 2 : (b /\ k = 0 /\ vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1
          /\ (UCore.ok1 => ok1f FO.h UCore.pms UCore.pvc UCore.ws UCore.fo)).
 - by auto => /> &hr *; rewrite /chk0 /x1 /cu1 /#.
 wp; while (vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1 /\ x = x1 UCore.pvc UCore.ws UCore.fo
-           /\ akey UCore.pvc vks UCore.ws <> None /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
+           /\ lot_commit UCore.pvc vks UCore.ws <> None /\ (chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in UCore.dc)
            /\ chk0 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo
            /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
            /\ 0 <= k <= t /\ (b /\ 0 < k => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1)
@@ -3788,7 +3796,7 @@ proc; sp; if; last by auto => /> &hr; rewrite /chk1 /chk0 /#.
 sp; if; last by auto => /> &hr; rewrite /chk1 /chk0 /x1 /cu1 /#.
 wp; while (vks = UCore.fo.`2 /\ sl = UCore.fo.`3 /\ u = UCore.fo.`1 /\ x = x1 UCore.pvc UCore.ws UCore.fo
            /\ cu = cu1 UOL.cor UOL.vk UOL.rvld UCore.nn UCore.fo (x1 UCore.pvc UCore.ws UCore.fo)
-           /\ akey UCore.pvc vks UCore.ws <> None /\ 0 <= k
+           /\ lot_commit UCore.pvc vks UCore.ws <> None /\ 0 <= k
            /\ (k = 0 => b) /\ (forall b, b \in lt0 => b \in UCore.lt)
            /\ (0 < k => chk1 UCore.pvc UCore.ws UCore.nn UCore.ww UOL.cor UOL.vk UOL.rvld UCore.fo UCore.pms UCore.ok1 => x1 UCore.pvc UCore.ws UCore.fo \in cq UCore.hk UCore.lt)).
 - wp; sp; if; last by auto => /> /#.
@@ -3964,7 +3972,7 @@ qed.
 local lemma ugs_bcan :
   equiv [UGS(MSc, H, As).main ~ ProjCanon(MSc, BCan(MSc, H, As)).main :
          ={glob As, glob MSc, glob H}
-         ==> (UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None
+         ==> (UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None
               /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo){1} => res{2}].
 proof.
 proc; inline BCan(MSc, H, As, FO, MS.MSO(MSc, FO)).run MS.MSO(MSc, FO).init.
@@ -3988,7 +3996,7 @@ seq 1 1 : (={s, HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, 
 seq 0 4 : (={FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ ! b{2} /\ UCore.pms{1} = MS.MSO.pp{2}
            /\ l{2} = if UCore.wn{2} then map (fun (s : int * int * sig) => (oget (STMS.nth1 UCore.fo{2}.`2 s.`2), x1 UCore.pvc{2} UCore.ws{2} UCore.fo{2}, s.`3)) UCore.fo{2}.`3 else []).
 - by sp 0 1; if{2}; auto => /> &2 *; rewrite /x1 /=.
-case: (UCore.wn{1} /\ size UCore.fo{1}.`3 = t /\ akey UCore.pvc{1} UCore.fo{1}.`2 UCore.ws{1} <> None).
+case: (UCore.wn{1} /\ size UCore.fo{1}.`3 = t /\ lot_commit UCore.pvc{1} UCore.fo{1}.`2 UCore.ws{1} <> None).
 - rcondt{2} 1.
   + move=> &1; auto => /> &2 *; split; 1: by rewrite size_map; smt(ge1_t).
     by rewrite allP => tr /mapP [s0 [_ ->]] /=; rewrite /x1; apply ctx_msp.
@@ -4015,7 +4023,7 @@ qed.
 
 local lemma hop_canon &m :
   Pr[UGS(MSc, H, As).main() @ &m : UCore.wn /\ size UCore.fo.`3 = t
-       /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None
+       /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None
        /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
   <= Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res].
 proof. by byequiv ugs_bcan. qed.
@@ -4781,7 +4789,7 @@ have hslot : forall s, s \in fo.`3 => s.`1 \in LC.covq mh caps x.
   + by exists (oget (enc_lot x s.`1 z)); move: hel; rewrite /z /x; case: (enc_lot _ _ _).
   have hcell : cellof hk (lslot pms hk x s) = Some (x, s.`1, z).
   + by rewrite /lslot -/z hle /= cellof_hq (dec_lot_enc _ _ _ _ hle).
-  have hwq : wtq hk (lslot pms hk x s) by rewrite /wtq hcell /= /x /x1 (dec_top_enc _ (akey_topic_valid_oget pvc fo.`2 ws fo.`1 hak)).
+  have hwq : wtq hk (lslot pms hk x s) by rewrite /wtq hcell /= /x /x1 (dec_top_enc _ (commit_context_ok pvc fo.`2 ws fo.`1 hak)).
   have [[hcm hmv] | ?] := J4 _ hin hwq; last by smt().
   rewrite hcell /= in hcm; rewrite hcell /= in hmv.
   have [_ [hxc [hm0 [hmM _]]]] := J3 _ hcm.
@@ -5086,24 +5094,24 @@ have -> : Pr[UGS(MSc, H, As).main() @ &m : res]
 - byequiv (_ : ={glob As, glob MSc, glob H} /\ arg{2} = e ==> res{1} = UCore.wn{2}) => //.
   by conseq (ugs_ga e) hw _ => /#.
 have hcan : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m :
-                 UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None
+                 UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None
                  /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
             <= Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res].
 - apply (ler_trans _ _ _ _ (hop_canon &m)).
   byequiv (_ : ={glob As, glob MSc, glob H} /\ arg{1} = e
-               ==> (UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None
+               ==> (UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None
                     /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo){1}
-                   => (UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None
+                   => (UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None
                        /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo){2}) => //.
   by symmetry; conseq (ugs_ga e) => /#.
 have hfin : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m :
-                 UCore.wn /\ ! (size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None)] = 0%r.
+                 UCore.wn /\ ! (size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None)] = 0%r.
 - byphoare (_ : arg = e ==> _) => //; hoare.
   conseq (ga_res e) => />; smt().
 have h1 : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ Some UCore.yw <> e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])].
 - by rewrite Pr[mu_split Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])]; smt().
 have h2 : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])]
-          <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None)]
+          <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None)]
              + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : advq HG.snap UOL.vk (omega FO.h) UCore.pms] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw]) /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms].
 - rewrite Pr[mu_split ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo].
   have -> : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : (UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
@@ -5111,11 +5119,11 @@ have h2 : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ Some UCore.y
               + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ ! advq HG.snap UOL.vk (omega FO.h) UCore.pms].
   + by rewrite Pr[mu_split advq HG.snap UOL.vk (omega FO.h) UCore.pms].
   have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : (UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
-         <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None)].
-  + rewrite Pr[mu_split size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None].
-    have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
+         <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo] + Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None)].
+  + rewrite Pr[mu_split size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None].
+    have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo]
       by rewrite Pr[mu_sub].
-    have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ ! (size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None)] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ akey UCore.pvc UCore.fo.`2 UCore.ws <> None)]
+    have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ ! (size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None)] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : UCore.wn /\ ! (size UCore.fo.`3 = t /\ lot_commit UCore.pvc UCore.fo.`2 UCore.ws <> None)]
       by rewrite Pr[mu_sub].
     smt().
   have : Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : ((UCore.wn /\ Some UCore.yw = e (omega FO.h, Fix.pvc) (oget Fix.pre.[UCore.lw])) /\ ! ncan FO.h UCore.pms UCore.pvc UCore.ws UCore.fo) /\ advq HG.snap UOL.vk (omega FO.h) UCore.pms] <= Pr[Fix(ALI(MSc, H), BFixG(As)).main(e) @ &m : advq HG.snap UOL.vk (omega FO.h) UCore.pms] by rewrite Pr[mu_sub].
@@ -5129,7 +5137,7 @@ qed.
 
 (* [thm:lottery-ro-fixing]                                              *)
 lemma lottery_ro_fixing (e : fenv -> fpre -> fopen option) &m :
-  Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
+  Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
   <= Pr[Fix(ALI(MSc, H), BFix(As)).main(e) @ &m : res]
    + Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
    + (nN * qlot)%r * Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res]
@@ -5149,7 +5157,7 @@ lemma lottery_ro_fixing_paper_prefix
     Pr[PaperSubmission.main(cs,machine) @ &m : res <> None /\ P (oget res)] =
     mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (p,y)))) P) =>
   forall (paper : paper_prefix -> fopen option),
-    Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
+    Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
     <= Pr[PaperSubmission.main(cs,machine) @ &m :
           res <> None /\ Some (oget res).`2 <> paper (oget res).`1]
      + Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
@@ -5251,7 +5259,7 @@ proof. exact bfix_qdec'. qed.
 
 lemma lottery_ro_bounds_ugs &m :
   Pr[UGS(MSc, H, As).main() @ &m : res]
-  <= RealExp.sqrt (qlot%r * Pr[ComBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res])
+  <= RealExp.sqrt (qlot%r * Pr[LotBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res])
    + Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
    + (nN * qlot)%r * Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res]
    + qlot%r * LotteryCount.bt n (phi alpha) t.
@@ -5263,11 +5271,18 @@ qed.
 
 (* [thm:lottery-ro-bounds]                                              *)
 lemma lottery_ro_bounds &m :
-  Pr[UnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
-  <= RealExp.sqrt (qlot%r * Pr[ComBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res])
+  Pr[LotUnGrind(MSc, H, FO, Drive(MSc, As)).main() @ &m : res]
+  <= RealExp.sqrt (qlot%r * Pr[LotBinding(CFix(ALI(MSc, H), BFix(As))).main() @ &m : res])
    + Pr[ProjCanon(MSc, BCan(MSc, H, As)).main() @ &m : res]
    + (nN * qlot)%r * Pr[MS.ProjPred(MSc, FO, BPP(MSc, H, As)).main() @ &m : res]
    + qlot%r * LotteryCount.bt n (phi alpha) t.
 proof. by rewrite ungrind_ugs_pr; apply lottery_ro_bounds_ugs. qed.
 
 end section Bounds.
+
+end CommitmentBounds.
+
+clone include CommitmentBounds with
+ type digest <- avk, op lot_commit <- akey, op commit_setup <- VC.dsetup,
+ op context <- enc_top, op context_ok <- topic_valid
+ proof context_inj by smt(enc_top_inj), output_context by smt(akey_topic_valid_oget).

@@ -1,0 +1,176 @@
+(* Uniform Schnorr reductions on a DDH tuple in the sampled group. *)
+require import AllCore List FMap FSet Distr DProd DInterval.
+require SchnorrGeneratedDDH.
+clone include SchnorrGeneratedDDH.
+import F.
+
+op qgen, qsign, qgen_pred, qsign_pred : int.
+
+op mask d y a b = product d (power d y a) (base d b).
+op masked_exp d y a (bd:scalar*scalar) =
+ if mask d y a bd.`1=identity d then bd.`1+bd.`2 else bd.`1.
+op select_mask d y a = dmap (dt `*` dZqs) (masked_exp d y a).
+op response d x z (ab:scalar*scalar) = product d (power d z ab.`1) (power d x ab.`2).
+op description (k:in_t) = with k=Q1 d _ _ => d with k=Q2 d _ _ => d.
+
+module Reduction = {
+ var d : desc
+ var x,y,z : elem
+ var j,n : int
+ var targets : (int,int) fmap
+ var corrupted : bool
+ var tab : (in_t,out_t) fmap
+ var masks : (in_t,scalar*scalar) fmap
+
+ proc get(k:in_t) : out_t = {
+  var r,a,b;
+  if (k \notin tab) {
+   if (chal k) { b <$ dt; r <- R2 b; }
+   else {
+    if (description k=d) {
+     a <$ dZqs;
+     b <$ select_mask d y a;
+     r <- R1 (mask d y a b);
+     masks.[k] <- (a,b);
+    } else { r <$ native_dout k; }
+   }
+   tab.[k] <- r;
+  }
+  return oget tab.[k];
+ }
+
+ proc init(group:desc,gx gy gz:elem,nkeys:int) = {
+  var k,l;
+  d <- group; x <- gx; y <- gy; z <- gz;
+  j <$ [0..nkeys-1]; n <- 0; targets <- empty; corrupted <- false;
+  tab <- empty; masks <- empty;
+  k <$ dhk1 d; l <$ dhk2 d; MS.MSO.pp <- (d,k,l);
+  MS.MSO.hon <- fset0; MS.MSO.cor <- fset0;
+  MS.MSO.vk <- empty; MS.MSO.sk <- empty; MS.MSO.sgnd <- empty;
+ }
+
+ proc gen(i:int) : elem = {
+  var a;
+  if (i \notin MS.MSO.hon /\ i \notin MS.MSO.cor) {
+   if (n=j) { MS.MSO.sk.[i] <- zero; MS.MSO.vk.[i] <- x; }
+   else { a <$ dZqs; MS.MSO.sk.[i] <- a; MS.MSO.vk.[i] <- base d a; }
+   MS.MSO.hon <- MS.MSO.hon `|` fset1 i;
+   targets.[n] <- i; n <- n+1;
+  }
+  return oget MS.MSO.vk.[i];
+ }
+ proc corrupt(i:int) : scalar option = {
+  corrupted <- corrupted \/ targets.[j]=Some i;
+  MS.MSO.cor <- MS.MSO.cor `|` fset1 i; MS.MSO.hon <- MS.MSO.hon `\` fset1 i;
+  return MS.MSO.sk.[i];
+ }
+ proc sign(i:int,m:msg) : sig option = {
+  var ans,h,u,s,c,k,r;
+  ans <- None;
+  if (i \in MS.MSO.hon /\ msp_dom m) {
+   r <@ get(Q1 d MS.MSO.pp.`2 m); h <- ofR1 r;
+   u <- if targets.[j]=Some i then response d x z (oget masks.[Q1 d MS.MSO.pp.`2 m])
+        else power d h (oget MS.MSO.sk.[i]);
+   s <$ dt; c <$ dt;
+   k <- Q2 d MS.MSO.pp.`3 (transcript d m h (oget MS.MSO.vk.[i]) u c s);
+   if (k \notin tab) { tab.[k] <- R2 c; }
+   MS.MSO.sgnd.[m] <- MS.signed_on MS.MSO.sgnd m `|` fset1 i;
+   ans <- Some (u,c,s);
+  }
+  return ans;
+ }
+}.
+
+module NativeUF (A:MS.Adv_HMS) : Distinguisher = {
+ proc guess(d:desc,x y z:elem) = {
+  var i,m,s,b,ab;
+  Reduction.init(d,x,y,z,qgen);
+  (i,m,s) <@ A(Reduction,Reduction).run(MS.MSO.pp);
+  b <- false;
+  if (i \in MS.MSO.hon /\ msp_dom m /\ i \notin MS.signed_on MS.MSO.sgnd m) {
+   b <@ Native(Reduction).ver(MS.MSO.pp,oget MS.MSO.vk.[i],m,s);
+  }
+  ab <- oget Reduction.masks.[Q1 d MS.MSO.pp.`2 m];
+  return b /\ !Reduction.corrupted /\ Reduction.targets.[Reduction.j]=Some i /\ s.`1=response d x z ab;
+ }
+}.
+module NativePred (A:MS.Adv_HMP) : Distinguisher = {
+ proc guess(d:desc,x y z:elem) = {
+  var i,m,p,b,r,ab;
+  Reduction.init(d,x,y,z,qgen_pred);
+  (i,m,p) <@ A(Reduction,Reduction).run(MS.MSO.pp);
+  b <- false;
+  if (i \in MS.MSO.hon /\ msp_dom m /\ i \notin MS.signed_on MS.MSO.sgnd m) {
+   r <@ Reduction.get(Q1 d MS.MSO.pp.`2 m);
+   ab <- oget Reduction.masks.[Q1 d MS.MSO.pp.`2 m];
+   b <- encode d (response d x z ab)=p;
+  }
+  return b /\ !Reduction.corrupted /\ Reduction.targets.[Reduction.j]=Some i;
+ }
+}.
+
+lemma honest_response d x y a b :
+ response d (base d x) (base d (x*y)) (a,b)=power d (mask d (base d y) a b) x.
+proof. rewrite /response /mask /= !powerE !productE powerE; congr; ring. qed.
+
+op selp (sgnd : (msg, int fset) fmap) (vk : (int, elem) fmap) (m : msg) (vks : elem list) (i : int) =
+  ! (i \in MS.signed_on sgnd m) /\ vk.[i] <> None /\ oget vk.[i] \in vks.
+
+op selh (hon : int fset) (sgnd : (msg, int fset) fmap) (vk : (int, elem) fmap) (m : msg) (vks : elem list) =
+  head witness (filter (selp sgnd vk m vks) (elems hon)).
+
+module CAL = {
+  var hon  : int fset
+  var cor  : int fset
+  var sgnd : (msg, int fset) fmap
+  var vk   : (int, elem) fmap
+}.
+
+module CAO (Go : MS.GOracles) : MS.GOracles = {
+  proc gen(i : int) : elem = {
+    var r;
+
+    r <@ Go.gen(i);
+    if (! (i \in CAL.hon) /\ ! (i \in CAL.cor)) {
+      CAL.vk.[i] <- r;
+      CAL.hon    <- CAL.hon `|` fset1 i;
+    }
+    return r;
+  }
+
+  proc corrupt(i : int) : scalar option = {
+    var r;
+
+    r <@ Go.corrupt(i);
+    CAL.cor <- CAL.cor `|` fset1 i;
+    CAL.hon <- CAL.hon `\` fset1 i;
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ Go.sign(i, m);
+    if (r <> None) {
+      CAL.sgnd.[m] <- odflt fset0 CAL.sgnd.[m] `|` fset1 i;
+    }
+    return r;
+  }
+}.
+
+module CA (A : MS.Adv_AggUF) (RO : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(pp : pp) : int * msg * sig = {
+    var m, vks, t, i;
+
+    CAL.hon  <- fset0;
+    CAL.cor  <- fset0;
+    CAL.sgnd <- empty;
+    CAL.vk   <- empty;
+    (m, vks, t) <@ A(RO, CAO(Go)).run(pp);
+    i <- selh CAL.hon CAL.sgnd CAL.vk m vks;
+    return (i, m, nth witness t (index (oget CAL.vk.[i]) vks));
+  }
+}.
+
+
+module NativeAgg (A:MS.Adv_AggUF) = NativeUF(CA(A)).

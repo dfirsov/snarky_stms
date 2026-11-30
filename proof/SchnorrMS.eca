@@ -11,7 +11,7 @@
 (* ([sec:random-oracle-model]): H_1 into G \ {1}, H_2 into Z_q.         *)
 (* ==================================================================== *)
 require import AllCore List FSet FMap Distr Dexcepted.
-require (*--*) Group MSPaperGames.
+require (*--*) Group MSPaperTargets.
 
 (* -------------------------------------------------------------------- *)
 (* The group                                                            *)
@@ -72,7 +72,7 @@ type sig = group * exp * exp.
 type pp  = hk * hk.
 
 (* Include the checked paper-game transfers over this same MS.MSO state. *)
-clone include MSPaperGames with
+clone include MSPaperTargets with
   type MS.pp    <- pp,
   type MS.sk    <- exp,
   type MS.pk    <- group,

@@ -1,0 +1,304 @@
+(* The direct two-game reduction for generated Schnorr logs only answers
+   already returned by its game oracles. *)
+require import AllCore List FMap FSet Distr StdOrder.
+require SchnorrGeneratedUnique.
+clone include SchnorrGeneratedUnique.
+import F StdOrder.RealOrder.
+
+module CUL = {
+  var vk   : (int, elem) fmap
+  var sigs : (int * msg, sig list) fmap
+}.
+
+module CUO (Go : MS.GOracles) : MS.GOracles = {
+  proc gen(i : int) : elem = {
+    var r;
+
+    r <@ Go.gen(i);
+    CUL.vk.[i] <- r;
+    return r;
+  }
+
+  proc corrupt(i : int) : scalar option = {
+    var r;
+
+    r <@ Go.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    r <@ Go.sign(i, m);
+    if (r <> None) {
+      CUL.sigs.[(i, m)] <- odflt [] CUL.sigs.[(i, m)] ++ [oget r];
+    }
+    return r;
+  }
+}.
+
+(* C_uniq outputs the key of i, the first logged signature on (i, m),   *)
+(* and the forgery.                                                     *)
+module CU (A : MS.Adv_HMS) (RO : MS.Oracle) (Go : MS.GOracles) = {
+  proc run(pp : pp) : elem * msg * sig * sig = {
+    var i, m, s;
+
+    CUL.vk   <- empty;
+    CUL.sigs <- empty;
+    (i, m, s) <@ A(RO, CUO(Go)).run(pp);
+    return (oget CUL.vk.[i], m, head witness (odflt [] CUL.sigs.[(i, m)]), s);
+  }
+}.
+
+
+op slot_sig (f:tables) (p:pp) v m (s:sig) =
+ (p.`1,p.`3,transcript p.`1 m (base p.`1 (f.`1 p.`1 p.`2 m)) v s.`1 s.`2 s.`3).
+op sver f (mm:(desc*hk*trans,scalar) fmap) (p:pp) v m (s:sig) =
+ good p.`1 v /\ member p.`1 s.`1 /\ mm.[slot_sig f p v m s]=Some s.`2.
+lemma sver_mono f mm mm' p v m s : sver f mm p v m s =>
+ (forall y, y \in mm => mm'.[y]=mm.[y]) => sver f mm' p v m s.
+proof. rewrite /sver; smt(domE). qed.
+lemma honest_slot (f:tables) (p:pp) sk m r c :
+ let h=base p.`1 (f.`1 p.`1 p.`2 m) in
+ slot_sig f p (base p.`1 sk) m (power p.`1 h sk,c,r+c*sk)
+ = (p.`1,p.`3,(m,generator p.`1,h,base p.`1 sk,power p.`1 h sk,power p.`1 h r,base p.`1 r)).
+proof. by rewrite /slot_sig /= honest_transcript 1:base_member. qed.
+lemma sig_sver pa sa ma mm f :
+ hoare [Native(Lazy).sig : arg=(pa,sa,ma) /\ sa<>zero /\ Lazy.tab=mm /\ Lazy.f=f
+ ==> sver f Lazy.tab pa (base pa.`1 sa) ma res /\
+ (forall y, y \in mm => Lazy.tab.[y]=mm.[y])].
+proof.
+proc; inline Lazy.get; sp; rcondf 1; first by auto.
+rcondt 8; first by auto.
+seq 8 : (p=pa /\ sk=sa /\ m=ma /\ sa<>zero /\ Lazy.f=f /\ Lazy.tab=mm /\
+ h=base pa.`1 (f.`1 pa.`1 pa.`2 ma) /\ v=base pa.`1 sa /\ u=power pa.`1 h sa /\
+ j0=(pa.`1,pa.`3,(ma,generator pa.`1,h,v,u,power pa.`1 h r,base pa.`1 r))).
++ by auto => />.
+if; auto => /> &hr hs hm.
++ move=> c hc; rewrite !get_set_sameE /= honest_slot get_set_sameE.
+  have := base_good pa.`1 sa hs; rewrite /good; smt(power_member base_member get_setE).
+rewrite honest_slot; have := base_good pa.`1 sa hs; rewrite /good; smt(power_member base_member domE).
+qed.
+lemma ver_sver pa va ma sa mm f :
+ phoare [Native(Lazy).ver : arg=(pa,va,ma,sa) /\ Lazy.tab=mm /\ Lazy.f=f /\ sver f mm pa va ma sa
+ ==> res /\ Lazy.tab=mm]=1%r.
+proof.
+proc; inline Lazy.get; sp; rcondt 1; first by auto => /> /#.
+sp; rcondf 1; first by auto => /> /#.
+sp; rcondt 1; first by auto => /> /#.
+sp; rcondf 1; first by auto => />; rewrite /sver /slot_sig; smt(domE).
+by auto => />; rewrite /sver /slot_sig; smt().
+qed.
+lemma ver_ll : islossless Native(Lazy).ver.
+proof. proc; inline Lazy.get; islossless; apply F.DZmodP.dunifin_ll. qed.
+lemma sig_eqv pa sa ma mm f :
+ equiv [Native(Lazy).sig ~ Native(Lazy).sig :
+ ={arg,glob Lazy} /\ arg{1}=(pa,sa,ma) /\ sa<>zero /\ Lazy.tab{1}=mm /\ Lazy.f{1}=f
+ ==> ={res,glob Lazy} /\ sver f Lazy.tab{1} pa (base pa.`1 sa) ma res{1} /\
+ (forall y, y \in mm => Lazy.tab{1}.[y]=mm.[y])].
+proof.
+conseq (_: ={arg,glob Lazy} ==> ={res,glob Lazy}) (sig_sver pa sa ma mm f) => //.
+by sim.
+qed.
+
+op uinv (f:tables) (mm : (desc*hk*trans,scalar) fmap) (pp : pp) (hon cor : int fset) (vk : (int, elem) fmap)
+        (sgnd : (msg, int fset) fmap) (sigs : (int * msg, sig list) fmap) =
+     (forall i m, (i, m) \in sigs => i \in hon \/ i \in cor)
+  /\ (forall i m, i \in MS.signed_on sgnd m => odflt [] sigs.[(i, m)] <> [])
+  /\ (forall i m s, i \in hon => s \in odflt [] sigs.[(i, m)] => sver f mm pp (oget vk.[i]) m s).
+
+lemma uinv_set f mm pp hon cor vk sgnd sigs x r :
+ uinv f mm pp hon cor vk sgnd sigs => x \notin mm => uinv f mm.[x<-r] pp hon cor vk sgnd sigs.
+proof. rewrite /uinv => /> a b c hx i m s hi hs; apply (sver_mono f mm); [apply c | ]; smt(get_setE). qed.
+lemma uinv_gen f mm pp hon cor vk sgnd sigs i k :
+  uinv f mm pp hon cor vk sgnd sigs => ! (i \in hon) => ! (i \in cor) =>
+  uinv f mm pp (hon `|` fset1 i) cor vk.[i <- k] sgnd sigs.
+proof.
+rewrite /uinv => /> h1 h2 h3 hh hc; split; 1: smt(in_fsetU).
+move=> j m s; rewrite in_fsetU in_fset1 get_setE.
+case: (j = i) => [-> /= | hj /= hjh]; 2: by apply h3.
+have : (i, m) \notin sigs by smt().
+by rewrite domE /= => ->.
+qed.
+
+lemma uinv_cor f mm pp hon cor vk sgnd sigs i :
+  uinv f mm pp hon cor vk sgnd sigs => uinv f mm pp (hon `\` fset1 i) (cor `|` fset1 i) vk sgnd sigs.
+proof. rewrite /uinv => /> h1 h2 h3; smt(in_fsetU in_fsetD in_fset1). qed.
+
+lemma uinv_sign f mm mm' pp hon cor vk sgnd sigs i m s :
+  uinv f mm pp hon cor vk sgnd sigs => i \in hon =>
+  (forall y, y \in mm => mm'.[y] = mm.[y]) => sver f mm' pp (oget vk.[i]) m s =>
+  uinv f mm' pp hon cor vk sgnd.[m <- odflt fset0 sgnd.[m] `|` fset1 i]
+       sigs.[(i, m) <- odflt [] sigs.[(i, m)] ++ [s]].
+proof.
+rewrite /uinv /MS.signed_on => -[h1 [h2 h3]] hi hm hs; split; 1: smt(mem_set).
+split.
+- move=> j m'; rewrite !get_setE; case: (m' = m) => [-> /= | hm' /=].
+  + rewrite in_fsetU in_fset1; case: (j = i) => [-> /= | hj /=]; 1: smt(cats1 size_rcons size_eq0).
+    by move=> hj'; have := h2 j m hj'; smt().
+  by move=> hj; have := h2 j m' hj; smt().
+move=> j m' s' hj; rewrite get_setE.
+case: ((j, m') = (i, m)) => [[-> ->] /= | hne /=].
+- rewrite mem_cat /= => -[hs' | -> //]; apply (sver_mono f mm) => //; exact (h3 i m s' hi hs').
+by move=> hs'; apply (sver_mono f mm) => //; exact (h3 j m' s' hj hs').
+qed.
+
+section ProjUnforgeability.
+
+declare module A <: MS.Adv_HMS {-Lazy, -MS.MSO, -CUL}.
+
+(* Proj-UF with the output of A kept in globals.                        *)
+local module PF = {
+  var i : int
+  var m : msg
+
+  proc main() : bool = {
+    var s, sf, b;
+
+    b <- false;
+    Lazy.init();
+    MS.MSO(Native, Lazy).init();
+    (i, m, s) <@ A(Lazy, MS.MSO(Native, Lazy)).run(MS.MSO.pp);
+    sf <- projection MS.MSO.pp s;
+    if (i \in MS.MSO.hon /\ msp_dom m /\
+        all (fun (s' : sig) => projection MS.MSO.pp s' <> sf) (odflt [] MS.MSO.sigs.[(i, m)])) {
+      b <@ Native(Lazy).ver(MS.MSO.pp, oget MS.MSO.vk.[i], m, s);
+    }
+    return b;
+  }
+}.
+
+local lemma puf_pf : equiv [MS.ProjUF(Native, Lazy, A).main ~ PF.main : ={glob A} ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={b, s, glob Lazy, glob MS.MSO} /\ i{1} = PF.i{2} /\ m{1} = PF.m{2}).
+- call (_ : ={glob Lazy, glob MS.MSO}); 1..4: by sim.
+  by inline *; auto.
+sp; if => //; call (_ : ={arg, glob Lazy} ==> ={res, glob Lazy}); 1: by sim.
+by auto.
+qed.
+
+local lemma pf_ind &m :
+  Pr[PF.main() @ &m : res /\ ! (PF.i \in MS.signed_on MS.MSO.sgnd PF.m)]
+  <= Pr[MS.IndvUF(Native, Lazy, A).main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> (res{1} /\ ! (PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1})) => res{2}) => //.
+proc.
+seq 4 4 : (={b, s, glob Lazy, glob MS.MSO} /\ PF.i{1} = i{2} /\ PF.m{1} = m{2} /\ ! b{1}).
+- call (_ : ={glob Lazy, glob MS.MSO}); 1..4: by sim.
+  by inline *; auto.
+sp 1 0; if{1}; if{2}.
+- by call (_ : ={arg, glob Lazy} ==> ={res, glob Lazy}); [sim | auto].
+- by call{1} ver_ll; auto => /> /#.
+- by call{2} ver_ll; auto.
+by auto.
+qed.
+
+local lemma pf_uniq &m :
+  Pr[PF.main() @ &m : res /\ PF.i \in MS.signed_on MS.MSO.sgnd PF.m]
+  <= Pr[MS.ProjUnique(Native, Lazy, CU(A)).main() @ &m : res].
+proof.
+byequiv (_ : ={glob A} ==> (res{1} /\ PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1}) => res{2}) => //.
+proc; inline CU(A, Lazy, MS.MSO(Native, Lazy)).run.
+seq 3 6 : (={glob A} /\ ! b{1} /\ pp{2} = MS.MSO.pp{2} /\ ={glob Lazy, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv Lazy.f{1} Lazy.tab{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+- inline *; auto => />; rewrite /keys_ok /uinv /MS.signed_on; smt(in_fset0 mem_empty emptyE).
+seq 1 1 : (! b{1} /\ PF.i{1} = i{2} /\ PF.m{1} = m0{2} /\ ={s} /\ ={glob Lazy, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv Lazy.f{1} Lazy.tab{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+- call (_ : ={glob Lazy, glob MS.MSO} /\ CUL.sigs{2} = MS.MSO.sigs{2}
+         /\ (forall j, j \in MS.MSO.hon{2} => CUL.vk{2}.[j] = MS.MSO.vk{2}.[j])
+         /\ keys_ok MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.sk{1} MS.MSO.vk{1}
+         /\ uinv Lazy.f{1} Lazy.tab{1} MS.MSO.pp{1} MS.MSO.hon{1} MS.MSO.cor{1} MS.MSO.vk{1} MS.MSO.sgnd{1} MS.MSO.sigs{1}).
+  + proc; inline *; sp; if => //.
+    * auto => /> &2 hv hk h1 h2 h3 hi hc x hx.
+      have := uinv_gen Lazy.f{2} Lazy.tab{2} MS.MSO.pp{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                       MS.MSO.sgnd{2} MS.MSO.sigs{2} i{2} (base MS.MSO.pp{2}.`1 x) _ hi hc; 1: by rewrite /uinv.
+      rewrite /uinv => /> h1' _ h3'.
+      split; 1: smt(get_setE in_fsetU in_fset1).
+      split; 2: by move=> j m s hj hs; have := h3' j m s hj hs; rewrite /sver; smt().
+      rewrite /keys_ok => j; rewrite !get_setE in_fsetU in_fset1.
+      case: (j = i{2}) => [-> /= | hj /= hj']; 1: smt(dZqs_ne).
+      by apply hk; smt().
+    auto => /> &2 hv hk _ _ _ hic j hj; rewrite get_setE.
+    case: (j = i{2}) => [->> | hj']; 2: by apply hv.
+    by have [-> _] := hk i{2} hj.
+  + proc; inline *; auto => /> &2 hv hk h1 h2 h3.
+    have := uinv_cor Lazy.f{2} Lazy.tab{2} MS.MSO.pp{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                     MS.MSO.sgnd{2} MS.MSO.sigs{2} i{2} _; 1: by rewrite /uinv.
+    rewrite /uinv => /> h1' h2' h3'.
+    split; 1: smt(in_fsetD).
+    split; 2: by move=> j m s hj hs; have := h3' j m s hj hs; rewrite /sver /good; smt().
+    by move: hk; rewrite /keys_ok; smt(in_fsetD).
+  + proc; inline{2} MS.MSO(Native, Lazy).sign; sp; if => //; 2: by auto.
+    exlim MS.MSO.pp{1}, MS.MSO.sk{1}, i{1}, m{1}, Lazy.tab{1}, Lazy.f{1} => pa skm ia ma mm f.
+    wp; call (sig_eqv pa (oget skm.[ia]) ma mm f).
+    auto => /> &2 hv hk h1 h2 h3 hi hm.
+    have [hvk hsk] := hk ia hi.
+    split; 1: exact hsk.
+    move=> _ s mL hge hgn hm0 hc hmono.
+    have hs : sver f mL pa (base pa.`1 (oget skm.[ia])) ma s by rewrite /sver /good; smt().
+    have := uinv_sign f mm mL pa MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.vk{2}
+                       MS.MSO.sgnd{2} MS.MSO.sigs{2} ia ma s _ hi hmono _.
+    - by rewrite /uinv.
+    - by rewrite hvk.
+    rewrite /uinv => -[h1' [h2' h3']].
+    split; 1: exact h1'.
+    split; 1: exact h2'.
+    by move=> j m1 s1 hj hs1; have := h3' j m1 s1 hj hs1; rewrite /sver /good; smt().
+  + proc; sp; if => //; sp; if => //.
+    * auto => /> &2 hv hk h1 h2 h3 hchal hn c hc i m s hi hs.
+      have := sver_mono Lazy.f{2} Lazy.tab{2} Lazy.tab{2}.[slot x{2}<-c] MS.MSO.pp{2} (oget MS.MSO.vk{2}.[i]) m s (h3 i m s hi hs) _.
+      - smt(get_setE).
+      by rewrite /sver /good.
+    * by auto.
+    by auto.
+sp 1 1.
+case: (PF.i{1} \in MS.MSO.hon{1} /\ msp_dom PF.m{1}
+       /\ all (fun (s' : sig) => projection MS.MSO.pp{1} s' <> sf{1}) (odflt [] MS.MSO.sigs{1}.[PF.i{1}, PF.m{1}])
+       /\ PF.i{1} \in MS.signed_on MS.MSO.sgnd{1} PF.m{1}).
+- rcondt{1} 1; 1: by auto => /> /#.
+  rcondt{2} 1; 1: by auto => /> /#.
+  exlim MS.MSO.pp{2}, vk{2}, m{2}, s0{2}, Lazy.tab{2}, Lazy.f{2} => pa va ma sa mm f.
+  wp; call (_ : ={arg, glob Lazy} ==> ={res, glob Lazy}); 1: by sim.
+  call{2} (ver_sver pa va ma sa mm f).
+  auto => /> &1 &2 _ hk _ _ h3 hi hm _ hfr hsg.
+  have hne := h3 _ _ hsg.
+  have hmem : head witness (odflt [] MS.MSO.sigs{2}.[i{2}, ma])
+              \in odflt [] MS.MSO.sigs{2}.[i{2}, ma].
+  - by move: hne; case: (odflt [] MS.MSO.sigs{2}.[i{2}, ma]).
+  have hv : oget CUL.vk{2}.[i{2}] = oget MS.MSO.vk{2}.[i{2}] by rewrite hk.
+  have hs0 := hi _ _ _ hm hmem.
+  have hd := hfr; move/allP: hd => /(_ _ hmem) /= hd.
+  by rewrite hv; split; 1: by move: hs0; rewrite /sver /good; smt().
+if{1}.
+- call{1} ver_ll; if{2}; [wp; call{2} ver_ll; call{2} ver_ll; auto => /> /# | auto => /> /#].
+by if{2}; [wp; call{2} ver_ll; call{2} ver_ll; auto => /> /# | auto => /> /#].
+qed.
+
+lemma schnorr_proj_uf_red &m :
+  Pr[MS.ProjUF(Native, Lazy, A).main() @ &m : res]
+  <= Pr[MS.IndvUF(Native, Lazy, A).main() @ &m : res]
+     + Pr[MS.ProjUnique(Native, Lazy, CU(A)).main() @ &m : res].
+proof.
+have -> : Pr[MS.ProjUF(Native, Lazy, A).main() @ &m : res] = Pr[PF.main() @ &m : res].
+- by byequiv puf_pf.
+rewrite Pr[mu_split (PF.i \in MS.signed_on MS.MSO.sgnd PF.m)].
+have h1 := pf_ind &m; have h2 := pf_uniq &m; smt().
+qed.
+
+end section ProjUnforgeability.
+
+lemma generated_proj_uf (A <: MS.Adv_HMS {-Lazy,-MS.MSO,-CUL,-Handles,-Abort,-Stop}) &m :
+ Pr[PaperProjUF(Native,Lazy,A).main() @ &m : res] <=
+ Pr[PaperIndvUF(Native,Lazy,GuardIndvUF(ProjUFAdapter(A))).main() @ &m : res] +
+ Pr[PaperProjUnique(Native,Lazy,GuardProjUnique(CU(ProjUFAdapter(A)))).main() @ &m : res].
+proof.
+rewrite -(target_indvuf Lazy Native (ProjUFAdapter(A)) &m)
+        -(target_projunique Lazy Native (CU(ProjUFAdapter(A))) &m).
+have h0 := paper_projuf Lazy Native A &m ver_ll.
+have h1 := schnorr_proj_uf_red (ProjUFAdapter(A)) &m; smt().
+qed.

@@ -1,0 +1,231 @@
+(* All quantitative native Schnorr games can use the same lazy oracle.
+   Projection uniqueness was proved using an eager H1 table. *)
+require import AllCore List FMap Distr DMap.
+require SchnorrGeneratedAggregate.
+clone include SchnorrGeneratedAggregate.
+
+op first (d:desc) a = R1 (base d a).
+op scalar1 d r = log d (ofR1 r).
+lemma firstK d a : scalar1 d (first d a)=a. proof. by rewrite /scalar1 /first /= logK. qed.
+op [opaque] split_tables (t:(in_t,out_t) fmap)
+ (u:(desc*hk*msg,scalar) fmap) (v:(desc*hk*trans,scalar) fmap) =
+ (forall d k m, t.[Q1 d k m]=omap (first d) u.[(d,k,m)]) /\
+ (forall d k tr, t.[Q2 d k tr]=omap R2 v.[(d,k,tr)]).
+lemma split_empty : split_tables empty empty empty. proof. by rewrite /split_tables; smt(emptyE). qed.
+lemma split_q1 t u v d k m a : split_tables t u v =>
+ split_tables t.[Q1 d k m <- first d a] u.[(d,k,m)<-a] v.
+proof.
+rewrite /split_tables => -[h g]; split.
++ move=> d' k' m'; rewrite !get_setE; case: ((d',k',m')=(d,k,m)) => eq; smt().
+by move=> d' k' tr'; rewrite get_setE /=; smt().
+qed.
+lemma split_q2 t u v d k tr c : split_tables t u v =>
+ split_tables t.[Q2 d k tr <- R2 c] u v.[(d,k,tr)<-c].
+proof.
+rewrite /split_tables => -[h g]; split; first by move=> d' k' m'; rewrite get_setE /=; smt().
+move=> d' k' tr'; rewrite !get_setE; case: ((d',k',tr')=(d,k,tr)) => eq; smt().
+qed.
+
+lemma split_read1 t u v d k m : split_tables t u v =>
+ (Q1 d k m \in t <=> (d,k,m) \in u) /\
+ (Q1 d k m \in t => oget t.[Q1 d k m]=first d (oget u.[(d,k,m)])).
+proof.
+rewrite /split_tables => -[h _]; rewrite !domE (h d k m); by case: u.[(d,k,m)].
+qed.
+lemma split_read2 t u v d k x : split_tables t u v =>
+ (Q2 d k x \in t <=> (d,k,x) \in v) /\
+ (Q2 d k x \in t => oget t.[Q2 d k x]=R2 (oget v.[(d,k,x)])).
+proof.
+rewrite /split_tables => -[_ h]; rewrite !domE (h d k x); by case: v.[(d,k,x)].
+qed.
+lemma first_point d k m a : mu1 (native_dout (Q1 d k m)) (first d a)=mu1 dZqs a.
+proof. by rewrite /native_dout /= (in_dmap1E_can _ _ (scalar1 d)); smt(firstK base_inj). qed.
+lemma second_point d k t c : mu1 (native_dout (Q2 d k t)) (R2 c)=mu1 dt c.
+proof. by rewrite /native_dout /= (in_dmap1E_can _ _ ofR2). qed.
+module Second = { var tab : (desc*hk*trans,scalar) fmap }.
+module Split (G : FirstRO.RO) = {
+ proc get(x:in_t) : out_t = {
+  var r,c;
+  match x with
+  | Q1 d k m => { c <@ G.get((d,k,m)); r <- first d c; }
+  | Q2 d k t => {
+      if ((d,k,t) \notin Second.tab) { c <$ dt; Second.tab.[(d,k,t)] <- c; }
+      r <- R2 (oget Second.tab.[(d,k,t)]);
+    }
+  end;
+  return r;
+ }
+}.
+lemma split_get : equiv [UniformRO.get ~ Split(FirstRO.RO).get : ={arg} /\
+ split_tables UniformRO.tab{1} FirstRO.RO.m{2} Second.tab{2} ==> ={res} /\
+ split_tables UniformRO.tab{1} FirstRO.RO.m{2} Second.tab{2}].
+proof.
+proc; match{2}.
++ inline FirstRO.RO.get; sp; if{1}.
+  - rcondt{2} 2; first by move=> &m; auto => />; smt(split_read1).
+    wp; rnd (scalar1 d{2}) (first d{2}); auto => /> &1 &2 h hn.
+    split; first by smt(firstK).
+    move=> _; split; first by smt(first_point).
+    move=> _ r; rewrite /native_dout /= supp_dmap => -[a [ha ->]].
+    have he : scalar1 d{2} (R1 (base d{2} a))=a by exact (firstK d{2} a).
+    rewrite /= he ha !get_set_sameE /first /=.
+    have hs := split_q1 UniformRO.tab{1} FirstRO.RO.m{2} Second.tab{2} d{2} k{2} m{2} a h.
+    move: hs; rewrite /first; smt().
+  rcondf{2} 2; first by move=> &m; auto => />; smt(split_read1).
+  by auto => />; smt(split_read1 native_nz_ll).
++ sp; if; first by auto => />; smt(split_read2).
+  - wp; rnd ofR2 R2; auto => /> &1 &2 h hn.
+    split; first by smt(second_point).
+    move=> _ r; rewrite /native_dout /= supp_dmap => -[c [hc ->]].
+    rewrite /= !get_set_sameE /=; smt(split_q2).
+  by auto => />; smt(split_read2).
+qed.
+
+module FirstTester (T:Trial) (G:FirstRO.RO) = {
+ proc distinguish(x:unit) = { var b; Second.tab <- empty; b <@ T(Split(G)).play(); return b; }
+}.
+module FirstTrial (T:Trial) = {
+ proc main() = { var b; Lazy.init(); b <@ T(Lazy).play(); return b; }
+}.
+op tabpair (f:(desc*hk*msg)->scalar) : tables =
+ (fun d k m => f (d,k,m), fun _ _ _ => F.zero).
+op untab (h:tables) (j:desc*hk*msg) = h.`1 j.`1 j.`2 j.`3.
+lemma tabK f : untab (tabpair f)=f. proof. by apply fun_ext => -[d k m]. qed.
+lemma first_law : first_tables=dmap (FirstEager.MUniFinFun.dfun (fun _=>dZqs)) tabpair.
+proof. by []. qed.
+lemma first_eager_get : equiv [Split(FirstEager.FunRO).get ~ Lazy.get :
+ ={arg} /\ Lazy.f{2}=tabpair FirstEager.FunRO.f{1} /\ Second.tab{1}=Lazy.tab{2} ==>
+ ={res} /\ Lazy.f{2}=tabpair FirstEager.FunRO.f{1} /\ Second.tab{1}=Lazy.tab{2}].
+proof.
+proc; match{1}; inline *; sp.
++ rcondf{2} 1; first by auto => />. by auto => />.
+rcondt{2} 1; first by auto => />.
+by sp; if => //; auto => />.
+qed.
+lemma same_rom (T <: Trial {-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[LazyTrial(T).main() @ &m : res]=Pr[FirstTrial(T).main() @ &m : res].
+proof.
+have -> : Pr[LazyTrial(T).main() @ &m : res] =
+ Pr[FirstRO.MainD(FirstTester(T),FirstRO.RO).distinguish() @ &m : res].
++ byequiv (: ={glob T} ==> ={res}) => //; proc; inline FirstTester(T,FirstRO.RO).distinguish; wp.
+  call (: split_tables UniformRO.tab{1} FirstRO.RO.m{2} Second.tab{2}); first by conseq split_get.
+  by inline *; auto => />; smt(split_empty).
+have hl : forall (i:desc*hk*msg), is_lossless dZqs by move=> i; exact native_nz_ll.
+rewrite (FirstEager.pr_RO_FinRO_D hl (FirstTester(T)) &m tt (fun b=>b))
+ (FirstEager.pr_FinRO_FunRO_D hl (FirstTester(T)) &m tt (fun b=>b)).
+byequiv (: ={glob T} ==> ={res}) => //; proc; inline FirstTester(T,FirstEager.FunRO).distinguish; wp.
+call (: Lazy.f{2}=tabpair FirstEager.FunRO.f{1} /\ Second.tab{1}=Lazy.tab{2}); first by conseq first_eager_get.
+inline *; wp; rnd tabpair untab; auto => />; rewrite first_law; split.
++ by move=> h; rewrite supp_dmap => -[f [_ ->]]; rewrite tabK.
+move=> hc; split.
++ move=> h hh; apply (in_dmap1E_can _ _ untab); first by rewrite -(hc h hh).
+  by move=> g _ <-; rewrite tabK.
+move=> _ f hf; rewrite tabK; split; first by apply supp_dmap; exists f.
+by move=> _.
+qed.
+
+module ProjUFTrial (A:MS.Adv_HMS) (R:MS.Oracle) = {
+ proc play = PaperProjUF(Native,Initialized(R),A).main
+}.
+lemma uniform_ProjUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res] =
+ Pr[LazyTrial(ProjUFTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline ProjUFTrial(A,UniformRO).play Initialized(UniformRO).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob UniformRO}).
+qed.
+lemma first_ProjUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-Lazy}) &m :
+ Pr[PaperProjUF(Native,Lazy,A).main() @ &m : res] =
+ Pr[FirstTrial(ProjUFTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline ProjUFTrial(A,Lazy).play Initialized(Lazy).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob Lazy}).
+qed.
+lemma score_ProjUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res] =
+ Pr[PaperProjUF(Native,Lazy,A).main() @ &m : res].
+proof. by rewrite (uniform_ProjUF A &m) (first_ProjUF A &m) (same_rom (ProjUFTrial(A)) &m). qed.
+
+module IndvUFTrial (A:MS.Adv_HMS) (R:MS.Oracle) = {
+ proc play = PaperIndvUF(Native,Initialized(R),A).main
+}.
+lemma uniform_IndvUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res] =
+ Pr[LazyTrial(IndvUFTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline IndvUFTrial(A,UniformRO).play Initialized(UniformRO).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob UniformRO}).
+qed.
+lemma first_IndvUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-Lazy}) &m :
+ Pr[PaperIndvUF(Native,Lazy,A).main() @ &m : res] =
+ Pr[FirstTrial(IndvUFTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline IndvUFTrial(A,Lazy).play Initialized(Lazy).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob Lazy}).
+qed.
+lemma score_IndvUF (A <: MS.Adv_HMS {-MS.MSO,-Abort,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res] =
+ Pr[PaperIndvUF(Native,Lazy,A).main() @ &m : res].
+proof. by rewrite (uniform_IndvUF A &m) (first_IndvUF A &m) (same_rom (IndvUFTrial(A)) &m). qed.
+
+module ProjUniqueTrial (A:MS.Adv_ProjUnique) (R:MS.Oracle) = {
+ proc play = PaperProjUnique(Native,Initialized(R),A).main
+}.
+lemma uniform_ProjUnique (A <: MS.Adv_ProjUnique {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperProjUnique(Native,UniformRO,A).main() @ &m : res] =
+ Pr[LazyTrial(ProjUniqueTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline ProjUniqueTrial(A,UniformRO).play Initialized(UniformRO).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob UniformRO}).
+qed.
+lemma first_ProjUnique (A <: MS.Adv_ProjUnique {-MS.MSO,-Abort,-Lazy}) &m :
+ Pr[PaperProjUnique(Native,Lazy,A).main() @ &m : res] =
+ Pr[FirstTrial(ProjUniqueTrial(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline ProjUniqueTrial(A,Lazy).play Initialized(Lazy).init.
+swap{2} 1 2; by sim (: ={glob MS.MSO,glob Abort,glob Lazy}).
+qed.
+lemma score_ProjUnique (A <: MS.Adv_ProjUnique {-MS.MSO,-Abort,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[PaperProjUnique(Native,UniformRO,A).main() @ &m : res] =
+ Pr[PaperProjUnique(Native,Lazy,A).main() @ &m : res].
+proof. by rewrite (uniform_ProjUnique A &m) (first_ProjUnique A &m) (same_rom (ProjUniqueTrial(A)) &m). qed.
+
+lemma uniform_proj_uf (A <: MS.Adv_HMS {-MS.MSO,-CUL,-Handles,-Abort,-Stop,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res] <=
+ Pr[PaperIndvUF(Native,UniformRO,GuardIndvUF(ProjUFAdapter(A))).main() @ &m : res] +
+ Pr[PaperProjUnique(Native,UniformRO,GuardProjUnique(CU(ProjUFAdapter(A)))).main() @ &m : res].
+proof.
+rewrite (score_ProjUF A &m) (score_IndvUF (GuardIndvUF(ProjUFAdapter(A))) &m)
+ (score_ProjUnique (GuardProjUnique(CU(ProjUFAdapter(A)))) &m).
+exact (generated_proj_uf A &m).
+qed.
+
+(* Record the challenge count at the adversary's return. The two terminal
+   verifications run after the snapshot, as in the original uniqueness game. *)
+module UniqueLimit (A:MS.Adv_ProjUnique) (R:MS.Oracle) = {
+ proc play() = {
+  var r,b,used;
+  b <- false; Abort.failed <- false; Count.c <- 0;
+  MS.MSO(Native,R).init();
+  r <@ A(PaperRO(Count(R)),PaperO(Native,R)).run(MS.MSO.pp);
+  used <- Count.c;
+  if (!Abort.failed) { b <@ ProjUniqueFinish(Native,Count(R)).run(r); }
+  return qchal<used;
+ }
+}.
+lemma uniform_proj_unique (A <: MS.Adv_ProjUnique {-MS.MSO,-Abort,-Watch,-Metered,-Count,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ 0<=qchal =>
+ (forall &s, Pr[LazyTrial(UniqueLimit(A)).main() @ &s : res]=0%r) =>
+ Pr[PaperProjUnique(Native,UniformRO,A).main() @ &m : res] <= (qchal+2)%r/F.p%r.
+proof.
+move=> hq hb; rewrite (score_ProjUnique A &m); apply (generated_proj_unique A &m hq).
+bypr => &s _; have := hb &s; rewrite (same_rom (UniqueLimit(A)) &s) => <-.
+byequiv (: ={glob A} ==> !(Metered.used{1}<=qchal)=res{2}) => //.
+proc; inline UniqueLimit(A,Lazy).play; swap{2} 1 3.
+seq 6 5 : (={glob MS.MSO,glob A,glob Abort,glob Lazy,Count.c}).
++ by inline *; auto.
+seq 1 1 : (={glob MS.MSO,glob Abort,glob Lazy,Count.c,r}); first by sim.
+wp; sp; if => //; first by wp; call (: ={glob MS.MSO,glob Lazy,Count.c}); [sim | auto => /> /#].
+by auto => /> /#.
+by smt().
+qed.

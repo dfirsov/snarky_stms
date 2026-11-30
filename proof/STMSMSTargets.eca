@@ -1,0 +1,85 @@
+(* The modular construction and the public MS games use separate copies
+   of the MS challenger. Relate their public parameters and registries. *)
+require import AllCore List FSet FMap Distr.
+require STMSLotteryTarget MSPaperTargets.
+clone include STMSLotteryTarget.
+abbrev component_msp = MS.msp.
+abbrev component_proj = MS.proj.
+clone MSPaperTargets as MP with
+  type MS.pp    <- ms_pp,
+  type MS.sk    <- sk,
+  type MS.pk    <- vk,
+  type MS.msg   <- ms_msg,
+  type MS.sig   <- sig,
+  type MS.apk   <- ms_apk,
+  type MS.asig  <- ms_asig,
+  type MS.proj  <- sproj,
+  type MS.in_t  <- in_t,
+  type MS.out_t <- out_t,
+  op MS.msp <- component_msp,
+  op MS.proj <- component_proj.
+
+module PaperBatch (S : MS.Scheme) (A : MS.Adv_Batch) = {
+  proc main() : bool = {
+    var m,l,b,bad,i;
+    b <- false; MP.Abort.failed <- false;
+    FO.init(); MP.MS.MSO(S,FO).init();
+    (m,l) <@ A(MP.PaperRO(FO),MP.PaperO(S,FO)).run(MP.MS.MSO.pp);
+    if (!MP.Abort.failed /\ MS.msp MP.MS.MSO.pp m /\ l<>[]) {
+      bad <- false; i <- 0;
+      while (i<size l) {
+        b <@ S(FO).ver(MP.MS.MSO.pp,(nth witness l i).`1,m,(nth witness l i).`2);
+        bad <- bad \/ !b; i <- i+1;
+      }
+      b <@ MS.ListVer(S,FO).run(MP.MS.MSO.pp,m,l);
+      b <- b /\ bad;
+    }
+    return b;
+  }
+}.
+
+section JointOracles.
+declare module MSc <: MS.Scheme {-FO,-MS.MSO,-MP.MS.MSO,-MP.Handles,-MP.Abort}.
+lemma modular_guard_gen :
+ equiv [MS.MSO(MSc,FO).gen ~ MP.Guard(MP.PaperO(MSc,FO)).gen :
+ ={arg} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}
+ ==> ={res} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}].
+proof.
+proc*; inline MP.Guard(MP.PaperO(MSc,FO)).gen MP.PaperO(MSc,FO).gen.
+sp; rcondt{2} 1; first by auto => /> /#.
+inline MS.MSO(MSc,FO).gen MP.MS.MSO(MSc,FO).gen; sp; if => //.
++ wp; call (: ={glob FO}); first by sim.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma modular_guard_corrupt :
+ equiv [MS.MSO(MSc,FO).corrupt ~ MP.Guard(MP.PaperO(MSc,FO)).corrupt :
+ ={arg} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}
+ ==> ={res} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}].
+proof.
+proc*; inline *; by auto => /> /#.
+qed.
+
+lemma modular_guard_sign :
+ equiv [MS.MSO(MSc,FO).sign ~ MP.Guard(MP.PaperO(MSc,FO)).sign :
+ ={arg} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}
+ ==> ={res} /\ ={glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ MS.MSO.pp{1}=MP.Handles.pp{2}
+ /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ !MP.Abort.failed{2}].
+proof.
+proc*; inline MP.Guard(MP.PaperO(MSc,FO)).sign; sp; if{2}.
++ inline MP.PaperO(MSc,FO).sign; sp; rcondt{2} 1; first by auto => /> /#.
+  rcondt{2} 1; first by auto => /> /#.
+  inline MS.MSO(MSc,FO).sign MP.MS.MSO(MSc,FO).sign; sp; if => //; last by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  by auto => /> /#.
+inline MS.MSO(MSc,FO).sign MP.MS.MSO(MSc,FO).sign; sp; rcondf{1} 1; first by auto => /> /#.
+by auto => /> /#.
+qed.
+
+end section JointOracles.

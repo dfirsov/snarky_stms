@@ -3,13 +3,14 @@ DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
         deps/rewinding/Reflect.ec deps/rewinding/SquareConvex.ec \
         deps/rewinding/FiniteApproximation.ec deps/rewinding/JensensInf.ec \
         deps/rewinding/RewWithInit.ec proof/FixMath.ec proof/DDHGapAveraging.ec
-SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/HashScheme.eca proof/VectorCommitment.eca \
+SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
        proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca \
-       proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryRO.eca \
-       proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
+       proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca \
+       proof/HashRandKeyed.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
+       proof/LotteryCommitSelector.eca proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
        proof/STMSMachineTermination.eca \
        proof/STMSMachineScheduler.eca \
@@ -19,7 +20,9 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/HashScheme.eca proof/Vect
        proof/STMSMachineWeights.eca proof/STMSMachineSetup.eca proof/STMSMachineForge.eca \
        proof/STMSMachineSigningFixed.eca proof/STMSMachineForgeStep.eca \
        proof/STMSMachineFinalize.eca \
-       proof/SchnorrMS.eca proof/SchnorrROM.eca \
+       proof/SchnorrMS.eca proof/SchnorrROM.eca proof/SchnorrPaperSecurity.eca proof/SchnorrRealBudget.eca \
+       proof/SchnorrGenerated.eca proof/SchnorrGeneratedUnique.eca proof/SchnorrGeneratedProjUF.eca proof/SchnorrGeneratedDDH.eca proof/SchnorrNativeReduction.eca proof/SchnorrNativeBudget.eca proof/SchnorrGroupInstance.eca \
+       proof/SchnorrGroupGames.eca proof/SchnorrGroupReduction.eca proof/SchnorrGroupBudget.eca proof/SchnorrGeneratedSecurity.eca proof/SchnorrGeneratedAggregate.eca proof/SchnorrGeneratedROM.eca proof/SchnorrGeneratedPerfect.eca \
        proof/SchnorrCanon.eca proof/SchnorrPaperGames.eca \
        proof/SchnorrOracle.eca proof/SchnorrProduct.eca \
        proof/SchnorrSTMS.eca proof/SchnorrSTMSGames.eca proof/SchnorrSTMSTermination.eca \

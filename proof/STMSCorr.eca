@@ -450,9 +450,9 @@ have hk : size ths = size ws by rewrite /ths size_map.
 pose L := ln (1%r - f).
 have hL : L < 0%r.
 - by rewrite /L -ln1; apply ln_mono_ltr => /#.
-have hM : 0%r < M%r by smt(ge2_M).
+have hM : 0%r < M%r by smt(ge1_M).
 have hn : 1 <= n by smt(ge1_t t_le_n).
-have hll : is_lossless [0 .. M - 1] by apply dinter_ll; smt(ge2_M).
+have hll : is_lossless [0 .. M - 1] by apply dinter_ll; smt(ge1_M).
 (* thresholds of nonnegative stakes *)
 have hth : forall w, 0 <= w =>
   0 <= theta w ww < M /\ (theta w ww)%r > M%r * (1%r - exp (w%r / ww%r * L)) - 1%r.
@@ -487,7 +487,7 @@ have e1 : mu (dlist (dlist [0 .. M - 1] n) (size ws))
   by apply mu_eq => bs; rewrite /predC /= /#.
 (* the hit probability is at least b- *)
 have hp : bminus <= p.
-- rewrite /p (Chernoff.colhit_prob M) 1:#smt:(ge2_M) // hk.
+- rewrite /p (Chernoff.colhit_prob M) 1:#smt:(ge1_M) // hk.
   pose F := fun i => 1%r - (nth 0 ths i)%r / M%r.
   pose G := fun i => exp ((nth 0 ws i)%r * (L / ww%r)).
   have h1 := Chernoff.prod_perturb F G (1%r / M%r) (range 0 (size ws)) _ _.
@@ -2800,7 +2800,7 @@ qed.
 local lemma urow_ll : islossless HY.urow.
 proof.
 proc; while true (n + 1 - j); 2: by auto => /> /#.
-by move=> z; auto => />; smt(DInterval.dinter_ll ge2_M).
+by move=> z; auto => />; smt(DInterval.dinter_ll ge1_M).
 qed.
 
 local lemma mkrows_ll : islossless HY.mkrows.
@@ -3500,7 +3500,7 @@ seq 1 : true => //.
 if; last by auto.
 sp; if; last by auto.
 wp; seq 1 : true => //; 1: by call eval_ll; auto.
-by if; [rnd; skip => />; smt(DInterval.dinter_ll ge2_M) | auto].
+by if; [rnd; skip => />; smt(DInterval.dinter_ll ge1_M) | auto].
 qed.
 
 local lemma erow_ll : islossless RW.erow.
@@ -3803,7 +3803,7 @@ if; last by auto.
 wp; while true (size l); 2: by auto => />; smt(size_eq0 size_ge0).
 move=> z; sp; if.
 - wp; while true (n + 1 - j).
-  + by move=> z'; auto => />; smt(DInterval.dinter_ll ge2_M).
+  + by move=> z'; auto => />; smt(DInterval.dinter_ll ge1_M).
   by auto => />; smt(size_behead size_ge0).
 sp; if.
 - wp; while true (n + 1 - j).

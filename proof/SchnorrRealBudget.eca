@@ -1,0 +1,563 @@
+(* A single execution of the real Schnorr signing interface determines
+   all three bounds. The cap applies before calling a replacement oracle. *)
+require import AllCore FSet FMap List Distr.
+require SchnorrPaperSecurity.
+clone include SchnorrPaperSecurity.
+import G GP FD.
+
+abstract theory RunBudget.
+type answer.
+op maxgen, maxsign : int.
+
+module type Runner (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer
+}.
+
+module Limit = {
+  var c,ng,ns : int
+  var seen : int fset
+}.
+module LimitR (R : MS.Oracle) = {
+  proc get(x : in_t) : out_t = {
+    var r;
+    r <- witness;
+    if (!isQ2 x \/ Limit.c<qchal) {
+      if (isQ2 x) { Limit.c <- Limit.c+1; }
+      r <@ R.get(x);
+    }
+    return r;
+  }
+}.
+module LimitO (O : MS.GOracles) = {
+  proc gen(i : int) : group = {
+    var r;
+    r <- witness;
+    if (i \in Limit.seen \/ Limit.ng<maxgen) {
+      if (i \notin Limit.seen) {
+        Limit.ng <- Limit.ng+1; Limit.seen <- Limit.seen `|` fset1 i;
+      }
+      r <@ O.gen(i);
+    }
+    return r;
+  }
+  proc corrupt(i : int) : GP.ZModE.exp option = {
+    var r; Limit.seen <- Limit.seen `|` fset1 i; r <@ O.corrupt(i); return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (Limit.ns<maxsign) { Limit.ns <- Limit.ns+1; r <@ O.sign(i,m); }
+    return r;
+  }
+}.
+module Capped (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Limit.c <- 0; Limit.ng <- 0; Limit.ns <- 0; Limit.seen <- fset0;
+    r <@ A(LimitR(R),LimitO(O)).run(p);
+    return r;
+  }
+}.
+module Logged (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Cnt.c <- 0; CntG.ng <- 0; CntG.ns <- 0; CntG.seen <- fset0;
+    r <@ A(Cnt(R),CntG(O)).run(p);
+    return r;
+  }
+}.
+module Session (A : Runner) = {
+  proc main() : answer = {
+    var r;
+    SRO.init(); MS.MSO(Schnorr,SRO).init();
+    r <@ A(SRO,MS.MSO(Schnorr,SRO)).run(MS.MSO.pp);
+    return r;
+  }
+}.
+pred within c ng ns = c<=qchal /\ ng<=maxgen /\ ns<=maxsign.
+
+section Normalize.
+declare module A <: Runner {-Limit,-Cnt,-CntG,-SRO,-MS.MSO}.
+
+lemma cap_chal (R <: MS.Oracle {-A,-Cnt,-Limit}) (O <: MS.GOracles {-A,-Cnt,-Limit}) :
+ 0<=qchal => hoare [Capped(A,Cnt(R),O).run : Cnt.c=0 ==> Cnt.c<=qchal].
+proof.
+move=> h; proc; wp; call (: Cnt.c=Limit.c /\ Limit.c<=qchal);
+ 1..3: by conseq (_ : true ==> true); auto.
++ proc; inline Cnt(R).get; sp; if; last by auto => /> /#.
+  wp; call (: true); by auto => /> /#.
+by auto.
+qed.
+
+lemma cap_sign (P <: POr {-A,-CntG,-Limit}) :
+ 0<=maxsign => hoare [Capped(A,ROv(P),CntG(GOv(P))).run : CntG.ns=0 ==> CntG.ns<=maxsign].
+proof.
+move=> h; proc; wp; call (: CntG.ns=Limit.ns /\ Limit.ns<=maxsign);
+ 1,2,4: by conseq (_ : true ==> true); auto.
++ proc; inline CntG(GOv(P)).sign GOv(P).sign; sp; if; last by auto => /> /#.
+  wp; call (: true); by auto => /> /#.
+by auto.
+qed.
+
+lemma cap_gen (P <: POr {-A,-CntG,-Limit}) :
+ 0<=maxgen => hoare [Capped(A,ROv(P),CntG(GOv(P))).run :
+ CntG.ng=0 /\ CntG.seen=fset0 ==> CntG.ng<=maxgen].
+proof.
+move=> h; proc; wp; call (: CntG.ng=Limit.ng /\ CntG.seen=Limit.seen /\ Limit.ng<=maxgen).
++ proc; inline CntG(GOv(P)).gen GOv(P).gen; sp; if; last by auto => /> /#.
+  wp; call (: true); by auto => /> /#.
++ proc; inline CntG(GOv(P)).corrupt GOv(P).corrupt; wp; call (: true); by auto => /> /#.
++ proc; inline CntG(GOv(P)).sign GOv(P).sign; sp; if; last by auto => /> /#.
+  wp; call (: true); by auto => /> /#.
++ proc; inline ROv(P).get; sp; if; last by auto => /> /#.
+  wp; call (: true); by auto => /> /#.
+by auto.
+qed.
+
+lemma capped_ll :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Capped(A)}) (O <: MS.GOracles {-Capped(A)}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Capped(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (LimitR(R)) (LimitO(O))).
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
+by auto.
+qed.
+
+lemma session_log :
+ equiv [Session(A).main ~ Session(Logged(A)).main :
+ ={glob A} ==> ={res,glob SRO,glob MS.MSO}].
+proof.
+proc; inline Logged(A,SRO,MS.MSO(Schnorr,SRO)).run.
+wp; call (: ={glob SRO,glob MS.MSO}).
++ proc*; inline CntG(MS.MSO(Schnorr,SRO)).gen; wp; call (: ={glob SRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline CntG(MS.MSO(Schnorr,SRO)).corrupt; wp; call (: ={glob SRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline CntG(MS.MSO(Schnorr,SRO)).sign; wp; call (: ={glob SRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline Cnt(SRO).get; wp; call (: ={glob SRO}); first by sim. by auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+local lemma honest_gen_ll : islossless MS.MSO(Schnorr,SRO).gen.
+proof. proc; inline *; islossless; smt(dZqs_ll). qed.
+local lemma honest_corrupt_ll : islossless MS.MSO(Schnorr,SRO).corrupt.
+proof. by proc; auto. qed.
+local lemma honest_sign_ll : islossless MS.MSO(Schnorr,SRO).sign.
+proof. proc; inline *; islossless; smt(dout_ll dt_ll). qed.
+
+lemma session_upto :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=maxgen => 0<=maxsign =>
+ equiv [Session(Capped(A)).main ~ Session(Logged(A)).main : ={glob A} ==>
+   within Cnt.c{2} CntG.ng{2} CntG.ns{2} => ={res,glob SRO,glob MS.MSO}].
+proof.
+move=> ha hq hg hs; proc; inline Capped(A,SRO,MS.MSO(Schnorr,SRO)).run Logged(A,SRO,MS.MSO(Schnorr,SRO)).run.
+wp; call (_ : !within Cnt.c CntG.ng CntG.ns,
+  ={glob SRO,glob MS.MSO} /\ Limit.c{1}=Cnt.c{2} /\ Limit.ng{1}=CntG.ng{2} /\
+  Limit.ns{1}=CntG.ns{2} /\ Limit.seen{1}=CntG.seen{2},
+  !within Cnt.c{2} CntG.ng{2} CntG.ns{2}).
++ by move=> R O hgen hcor hsign hget; exact (ha R O hget hgen hcor hsign).
++ proc; sp; if{1}.
+  - wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} honest_gen_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call honest_gen_ll; by auto => /> /#.
++ move=> &1; proc; wp; call honest_gen_ll; by auto => />; rewrite /within; smt().
++ proc; wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; wp; call honest_corrupt_ll; by auto.
++ move=> &1; proc; wp; call honest_corrupt_ll; by auto => />; rewrite /within; smt().
++ proc; sp; if{1}.
+  - wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} honest_sign_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call honest_sign_ll; by auto => /> /#.
++ move=> &1; proc; wp; call honest_sign_ll; by auto => />; rewrite /within; smt().
++ proc; sp; if{1}.
+  - wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} sro_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call sro_ll; by auto => /> /#.
++ move=> &1; proc; wp; call sro_ll; by auto => />; rewrite /within; smt().
+by inline *; auto => />; rewrite /within; smt().
+qed.
+
+lemma session_normalized :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=maxgen => 0<=maxsign =>
+ hoare [Session(Logged(A)).main : true ==> within Cnt.c CntG.ng CntG.ns] =>
+ equiv [Session(A).main ~ Session(Capped(A)).main :
+ ={glob A} ==> ={res,glob SRO,glob MS.MSO}].
+proof.
+move=> ha hq hg hs hb.
+transitivity Session(Logged(A)).main
+ (={glob A} ==> ={res,glob SRO,glob MS.MSO})
+ (={glob A} ==> ={res,glob SRO,glob MS.MSO}) => //.
++ by move=> &1 &2 /= h; exists (glob A){1}.
++ exact session_log.
+symmetry; by conseq (session_upto ha hq hg hs) _ hb => /> /#.
+qed.
+end section Normalize.
+(* Counts stop at the first failed check. The failing signing request itself
+   consumes one signing call, as in the paper. *)
+module MeterPaperO = {
+  proc gen(i : int) : group = {
+    var r; r <- witness;
+    if (!Abort.failed) { r <@ CntG(PaperO(Schnorr,SRO)).gen(i); }
+    return r;
+  }
+  proc corrupt(i : int) : GP.ZModE.exp option = {
+    var r; r <- None;
+    if (!Abort.failed) { r <@ CntG(PaperO(Schnorr,SRO)).corrupt(i); }
+    return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (!Abort.failed) { r <@ CntG(PaperO(Schnorr,SRO)).sign(i,m); }
+    return r;
+  }
+}.
+module PaperSession (A : Runner) = {
+  proc main() : answer = {
+    var r;
+    SRO.init(); MS.MSO(Schnorr,SRO).init();
+    Abort.failed <- false;
+    Cnt.c <- 0; CntG.ng <- 0; CntG.ns <- 0; CntG.seen <- fset0;
+    r <@ A(PaperRO(Cnt(SRO)),MeterPaperO).run(MS.MSO.pp);
+    return r;
+  }
+}.
+module Stopped (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Stop.failed <- false;
+    r <@ A(StopRO(R),StopO(O)).run(p);
+    return r;
+  }
+}.
+section PaperBudget.
+declare module A <: Runner {-MS.MSO,-SRO,-Stop,-Abort,-Cnt,-CntG,-Limit}.
+
+lemma stopped_ll :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Stopped(A)}) (O <: MS.GOracles {-Stopped(A)}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Stopped(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (StopRO(R)) (StopO(O)));
+ try by proc; islossless.
+by auto.
+qed.
+
+lemma paper_counts :
+ equiv [Session(Logged(Stopped(A))).main ~ PaperSession(A).main :
+ ={glob A} ==> ={res,Cnt.c,glob CntG}].
+proof.
+proc; inline Logged(Stopped(A),SRO,MS.MSO(Schnorr,SRO)).run
+ Stopped(A,Cnt(SRO),CntG(MS.MSO(Schnorr,SRO))).run.
+wp; call (: ={glob SRO,glob MS.MSO,Cnt.c,glob CntG} /\ Stop.failed{1}=Abort.failed{2}).
++ proc; sp; if => //; inline CntG(MS.MSO(Schnorr,SRO)).gen CntG(PaperO(Schnorr,SRO)).gen PaperO(Schnorr,SRO).gen.
+  wp; sp; rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  by auto => /> /#.
++ proc; sp; if => //; inline CntG(MS.MSO(Schnorr,SRO)).corrupt CntG(PaperO(Schnorr,SRO)).corrupt PaperO(Schnorr,SRO).corrupt.
+  sp; rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  by auto => /> /#.
++ proc; sp; if => //; inline CntG(MS.MSO(Schnorr,SRO)).sign CntG(PaperO(Schnorr,SRO)).sign PaperO(Schnorr,SRO).sign.
+  sp; rcondt{2} 1; first by auto => /> /#.
+  if{2}.
+  - inline MS.MSO(Schnorr,SRO).sign; sp; if => //; last by auto => /> /#.
+    wp; call (: ={glob SRO}); first by sim.
+    by auto => /> /#.
+  inline MS.MSO(Schnorr,SRO).sign; sp; rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
++ proc; sp; if => //; call (: ={Cnt.c,glob SRO}); first by sim.
+  by auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+lemma paper_budget :
+ hoare [PaperSession(A).main : true ==> within Cnt.c CntG.ng CntG.ns] =>
+ hoare [Session(Logged(Stopped(A))).main : true ==> within Cnt.c CntG.ng CntG.ns].
+proof.
+move=> hb; bypr => &m _.
+have -> : Pr[Session(Logged(Stopped(A))).main() @ &m : !within Cnt.c CntG.ng CntG.ns] =
+ Pr[PaperSession(A).main() @ &m : !within Cnt.c CntG.ng CntG.ns] by byequiv paper_counts.
+by byphoare (: true ==> !within Cnt.c CntG.ng CntG.ns) => //; hoare; conseq hb => /> /#.
+qed.
+end section PaperBudget.
+end RunBudget.
+
+(* Specialize the real interaction and its finalizer to each quantitative
+   game. The prediction theorem has its own generation and signing bounds. *)
+lemma real_akey_ll : islossless Schnorr(SRO).akey.
+proof. by proc; auto. qed.
+lemma real_aver_ll : islossless Schnorr(SRO).aver.
+proof.
+proc; sp; if; last by auto.
+wp; while (0<=i<=size avk) (size avk-i).
++ move=> z; wp; call ver_ll; auto => /> /#.
+by auto => /> /#.
+qed.
+lemma real_sig_ll : islossless Schnorr(SRO).sig.
+proof. proc; inline *; islossless; smt(dout_ll dt_ll). qed.
+
+clone RunBudget as IndvUFBudget with type answer <- int * msg * sig,
+ op maxgen <- qgen, op maxsign <- qsign.
+
+module IndvUFScore (A : MS.Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ IndvUFBudget.Session(A).main();
+    b <@ IndvUFFinish(Schnorr,SRO).run(r);
+    return b;
+  }
+}.
+lemma score_indvuf (D <: MS.Adv_HMS {-SRO,-MS.MSO}) &m :
+ Pr[MS.IndvUF(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[IndvUFScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.IndvUF(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[IndvUFContinue(Schnorr,SRO,D).main() @ &m : res]
+ by byequiv (indvuf_split SRO Schnorr D).
+byequiv => //; proc; inline IndvUFBudget.Session(D).main.
+by sim (: ={glob SRO,glob MS.MSO,glob D}).
+qed.
+section RealIndvUF.
+declare module A <: MS.Adv_HMS {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO,-Stop,-Abort,-IndvUFBudget.Limit}.
+
+lemma paper_schnorr_indv_uf_real_budget_signed &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperIndvUF(Schnorr,SRO,A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * ((Pr[DDH1(B(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).main() @ &m : res] - Pr[DDH0(B(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).main() @ &m : res])
+                 + (qchal + 2)%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have hal := IndvUFBudget.stopped_ll A ha.
+have hm := IndvUFBudget.session_normalized (IndvUFBudget.Stopped(A)) hal hq _ hs (IndvUFBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_indvuf SRO Schnorr A &m ver_ll.
+have h1 : Pr[MS.IndvUF(Schnorr,SRO,IndvUFAdapter(A)).main() @ &m : res] =
+ Pr[MS.IndvUF(Schnorr,SRO,IndvUFBudget.Capped(IndvUFBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_indvuf (IndvUFAdapter(A)) &m) (score_indvuf (IndvUFBudget.Capped(IndvUFBudget.Stopped(A))) &m).
+  have -> : Pr[IndvUFScore(IndvUFAdapter(A)).main() @ &m : res] =
+     Pr[IndvUFScore(IndvUFBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    inline IndvUFBudget.Session(IndvUFAdapter(A)).main IndvUFBudget.Session(IndvUFBudget.Stopped(A)).main
+      IndvUFAdapter(A,SRO,MS.MSO(Schnorr,SRO)).run IndvUFBudget.Stopped(A,SRO,MS.MSO(Schnorr,SRO)).run.
+    wp; call (: ={glob SRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+have hchal : forall (R <: MS.Oracle {-IndvUFBudget.Capped(IndvUFBudget.Stopped(A)),-Cnt})
+ (O <: MS.GOracles {-IndvUFBudget.Capped(IndvUFBudget.Stopped(A)),-Cnt}),
+ hoare [IndvUFBudget.Capped(IndvUFBudget.Stopped(A),Cnt(R),O).run : Cnt.c=0 ==> Cnt.c<=qchal].
++ move=> R O; exact (IndvUFBudget.cap_chal (IndvUFBudget.Stopped(A)) R O hq).
+have hsign : forall (P <: POr {-IndvUFBudget.Capped(IndvUFBudget.Stopped(A)),-CntG}),
+ hoare [IndvUFBudget.Capped(IndvUFBudget.Stopped(A),ROv(P),CntG(GOv(P))).run : CntG.ns=0 ==> CntG.ns<=qsign].
++ move=> P; exact (IndvUFBudget.cap_sign (IndvUFBudget.Stopped(A)) P hs).
+have hgen : forall (P <: POr {-IndvUFBudget.Capped(IndvUFBudget.Stopped(A)),-CntG}),
+ hoare [IndvUFBudget.Capped(IndvUFBudget.Stopped(A),ROv(P),CntG(GOv(P))).run :
+ CntG.ng=0 /\ CntG.seen=fset0 ==> CntG.ng<=qgen].
++ move=> P; apply (IndvUFBudget.cap_gen (IndvUFBudget.Stopped(A)) P); smt().
+have h2 := schnorr_indv_uf_signed (IndvUFBudget.Capped(IndvUFBudget.Stopped(A))) hq hchal hs hsign hg hgen
+ (IndvUFBudget.capped_ll (IndvUFBudget.Stopped(A)) hal) &m.
+smt().
+qed.
+
+lemma paper_schnorr_indv_uf_real_budget &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperIndvUF(Schnorr,SRO,A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).main() @ &m : res] - Pr[DDH0(B(IndvUFBudget.Capped(IndvUFBudget.Stopped(A)))).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have h := paper_schnorr_indv_uf_real_budget_signed &m hq hs hg ha hb.
+smt(StdOrder.RealOrder.ler_norm).
+qed.
+end section RealIndvUF.
+
+clone RunBudget as AggUFBudget with type answer <- msg * group list * sig list,
+ op maxgen <- qgen, op maxsign <- qsign.
+
+module AggUFScore (A : MS.Adv_AggUF) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ AggUFBudget.Session(A).main();
+    b <@ AggUFFinish(Schnorr,SRO).run(r);
+    return b;
+  }
+}.
+lemma score_agguf (D <: MS.Adv_AggUF {-SRO,-MS.MSO}) &m :
+ Pr[MS.AggUF(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[AggUFScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.AggUF(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[AggUFContinue(Schnorr,SRO,D).main() @ &m : res]
+ by byequiv (agguf_split SRO Schnorr D).
+byequiv => //; proc; inline AggUFBudget.Session(D).main.
+by sim (: ={glob SRO,glob MS.MSO,glob D}).
+qed.
+section RealAggUF.
+declare module A <: MS.Adv_AggUF {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -UF1, -RS, -UF2, -XRO.RO, -XRO.FRO, -CAL, -HRO.RO, -HRO.FRO,-Stop,-Abort,-AggUFBudget.Limit}.
+
+lemma paper_schnorr_agg_uf_real_budget_signed &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperAggUF(Schnorr,SRO,A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * ((Pr[DDH1(B(CA(AggUFBudget.Capped(AggUFBudget.Stopped(A))))).main() @ &m : res] - Pr[DDH0(B(CA(AggUFBudget.Capped(AggUFBudget.Stopped(A))))).main() @ &m : res])
+                 + (qchal + 2)%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have hal := AggUFBudget.stopped_ll A ha.
+have hm := AggUFBudget.session_normalized (AggUFBudget.Stopped(A)) hal hq _ hs (AggUFBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_agguf SRO Schnorr A &m real_akey_ll real_aver_ll.
+have h1 : Pr[MS.AggUF(Schnorr,SRO,AggUFAdapter(A)).main() @ &m : res] =
+ Pr[MS.AggUF(Schnorr,SRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_agguf (AggUFAdapter(A)) &m) (score_agguf (AggUFBudget.Capped(AggUFBudget.Stopped(A))) &m).
+  have -> : Pr[AggUFScore(AggUFAdapter(A)).main() @ &m : res] =
+     Pr[AggUFScore(AggUFBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    inline AggUFBudget.Session(AggUFAdapter(A)).main AggUFBudget.Session(AggUFBudget.Stopped(A)).main
+      AggUFAdapter(A,SRO,MS.MSO(Schnorr,SRO)).run AggUFBudget.Stopped(A,SRO,MS.MSO(Schnorr,SRO)).run.
+    wp; call (: ={glob SRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+have hchal : forall (R <: MS.Oracle {-AggUFBudget.Capped(AggUFBudget.Stopped(A)),-Cnt})
+ (O <: MS.GOracles {-AggUFBudget.Capped(AggUFBudget.Stopped(A)),-Cnt}),
+ hoare [AggUFBudget.Capped(AggUFBudget.Stopped(A),Cnt(R),O).run : Cnt.c=0 ==> Cnt.c<=qchal].
++ move=> R O; exact (AggUFBudget.cap_chal (AggUFBudget.Stopped(A)) R O hq).
+have hsign : forall (P <: POr {-AggUFBudget.Capped(AggUFBudget.Stopped(A)),-CntG}),
+ hoare [AggUFBudget.Capped(AggUFBudget.Stopped(A),ROv(P),CntG(GOv(P))).run : CntG.ns=0 ==> CntG.ns<=qsign].
++ move=> P; exact (AggUFBudget.cap_sign (AggUFBudget.Stopped(A)) P hs).
+have hgen : forall (P <: POr {-AggUFBudget.Capped(AggUFBudget.Stopped(A)),-CntG}),
+ hoare [AggUFBudget.Capped(AggUFBudget.Stopped(A),ROv(P),CntG(GOv(P))).run :
+ CntG.ng=0 /\ CntG.seen=fset0 ==> CntG.ng<=qgen].
++ move=> P; apply (AggUFBudget.cap_gen (AggUFBudget.Stopped(A)) P); smt().
+have h2 := schnorr_agg_uf_signed (AggUFBudget.Capped(AggUFBudget.Stopped(A))) hq hchal hs hsign hg hgen
+ (AggUFBudget.capped_ll (AggUFBudget.Stopped(A)) hal) &m.
+smt().
+qed.
+
+lemma paper_schnorr_agg_uf_real_budget &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperAggUF(Schnorr,SRO,A).main() @ &m : res]
+  <= (qchal + 1 + qsign * (qchal + qsign))%r / order%r
+     + qgen%r * (`|Pr[DDH1(B(CA(AggUFBudget.Capped(AggUFBudget.Stopped(A))))).main() @ &m : res] - Pr[DDH0(B(CA(AggUFBudget.Capped(AggUFBudget.Stopped(A))))).main() @ &m : res]|
+                 + (qchal + 2)%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have h := paper_schnorr_agg_uf_real_budget_signed &m hq hs hg ha hb.
+smt(StdOrder.RealOrder.ler_norm).
+qed.
+end section RealAggUF.
+
+clone RunBudget as ProjPredBudget with type answer <- int * msg * sproj,
+ op maxgen <- qgen_pred, op maxsign <- qsign_pred.
+
+module ProjPredScore (A : MS.Adv_HMP) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ ProjPredBudget.Session(A).main();
+    b <@ ProjPredFinish(Schnorr,SRO).run(r);
+    return b;
+  }
+}.
+lemma score_projpred (D <: MS.Adv_HMP {-SRO,-MS.MSO}) &m :
+ Pr[MS.ProjPred(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[ProjPredScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.ProjPred(Schnorr,SRO,D).main() @ &m : res] =
+ Pr[ProjPredContinue(Schnorr,SRO,D).main() @ &m : res]
+ by byequiv (projpred_split SRO Schnorr D).
+byequiv => //; proc; inline ProjPredBudget.Session(D).main.
+by sim (: ={glob SRO,glob MS.MSO,glob D}).
+qed.
+section RealProjPred.
+declare module A <: MS.Adv_HMP {-SRO, -BadRO, -Cnt, -CntG, -MS.MSO, -RS, -UF2, -PP2, -XRO.RO, -XRO.FRO, -ES, -ARO.RO, -ARO.FRO,-Stop,-Abort,-ProjPredBudget.Limit}.
+
+lemma paper_schnorr_proj_pred_real_budget_signed &m :
+ 0<=qchal => 0<=qsign_pred => 1<=qgen_pred =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [ProjPredBudget.PaperSession(A).main : true ==> ProjPredBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperProjPred(Schnorr,SRO,A).main() @ &m : res]
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * ((Pr[DDH1(BP(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).main() @ &m : res] - Pr[DDH0(BP(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).main() @ &m : res])
+                 + 3%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have hal := ProjPredBudget.stopped_ll A ha.
+have hm := ProjPredBudget.session_normalized (ProjPredBudget.Stopped(A)) hal hq _ hs (ProjPredBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_projpred SRO Schnorr A &m real_sig_ll.
+have h1 : Pr[MS.ProjPred(Schnorr,SRO,ProjPredAdapter(A)).main() @ &m : res] =
+ Pr[MS.ProjPred(Schnorr,SRO,ProjPredBudget.Capped(ProjPredBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_projpred (ProjPredAdapter(A)) &m) (score_projpred (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) &m).
+  have -> : Pr[ProjPredScore(ProjPredAdapter(A)).main() @ &m : res] =
+     Pr[ProjPredScore(ProjPredBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    inline ProjPredBudget.Session(ProjPredAdapter(A)).main ProjPredBudget.Session(ProjPredBudget.Stopped(A)).main
+      ProjPredAdapter(A,SRO,MS.MSO(Schnorr,SRO)).run ProjPredBudget.Stopped(A,SRO,MS.MSO(Schnorr,SRO)).run.
+    wp; call (: ={glob SRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob SRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+have hchal : forall (R <: MS.Oracle {-ProjPredBudget.Capped(ProjPredBudget.Stopped(A)),-Cnt})
+ (O <: MS.GOracles {-ProjPredBudget.Capped(ProjPredBudget.Stopped(A)),-Cnt}),
+ hoare [ProjPredBudget.Capped(ProjPredBudget.Stopped(A),Cnt(R),O).run : Cnt.c=0 ==> Cnt.c<=qchal].
++ move=> R O; exact (ProjPredBudget.cap_chal (ProjPredBudget.Stopped(A)) R O hq).
+have hsign : forall (P <: POr {-ProjPredBudget.Capped(ProjPredBudget.Stopped(A)),-CntG}),
+ hoare [ProjPredBudget.Capped(ProjPredBudget.Stopped(A),ROv(P),CntG(GOv(P))).run : CntG.ns=0 ==> CntG.ns<=qsign_pred].
++ move=> P; exact (ProjPredBudget.cap_sign (ProjPredBudget.Stopped(A)) P hs).
+have hgen : forall (P <: POr {-ProjPredBudget.Capped(ProjPredBudget.Stopped(A)),-CntG}),
+ hoare [ProjPredBudget.Capped(ProjPredBudget.Stopped(A),ROv(P),CntG(GOv(P))).run :
+ CntG.ng=0 /\ CntG.seen=fset0 ==> CntG.ng<=qgen_pred].
++ move=> P; apply (ProjPredBudget.cap_gen (ProjPredBudget.Stopped(A)) P); smt().
+have h2 := schnorr_proj_pred_signed (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) hq hchal hs hsign hg hgen
+ (ProjPredBudget.capped_ll (ProjPredBudget.Stopped(A)) hal) &m.
+smt().
+qed.
+
+lemma paper_schnorr_proj_pred_real_budget &m :
+ 0<=qchal => 0<=qsign_pred => 1<=qgen_pred =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [ProjPredBudget.PaperSession(A).main : true ==> ProjPredBudget.within Cnt.c CntG.ng CntG.ns] =>
+ Pr[PaperProjPred(Schnorr,SRO,A).main() @ &m : res]
+  <= (qsign_pred * (qchal + qsign_pred))%r / order%r
+     + qgen_pred%r * (`|Pr[DDH1(BP(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).main() @ &m : res] - Pr[DDH0(BP(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))).main() @ &m : res]|
+                 + 3%r / order%r).
+proof.
+move=> hq hs hg ha hb.
+have h := paper_schnorr_proj_pred_real_budget_signed &m hq hs hg ha hb.
+smt(StdOrder.RealOrder.ler_norm).
+qed.
+end section RealProjPred.

@@ -1,0 +1,320 @@
+(* VC position binding in part (iii). The extractor supplies one opening.
+   The reduction recomputes the commitment with its own auxiliary data,
+   then opens the first position whose extracted entry disagrees. *)
+require import AllCore List Distr.
+require STMSOracleVC.
+clone include STMSOracleVC.
+
+type extracted = avk * vk option list * int list * share list.
+op offending (s : extracted) = bad_share s.`2 s.`3 s.`4.
+op actual (s : extracted) =
+ nth witness (registry s.`2 s.`3) ((offending s).`s_pos-1).
+op claimed (g : share) : entry = (Some g.`s_vk,g.`s_th).
+op discrepancy h p (s : extracted) : bool =
+ keyval h p s.`2 s.`3=Some s.`1 /\
+ all (fun g => 1<=g.`s_pos<=s.`1.`2 /\
+    verifies h p s.`1.`1 g.`s_pos (claimed g) g.`s_open) s.`4 /\
+ !cons_open s.`2 s.`3 s.`4.
+
+lemma offendingP h p s : discrepancy h p s =>
+ admissible (registry s.`2 s.`3) /\ 1<=(offending s).`s_pos<=size (registry s.`2 s.`3) /\
+ cv h p (registry s.`2 s.`3)=s.`1.`1 /\
+ verifies h p s.`1.`1 (offending s).`s_pos (claimed (offending s)) (offending s).`s_open /\
+ claimed (offending s)<>actual s.
+proof.
+rewrite /discrepancy /keyval; case: (valid_keys s.`2 s.`3) => hv //=.
+move=> [#] he hall hn.
+have hh : has (bad_pred s.`2 s.`3) s.`4.
++ apply/negbNE/negP => /hasPn hp; apply/hn/allP => g hg.
+  by have := hp g hg; rewrite /bad_pred.
+have hm : offending s \in s.`4 by rewrite /offending /bad_share; apply/mem_nth; rewrite find_ge0 -has_find.
+move/allP: hall => hall; have := hall (offending s) hm.
+have := nth_find witness (bad_pred s.`2 s.`3) s.`4 hh.
+have := valid_registry _ _ hv.
+rewrite /claimed /actual /offending /bad_share /bad_pred /= size_registry; smt().
+qed.
+
+module type ExtractedAdversary (R : MS.Oracle) = {
+ proc run(p : vc_pp) : extracted
+}.
+module OpeningEvidence (V : OracleVC) (R : MS.Oracle) = {
+ proc run(p : vc_pp,s : extracted) : evidence option = {
+  var g,y,i,o,w;
+  w <- None;
+  g <- offending s;
+  i <- g.`s_pos;
+  y <- registry s.`2 s.`3;
+  if (valid_keys s.`2 s.`3 /\ 1<=i<=size y) {
+    o <@ CommitOpen(V,R).run(p,y,i);
+    if (o<>None) { w <- Some (s.`1.`1,i,claimed g,g.`s_open,actual s,oget o); }
+  }
+  return w;
+ }
+}.
+module OpeningAdversary (V : OracleVC) (D : ExtractedAdversary) (R : MS.Oracle) = {
+ proc find(p : vc_pp) : evidence option = {
+  var s,w;
+  s <@ D(R).run(p);
+  w <@ OpeningEvidence(V,R).run(p,s);
+  return w;
+ }
+}.
+module ExtractedGame (V : OracleVC) (D : ExtractedAdversary) = {
+ proc main() : bool = {
+  var p,s; FO.init(); p <@ V(FO).setup(); s <@ D(FO).run(p);
+  return discrepancy FO.h p s;
+ }
+}.
+
+section ExtractedBinding.
+declare module V <: OracleVC {-FO}.
+declare module D <: ExtractedAdversary {-FO,-V}.
+lemma opening_evidence h q t :
+ (forall y i, phoare [CommitOpen(V,FO).run :
+  arg=(q,y,i) /\ FO.h=h /\ setup_ok h q /\ admissible y /\ 1<=i<=size y
+  ==> opens h q y i res] = 1%r) =>
+ phoare [OpeningEvidence(V,FO).run : arg=(q,t) /\ FO.h=h /\ setup_ok h q
+  ==> discrepancy h q t => accepted h q res] = 1%r.
+proof.
+move=> ho; proc; sp; if.
++ wp; call (ho (registry t.`2 t.`3) (offending t).`s_pos).
+  auto => />; have := valid_registry t.`2 t.`3; have := offendingP h q t.
+  rewrite /admissible /accepted /opens /valid_keys /valid_stakes /actual; smt().
+auto => />; have := offendingP h q t; rewrite /discrepancy /keyval /=;
+case: (valid_keys t.`2 t.`3) => //=; smt().
+qed.
+
+lemma extracted_opening_binding &m :
+ hoare [V(FO).setup : true ==> setup_ok FO.h res] =>
+ (forall h p y i, phoare [CommitOpen(V,FO).run :
+  arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+  ==> opens h p y i res] = 1%r) =>
+ (forall h p c i y o, phoare [V(FO).verify :
+  arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o] = 1%r) =>
+ Pr[ExtractedGame(V,D).main() @ &m : res] <=
+ Pr[OracleBinding(V,OpeningAdversary(V,D)).main() @ &m : res].
+proof.
+move=> hs ho hv; byequiv (: ={glob V,glob D} ==> res{1} => res{2}) => //.
+proc; inline OpeningAdversary(V,D,FO).find.
+seq 3 4 : (={s,p,FO.h} /\ setup_ok FO.h{1} p{1} /\ p{1}=p0{2}).
++ wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob FO,glob V} ==> ={res,glob FO,glob V} /\ setup_ok FO.h{1} res{1}).
+  - conseq (_: ={glob FO,glob V} ==> ={res,glob FO,glob V}) hs => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},p{1},s{1} => h q t.
+seq 0 2 : (p{2}=q /\ FO.h{2}=h /\
+ (discrepancy FO.h{1} p{1} s{1} => accepted h q w{2})).
++ wp; call{2} (opening_evidence h q t (ho h q)); by auto => /> /#.
+exlim w{2} => w0; call{2} (check_pair_value V h q w0 (hv h q)); by auto => /> /#.
+qed.
+end section ExtractedBinding.
+
+module type OracleProjection (R : MS.Oracle) = {
+ proc proj(p : ms_pp,s : sig) : sproj option
+}.
+module OracleRS (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme) (H : LH.Scheme) (RO : MS.Oracle) = {
+  (* RS_STMS.Setup: the MS, Hash and VC setups of STMS.Setup.           *)
+  proc setup() : rpp = {
+    var pms, pvc, k;
+
+    pms <@ MSc(RO).setup();
+    pvc <@ V(RO).setup();
+    k   <@ H(RO).gen();
+    return (pms, k, pvc);
+  }
+
+  (* Eligible(pp, avk, m, gamma): registry opening and lottery win.     *)
+  proc eligible(p : rpp, a : avk, m : msg, g : share) : bool = {
+    var zf, l, v, b, ok;
+
+    b <- false;
+    ok <- false;
+    if (g.`s_pos <= a.`2) {
+      ok <@ V(RO).verify(p.`3,a.`1,g.`s_pos,claimed g,g.`s_open);
+    }
+    if (ok) {
+      zf <@ J(RO).proj(p.`1,g.`s_stop);
+      if (zf <> None) {
+        l <- enc_lot (enc_top m.`1) g.`s_idx (oget zf);
+        if (l <> None) {
+          v <@ H(RO).eval(p.`2, oget l);
+          b <- v < g.`s_th;
+        }
+      }
+    }
+    return b;
+  }
+
+  (* RS_STMS.Eval(pp, (avk, m), [gamma_1 .. gamma_t]).                  *)
+  proc eval(p : rpp, x : avk * msg, z : share list) : bool = {
+    var a, m, akms, ttop, tbod, i, e, b;
+
+    (a, m) <- x;
+    b <- false;
+    if (mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z) {
+      akms <@ MSc(RO).akey(p.`1, map (fun g => g.`s_vk) z);
+      ttop <@ MSc(RO).asig(p.`1, map (fun g => (g.`s_vk, g.`s_stop)) z);
+      if (akms <> None /\ ttop <> None) {
+        b <@ MSc(RO).aver(p.`1, oget akms, enc_top m.`1, oget ttop);
+        i <- 0;
+        while (b /\ i < t) {
+          e <@ eligible(p, a, m, nth witness z i);
+          b <- e;
+          i <- i + 1;
+        }
+        if (b) {
+          tbod <@ MSc(RO).asig(p.`1, map (fun g => (g.`s_vk, g.`s_sig)) z);
+          b <- false;
+          if (tbod <> None) {
+            b <@ MSc(RO).aver(p.`1, oget akms, enc_full m, oget tbod);
+          }
+        }
+      }
+    }
+    return b;
+  }
+}.
+
+op opened h p (a : avk) (g : share) = 1<=g.`s_pos<=a.`2 /\
+ verifies h p a.`1 g.`s_pos (claimed g) g.`s_open.
+
+section RelationOpenings.
+declare module V <: OracleVC {-FO}.
+declare module J <: OracleProjection {-FO,-V}.
+declare module MSc <: MS.Scheme {-FO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-V,-J,-MSc}.
+local module Rel = OracleRS(V,J,MSc,H,FO).
+declare axiom verify_pos h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+
+lemma eligible_open h p0 a0 g0 :
+ hoare [OracleRS(V,J,MSc,H,FO).eligible : p=p0 /\ a=a0 /\ g=g0 /\ FO.h=h ==> res => opened h p0.`3 a0 g0].
+proof.
+proc; seq 3 : (p=p0 /\ a=a0 /\ g=g0 /\ !b /\ (ok => opened h p0.`3 a0 g0)).
++ sp; if; last by auto.
+  call (verify_value h p0.`3 a0.`1 g0.`s_pos (claimed g0) g0.`s_open).
+  auto => />; rewrite /opened; smt(verify_pos).
+if; last by auto.
+sp; seq 1 : (opened h p0.`3 a0 g0); first by call (: true); [proc; auto | auto].
+by if; [sp; if; [wp; call (: true); [proc; auto | auto] | auto] | auto].
+qed.
+
+lemma eval_open h p0 x0 z0 :
+ hoare [OracleRS(V,J,MSc,H,FO).eval : arg=(p0,x0,z0) /\ FO.h=h ==>
+ res => all (opened h p0.`3 x0.`1) z0].
+proof.
+proc; sp; if; last by auto.
+seq 2 : (p=p0 /\ a=x0.`1 /\ z=z0 /\ size z=t /\ FO.h=h /\ !b).
++ call (: true); first by proc; auto.
+  call (: true); first by proc; auto.
+  by auto => />.
+if; last by auto.
+seq 3 : (b => all (opened h p0.`3 x0.`1) z0).
++ while (p=p0 /\ a=x0.`1 /\ z=z0 /\ size z=t /\ FO.h=h /\ 0<=i<=t /\
+    (b => forall j, 0<=j<i => opened h p0.`3 x0.`1 (nth witness z0 j))).
+  - wp; exlim i => k.
+    call (eligible_open h p0 x0.`1 (nth witness z0 k)).
+    auto => />; smt().
+  wp; call (: true); first by proc; auto.
+  auto => />; move=> *; split; first by smt(ge1_t).
+  move=> *; apply/allP => g hg; have := nth_index witness g z0 hg; have := index_ge0 g z0;
+  have := index_mem g z0; smt().
+if; last by auto.
+seq 2 : (all (opened h p0.`3 x0.`1) z0).
++ wp; call (: true); [by proc; auto | by auto].
+if; last by auto.
+by call (: true); [proc; auto | auto].
+qed.
+end section RelationOpenings.
+
+(* D supplies the output of the simulation and extraction; both experiments
+   run D with the same setup, then execute the registry and relation checks. *)
+module type WitnessSource (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (R : MS.Oracle) = {
+ proc run(p : vc_pp) : ms_pp * hk * msg * extracted
+}.
+module Checked (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (D : WitnessSource) (R : MS.Oracle) = {
+ proc run(p : vc_pp) : extracted * bool = {
+  var pm,k,m,s,a,b;
+  (pm,k,m,s) <@ D(V,J,MSc,H,R).run(p);
+  a <@ Keys(V,R).make(p,s.`2,s.`3);
+  b <- false;
+  if (a=Some s.`1) {
+   b <@ OracleRS(V,J,MSc,H,R).eval((pm,k,p),(s.`1,m),s.`4);
+   b <- b /\ !cons_open s.`2 s.`3 s.`4;
+  }
+  return (s,b);
+ }
+}.
+module RelationGame (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (D : WitnessSource) = {
+ proc main() : bool = {
+  var p,r; FO.init(); p <@ V(FO).setup(); r <@ Checked(V,J,MSc,H,D,FO).run(p);
+  return r.`2;
+ }
+}.
+module ExtractedList (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (D : WitnessSource) (R : MS.Oracle) = {
+ proc run(p : vc_pp) = {
+  var r; r <@ Checked(V,J,MSc,H,D,R).run(p); return r.`1;
+ }
+}.
+
+section RelationBinding.
+declare module V <: OracleVC {-FO}.
+declare module J <: OracleProjection {-FO,-V}.
+declare module MSc <: MS.Scheme {-FO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-V,-J,-MSc}.
+declare module D <: WitnessSource {-FO,-V,-J,-MSc,-H}.
+declare axiom verify_pos h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom verify_value h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o] = 1%r.
+declare axiom setup_value : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commit_value h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y] = 1%r.
+declare axiom honest_open h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res] = 1%r.
+
+local lemma checked_ok h q :
+ hoare [Checked(V,J,MSc,H,D,FO).run : p=q /\ FO.h=h /\ setup_ok h q
+  ==> res.`2 => discrepancy h q res.`1].
+proof.
+proc; seq 1 : (p=q /\ FO.h=h /\ setup_ok h q).
++ call (: true); try by conseq (_ : true ==> true).
+exlim s,pm,k,m => t pm0 k0 m0.
+seq 2 : (a=keyval h q t.`2 t.`3 /\ s=t /\ p=q /\ pm=pm0 /\ k=k0 /\ m=m0 /\ FO.h=h /\ !b).
++ wp; call (make_value_h V h q t.`2 t.`3 (commit_value h)); by auto.
+if; last by auto.
+wp; call (eval_open V J MSc H verify_pos _ h (pm0,k0,q) (t.`1,m0) t.`4).
++ move=> hh pp c i y o; conseq (verify_value hh pp c i y o).
+by auto => />; smt().
+qed.
+
+lemma relation_opening_binding &m :
+ Pr[RelationGame(V,J,MSc,H,D).main() @ &m : res] <=
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedList(V,J,MSc,H,D))).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob D,glob J,glob H,glob MSc} ==> res{1} => res{2}) => //.
+proc; inline OpeningAdversary(V,ExtractedList(V,J,MSc,H,D),FO).find ExtractedList(V,J,MSc,H,D,FO).run.
+seq 2 2 : (={p,glob FO,glob V,glob D,glob J,glob H,glob MSc} /\ setup_ok FO.h{1} p{1}).
++ call (: ={glob FO,glob V} ==> ={res,glob FO,glob V} /\ setup_ok FO.h{1} res{1}).
+  - conseq (_: ={glob FO,glob V} ==> ={res,glob FO,glob V}) setup_value => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},p{1} => h q.
+seq 1 4 : (r{1}.`1=s{2} /\ p{2}=q /\ p0{2}=q /\ FO.h{2}=h /\ setup_ok h q /\
+ (r{1}.`2 => discrepancy h q s{2})).
++ wp; call (: ={arg,glob V,glob D,glob J,glob H,glob MSc,glob FO} /\
+    p{1}=q /\ FO.h{1}=h /\ setup_ok h q ==> ={res} /\ (res{1}.`2 => discrepancy h q res{1}.`1)).
+  - conseq (_: ={arg,glob V,glob D,glob J,glob H,glob MSc,glob FO} ==> ={res})
+     (checked_ok h q) => //; by sim.
+  by auto => /> /#.
+exlim s{2} => t.
+seq 0 2 : (p{2}=q /\ FO.h{2}=h /\ (r{1}.`2 => accepted h q w{2})).
++ wp; call{2} (opening_evidence V h q t (honest_open h q)); by auto => /> /#.
+exlim w{2} => w0; call{2} (check_pair_value V h q w0 (verify_value h q)); by auto => /> /#.
+qed.
+end section RelationBinding.

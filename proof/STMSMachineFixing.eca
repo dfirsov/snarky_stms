@@ -71,7 +71,7 @@ declare axiom xstep_ll s r : is_lossless (XM.step s r).
 local lemma omega_ll : islossless OmO.get.
 proof. by proc; auto. qed.
 local lemma lottery_ll : islossless HL.h.
-proof. by proc; auto => />; smt(dinter_ll M_ge2). qed.
+proof. by proc; auto => />; smt(dinter_ll M_ge1). qed.
 local lemma uol_gen_ll : islossless UOL(AL(OmO)).gen.
 proof. by proc; sp; if; [sp; if; [wp; call gen_ll | ] | ]; auto. qed.
 local lemma uol_corrupt_ll : islossless UOL(AL(OmO)).corrupt.

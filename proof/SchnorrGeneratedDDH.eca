@@ -1,0 +1,172 @@
+(* Ordinary DDH and the Schnorr security experiments sample the same public
+   description. The distinguisher receives only the description and three
+   native elements. Conditioning never exposes their exponents. *)
+require import AllCore Distr FMap Finite RealSeries DProd.
+require RandomFacts Reflect DDHGapAveraging SchnorrGeneratedProjUF.
+clone include SchnorrGeneratedProjUF.
+import F.
+
+module type Distinguisher = {
+ proc guess(d : desc,x y z : elem) : bool
+}.
+module DH (B:Distinguisher) = {
+ proc real(d:desc) : bool = {
+  var x,y,b; x <$ dZqs; y <$ dZqs;
+  b <@ B.guess(d,base d x,base d y,base d (x*y)); return b;
+ }
+ proc random(d:desc) : bool = {
+  var x,y,z,b; x <$ dZqs; y <$ dZqs; z <$ dt;
+  b <@ B.guess(d,base d x,base d y,base d z); return b;
+ }
+}.
+module type Conditional = { proc main(d:desc) : bool }.
+module RealDH (B:Distinguisher) = { proc main = DH(B).real }.
+module RandomDH (B:Distinguisher) = { proc main = DH(B).random }.
+module Generated (K:Conditional) = {
+ proc main() : bool = { var d,b; d <$ grpgen; b <@ K.main(d); return b; }
+}.
+
+clone Reflect.Refl as Reflection with type at <- desc, type rt <- bool.
+clone DProd.DLetSampling as Sample with type t <- desc, type u <- bool.
+
+module AsDistribution (K:Conditional) = {
+ proc main(kernel:desc->bool distr) : bool = {
+  var d,b; d <$ grpgen; b <@ Reflection.PP(K).sampleFrom(kernel d); return b;
+ }
+}.
+
+lemma condition (K <: Conditional) &m :
+ Pr[Generated(K).main() @ &m : res] = E grpgen (fun d => Pr[K.main(d) @ &m : res]).
+proof.
+have [D hD] := Reflection.reflection_simple_res K.
+pose k := D (glob K){m}.
+have -> : Pr[Generated(K).main() @ &m : res] =
+ Pr[AsDistribution(K).main(k) @ &m : res].
++ byequiv (: ={glob K} /\ (glob K){1}=(glob K){m} /\ arg{2}=k ==> ={res}) => //.
+  proc; seq 1 1 : (={d,glob K} /\ (glob K){1}=(glob K){m} /\ kernel{2}=k); first by rnd; auto.
+  exlim d{1} => d0; symmetry; call (Reflection.asdistr K D hD &m d0); by auto => /> /#.
+have -> : Pr[AsDistribution(K).main(k) @ &m : res] =
+ Pr[Sample.SampleDep.sample(grpgen,k) @ &m : res]
+ by byequiv => //; proc; inline Reflection.PP(K).sampleFrom; auto => />.
+have -> : Pr[Sample.SampleDep.sample(grpgen,k) @ &m : res] =
+ Pr[Sample.SampleDLet.sample(grpgen,k) @ &m : res] by byequiv Sample.SampleDepDLet.
+have -> : Pr[Sample.SampleDLet.sample(grpgen,k) @ &m : res] = mu (dlet grpgen k) (fun b=>b)
+ by byphoare (_: arg=(grpgen,k) ==> _) => //; proc; rnd; skip.
+rewrite RandomFacts.dlet_mu_main /E; apply RealSeries.eq_sum => d /=.
+by rewrite /k (hD &m (fun b=>b) d) /=; smt().
+qed.
+
+module Given = { var d : desc }.
+module Prepared (R:MS.Oracle) = {
+ proc setup() : pp = {
+  var k,l; k <$ dhk1 Given.d; l <$ dhk2 Given.d; return (Given.d,k,l);
+ }
+ proc gen = Native(R).gen
+ proc check = Native(R).check
+ proc sig = Native(R).sig
+ proc ver = Native(R).ver
+ proc akey = Native(R).akey
+ proc asig = Native(R).asig
+ proc aver = Native(R).aver
+}.
+
+(* Independent lazy tables for both random-oracle namespaces. Each H1
+   answer is a nonidentity element in the group named by the query. *)
+op native_dout (k:in_t) : out_t distr =
+ with k=Q1 d _ _ => dmap dZqs (fun a=>R1 (base d a))
+ with k=Q2 _ _ _ => dmap dt R2.
+module UniformRO = {
+ var tab : (in_t,out_t) fmap
+ proc init() = { tab <- empty; }
+ proc get(k:in_t) : out_t = {
+  var r;
+  if (k \notin tab) { r <$ native_dout k; tab.[k] <- r; }
+  return oget tab.[k];
+ }
+}.
+
+module GivenIndvUF (A:MS.Adv_HMS) = {
+ proc main(d:desc) : bool = {
+  var b; Given.d <- d; b <@ PaperIndvUF(Prepared,UniformRO,A).main(); return b;
+ }
+}.
+lemma condition_indvuf (A <: MS.Adv_HMS {-Given,-UniformRO,-MS.MSO,-Abort}) &m :
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[GivenIndvUF(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (GivenIndvUF(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline GivenIndvUF(A).main PaperIndvUF(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 10 -9.
+seq 13 15 : (={glob A,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ by auto => />.
+wp; seq 1 1 : (={r,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ call (: ={glob UniformRO,glob MS.MSO,Abort.failed}); try by sim.
+  by auto.
+if; [by auto | | by auto].
+call (: ={arg,glob MS.MSO,glob UniformRO} ==> ={res}); first by sim.
+by auto.
+qed.
+
+module GivenAggUF (A:MS.Adv_AggUF) = {
+ proc main(d:desc) : bool = {
+  var b; Given.d <- d; b <@ PaperAggUF(Prepared,UniformRO,A).main(); return b;
+ }
+}.
+lemma condition_agguf (A <: MS.Adv_AggUF {-Given,-UniformRO,-MS.MSO,-Abort}) &m :
+ Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[GivenAggUF(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (GivenAggUF(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline GivenAggUF(A).main PaperAggUF(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 10 -9.
+seq 13 15 : (={glob A,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ by auto => />.
+wp; seq 1 1 : (={r,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ call (: ={glob UniformRO,glob MS.MSO,Abort.failed}); try by sim.
+  by auto.
+if; [by auto | | by auto].
+call (: ={arg,glob MS.MSO,glob UniformRO} ==> ={res}); first by sim.
+by auto.
+qed.
+
+module GivenProjPred (A:MS.Adv_HMP) = {
+ proc main(d:desc) : bool = {
+  var b; Given.d <- d; b <@ PaperProjPred(Prepared,UniformRO,A).main(); return b;
+ }
+}.
+lemma condition_projpred (A <: MS.Adv_HMP {-Given,-UniformRO,-MS.MSO,-Abort}) &m :
+ Pr[PaperProjPred(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[GivenProjPred(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (GivenProjPred(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline GivenProjPred(A).main PaperProjPred(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 10 -9.
+seq 13 15 : (={glob A,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ by auto => />.
+wp; seq 1 1 : (={r,glob MS.MSO,glob UniformRO,Abort.failed} /\ b{1}=b1{2}).
++ call (: ={glob UniformRO,glob MS.MSO,Abort.failed}); try by sim.
+  by auto.
+if; [by auto | | by auto].
+call (: ={arg,glob MS.MSO,glob UniformRO} ==> ={res}); first by sim.
+by auto.
+qed.
+
+(* The hypothesis is a signed bound for the SAME native algorithm B at each
+   supported description. The conclusion contains the ordinary generated
+   DDH advantage, with the absolute value outside the group sampling. *)
+lemma generated_ddh_bound (K <: Conditional) (B <: Distinguisher) eps q &m :
+ is_finite (support grpgen) => 0%r<=q =>
+ (forall d, d \in grpgen => Pr[K.main(d) @ &m : res] <= eps+
+  q*(Pr[DH(B).real(d) @ &m : res]-Pr[DH(B).random(d) @ &m : res])) =>
+ Pr[Generated(K).main() @ &m : res] <= eps+
+ q*`|Pr[Generated(RealDH(B)).main() @ &m : res]-Pr[Generated(RandomDH(B)).main() @ &m : res]|.
+proof.
+move=> hf hq hb; rewrite (condition K &m) (condition (RealDH(B)) &m) (condition (RandomDH(B)) &m).
+apply DDHGapAveraging.constant_error_average => //; exact grpgen_ll.
+qed.

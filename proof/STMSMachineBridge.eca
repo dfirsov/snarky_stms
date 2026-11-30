@@ -6,6 +6,20 @@ require import AllCore List FSet FMap Distr.
 require LotteryBounds.
 clone include LotteryBounds.
 
+(* In the registry instantiation both interfaces run the same games. Keep
+   the final oracle and adversary states so real-game budgets transfer too. *)
+lemma registry_ungrind (R <: MS.Oracle_i {-UGO}) (S <: MS.Scheme {-UGO,-R}) (H <: LH.Scheme {-UGO,-R,-S})
+ (A <: Adv_UnGrind {-UGO,-R,-S,-H}) :
+ equiv [LotUnGrind(S,H,R,A).main ~ UnGrind(S,H,R,A).main :
+ ={glob S,glob H,glob R,glob A,glob UGO} ==>
+ ={res,glob S,glob H,glob R,glob A,glob UGO}].
+proof. proc; by sim.
+qed.
+lemma registry_binding (A <: Adv_ComBinding) :
+ equiv [LotBinding(A).main ~ ComBinding(A).main : ={glob A} ==> ={res,glob A}].
+proof. proc; by sim. qed.
+
+
 op lottery_keys : hk distr.
 
 module MachineHash (O : MS.Oracle) = {

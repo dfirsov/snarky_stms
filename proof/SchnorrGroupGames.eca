@@ -1,0 +1,384 @@
+(* Relate scheme calls with distinct fixed and native oracle states. *)
+require import AllCore List Distr FMap FSet.
+require SchnorrGroupInstance.
+clone include SchnorrGroupInstance.
+import F.
+
+abstract theory Games.
+clone include Instance.
+op shape (k:Fixed.in_t) (r:Fixed.out_t) =
+ if Fixed.isQ2 k then r=Fixed.R2 (Fixed.ofR2 r) else r=Fixed.R1 (Fixed.ofR1 r).
+pred wellformed (m:(Fixed.in_t,Fixed.out_t) fmap) =
+ forall k r, m.[k]=Some r => shape k r.
+lemma shape_supp k r : r \in Fixed.dout k => shape k r.
+proof.
+case: k => [h m|h t] /=.
++ rewrite supp_dmap => -[v [_ ->]] //.
+by rewrite supp_dmap => -[v [_ ->]].
+qed.
+lemma shape_put m k r : wellformed m => shape k r => wellformed m.[k<-r].
+proof. rewrite /wellformed => h hr x v; rewrite get_setE; case: (x=k); smt(). qed.
+lemma shape_get k : hoare [Fixed.SRO.get : arg=k /\ wellformed Fixed.SRO.m
+ ==> shape k res /\ wellformed Fixed.SRO.m].
+proof. proc; if; auto => />.
++ move=> &hr hw hn r hr; rewrite get_set_sameE /=; smt(shape_supp shape_put).
+move=> &hr hw hd; have := hw k (oget Fixed.SRO.m{hr}.[k]) _; [smt(domE) | rewrite /shape; smt()]. qed.
+lemma shape_empty : wellformed empty.
+proof. by rewrite /wellformed => k r; rewrite emptyE. qed.
+
+section OraclePair.
+declare module L <: Fixed.MS.Oracle.
+declare module R <: MS.Oracle.
+declare op J : (glob L) -> (glob R) -> bool.
+declare axiom query k : equiv [L.get ~ R.get :
+ arg{1}=k /\ arg{2}=nquery k /\ J (glob L){1} (glob R){2}
+ ==> res{2}=nresponse res{1} /\ shape k res{1} /\ J (glob L){1} (glob R){2}].
+
+lemma paired_sign : equiv [Fixed.Schnorr(L).sig ~ Native(R).sig :
+ p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m} /\ J (glob L){1} (glob R){2}
+ ==> res{2}=nsig res{1} /\ J (glob L){1} (glob R){2}].
+proof.
+proc; inline Fixed.Schnorr(L).h1 Fixed.Schnorr(L).h2.
+seq 4 2 : (p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m} /\
+ J (glob L){1} (glob R){2} /\ h{2}=Point.val h{1}).
++ wp; ecall (query (Fixed.Q1 pp{1}.`1 m{1})).
+  auto => />; rewrite /shape /=; smt().
+seq 3 3 : (p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m} /\ J (glob L){1} (glob R){2} /\
+ h{2}=Point.val h{1} /\ v{2}=Point.val vk{1} /\ u{2}=Point.val u{1} /\ r{2}=from_fixed r{1}).
++ rnd from_fixed to_fixed; auto => />; smt(native_DT fromK toK native_gen native_pow).
+wp; ecall (query (Fixed.Q2 pp{1}.`2 (m{1},CG.g,h{1},vk{1},u{1},
+  CommonGP.(^) h{1} r{1},CommonGP.(^) CG.g r{1}))).
+auto => />; rewrite /ntrans /native_pp /nsig /shape /= /CG.g atE base_one.
+smt(native_pow native_gen fromD fromM).
+qed.
+
+lemma paired_ver : equiv [Fixed.Schnorr(L).ver ~ Native(R).ver :
+ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\ ={m} /\ J (glob L){1} (glob R){2}
+ ==> ={res} /\ J (glob L){1} (glob R){2}].
+proof.
+proc; sp; if.
++ auto => />; smt(native_good Point.valP).
++ inline Fixed.Schnorr(L).h1 Fixed.Schnorr(L).h2.
+  seq 4 2 : (p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\
+    ={m} /\ J (glob L){1} (glob R){2} /\ h{2}=Point.val h{1}).
+  - wp; ecall (query (Fixed.Q1 pp{1}.`1 m{1})).
+    auto => />; rewrite /shape /=; smt().
+  wp; ecall (query (Fixed.Q2 pp{1}.`2 (Fixed.verT h{1} vk{1} m{1} s{1}))).
+  auto => /> &1 &2 h; split; first by rewrite native_transcript.
+  rewrite /shape /nsig /=; smt(toK).
+by auto.
+qed.
+end section OraclePair.
+pred real_tables (extra:(in_t,out_t) fmap) (left:(Fixed.in_t,Fixed.out_t) fmap) (right:(in_t,out_t) fmap) =
+ agrees nresponse left right /\ wellformed left /\ outside extra right.
+lemma real_paired k extra : equiv [Fixed.SRO.get ~ UniformRO.get :
+ arg{1}=k /\ arg{2}=nquery k /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}
+ ==> res{2}=nresponse res{1} /\ shape k res{1} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}].
+proof. by conseq (real_query k) (shape_get k) (preserve_outside k extra) => /> /#. qed.
+lemma real_sig extra : equiv [Fixed.Schnorr(Fixed.SRO).sig ~ Native(UniformRO).sig :
+ p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}
+ ==> res{2}=nsig res{1} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}].
+proof. apply (paired_sign Fixed.SRO UniformRO (real_tables extra)); move=> k; exact (real_paired k extra). qed.
+lemma real_ver extra : equiv [Fixed.Schnorr(Fixed.SRO).ver ~ Native(UniformRO).ver :
+ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\ ={m} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}
+ ==> ={res} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}].
+proof. apply (paired_ver Fixed.SRO UniformRO (real_tables extra)); move=> k; exact (real_paired k extra). qed.
+
+op fsig (s:sig) : Fixed.sig = (Point.insubd s.`1,to_fixed s.`2,to_fixed s.`3).
+lemma fsigK (s:sig) : member d s.`1 => nsig (fsig s)=s.
+proof. case: s => [u c t] /= hu; by rewrite /nsig /fsig /= Point.insubdK // !fromK. qed.
+
+(* A previously corrupted, never generated handle returns the ambient
+   default value. Track these handles so the adversary receives exactly
+   the native game's value even when the subtype has a different default.
+   The fresh integer also permits rejection of malformed output points. *)
+module HandlesN = {
+ var generated, corrupted : int fset
+ var fresh : int
+ proc init() = { generated <- fset0; corrupted <- fset0; fresh <- 0; }
+}.
+module RouteKeys (O:Fixed.MS.GOracles) : MS.GOracles = {
+ proc gen(i:int) = {
+  var r; r <@ O.gen(i);
+  if (i \notin HandlesN.corrupted) { HandlesN.generated <- HandlesN.generated `|` fset1 i; }
+  HandlesN.fresh <- max HandlesN.fresh (i+1);
+  return if i \in HandlesN.generated then Point.val r else oget (None<:elem>);
+ }
+ proc corrupt(i:int) = {
+  var r; r <@ O.corrupt(i); HandlesN.corrupted <- HandlesN.corrupted `|` fset1 i;
+  return omap from_fixed r;
+ }
+ proc sign(i:int,m:msg) = {
+  var r; r <@ O.sign(i,m); return omap nsig r;
+ }
+}.
+module LiftUF (A:MS.Adv_HMS) (R:Fixed.MS.Oracle) (O:Fixed.MS.GOracles) = {
+ proc run(p:Fixed.pp) : int*msg*Fixed.sig = {
+  var i,m,s; UniformRO.init(); HandlesN.init();
+  (i,m,s) <@ A(Route(R),RouteKeys(O)).run(native_pp p);
+  return (if member d s.`1 then i else HandlesN.fresh,m,fsig s);
+ }
+}.
+module LiftPred (A:MS.Adv_HMP) (R:Fixed.MS.Oracle) (O:Fixed.MS.GOracles) = {
+ proc run(p:Fixed.pp) = {
+  var r; UniformRO.init(); HandlesN.init();
+  r <@ A(Route(R),RouteKeys(O)).run(native_pp p); return r;
+ }
+}.
+
+pred keymaps ['a 'b] (f:'a->'b) (l:(int,'a) fmap) (r:(int,'b) fmap) =
+ forall i, r.[i]=omap f l.[i].
+lemma keymaps_empty ['a 'b] (f:'a->'b) : keymaps f empty empty.
+proof. by rewrite /keymaps => i; rewrite !emptyE. qed.
+lemma keymaps_put ['a 'b] (f:'a->'b) l r i a : keymaps f l r => keymaps f l.[i<-a] r.[i<-f a].
+proof. rewrite /keymaps => h j; rewrite !get_setE; case: (j=i); smt(). qed.
+lemma keymaps_read ['a 'b] (f:'a->'b) l r i : keymaps f l r => i \in l => oget r.[i]=f (oget l.[i]).
+proof. rewrite /keymaps domE => /(_ i) ->; by case: l.[i]. qed.
+op [opaque] bookkeeping (h c made cor:int fset) (fresh:int) (v:(int,point) fmap) =
+ c=cor /\ (forall i, (i \in made)=(i \in v)) /\ (forall i, i \in made => i<fresh) /\
+ (forall i, i \in h => i \in made) /\ (forall i, i \in made => i \in h `|` c).
+lemma bookkeeping_init : bookkeeping fset0 fset0 fset0 fset0 0 empty.
+proof. by rewrite /bookkeeping; smt(in_fset0 mem_empty). qed.
+lemma bookkeeping_fresh h c made cor fresh v : bookkeeping h c made cor fresh v => fresh \notin h.
+proof. by rewrite /bookkeeping; smt(). qed.
+lemma book_new h c made cor fresh v i k :
+ bookkeeping h c made cor fresh v => i \notin h => i \notin c =>
+ bookkeeping (h `|` fset1 i) c (made `|` fset1 i) cor (max fresh (i+1)) v.[i<-k].
+proof. rewrite /bookkeeping; smt(in_fsetU in_fset1 mem_set). qed.
+lemma book_old h c made cor fresh v i :
+ bookkeeping h c made cor fresh v => i \in h `|` c =>
+ bookkeeping h c (if i \notin cor then made `|` fset1 i else made) cor (max fresh (i+1)) v.
+proof. rewrite /bookkeeping; smt(in_fsetU in_fset1). qed.
+lemma book_cor h c made cor fresh v i : bookkeeping h c made cor fresh v =>
+ bookkeeping (h `\` fset1 i) (c `|` fset1 i) made (cor `|` fset1 i) fresh v.
+proof. rewrite /bookkeeping; smt(in_fsetU in_fset1 in_fsetD). qed.
+lemma keymaps_answer l r (made:int fset) i : keymaps Point.val l r =>
+ (forall j, (j \in made)=(j \in l)) =>
+ (if i \in made then Point.val (oget l.[i]) else oget (None<:elem>))=oget r.[i].
+proof.
+rewrite /keymaps => /(_ i) -> hh; rewrite hh domE.
+by case: l.[i].
+qed.
+
+lemma keygen_real : equiv [RouteKeys(Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).gen ~ MS.MSO(Prepared,UniformRO).gen :
+ ={arg} /\ MS.MSO.pp{2}=native_pp Fixed.MS.MSO.pp{1} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\
+ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\ keymaps Point.val Fixed.MS.MSO.vk{1} MS.MSO.vk{2} /\
+ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}
+ ==> ={res} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ keymaps Point.val Fixed.MS.MSO.vk{1} MS.MSO.vk{2}
+ /\ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}].
+proof.
+proc; inline Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO).gen; sp; if => //.
++ inline *; wp; rnd from_fixed to_fixed.
+  auto => /> &1 &2 hv hs hbook hh hc.
+  have e : MS.MSO.cor{2}=HandlesN.corrupted{1} by move: hbook; rewrite /bookkeeping; smt().
+  rewrite -e hc /=; split; first by smt(fromK).
+  move=> _; split; first by smt(native_DNZ fromK).
+  move=> _ a ha; have ha' : from_fixed a \in dZqs by smt(native_DNZ supportP).
+  rewrite ha' toK /= in_fsetU in_fset1 /= !get_set_sameE /= native_gen /native_pp /=.
+  smt(keymaps_put book_new native_gen).
+auto => />; smt(keymaps_answer book_old in_fsetU bookkeeping_fresh).
+qed.
+lemma keycor_real : equiv [RouteKeys(Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).corrupt ~ MS.MSO(Prepared,UniformRO).corrupt :
+ ={arg} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\
+ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}
+ ==> ={res} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}].
+proof. proc; inline *; auto => />; smt(book_cor). qed.
+pred has_sk (h:int fset) (t:(int,CommonGP.exp) fmap) = forall i, i \in h => i \in t.
+lemma real_keeps_sk : hoare [RouteKeys(Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).gen :
+ has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk ==> has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk].
+proof. proc; inline *; sp; if; auto => />; smt(in_fsetU in_fset1 mem_set). qed.
+lemma real_cor_sk : hoare [RouteKeys(Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).corrupt :
+ has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk ==> has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk].
+proof. proc; inline *; auto => />; smt(in_fsetD). qed.
+lemma keysign_real extra : equiv [RouteKeys(Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).sign ~ MS.MSO(Prepared,UniformRO).sign :
+ ={arg} /\ MS.MSO.pp{2}=native_pp Fixed.MS.MSO.pp{1} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\
+ Fixed.MS.MSO.sgnd{1}=MS.MSO.sgnd{2} /\ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ has_sk Fixed.MS.MSO.hon{1} Fixed.MS.MSO.sk{1} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}
+ ==> ={res} /\ Fixed.MS.MSO.sgnd{1}=MS.MSO.sgnd{2} /\ real_tables extra Fixed.SRO.m{1} UniformRO.tab{2}].
+proof.
+proc; inline Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO).sign; sp; if => //.
++ wp; call (real_sig extra); auto => />; smt(keymaps_read).
+by auto.
+qed.
+lemma routed_wellformed : hoare [Route(Fixed.SRO).get : wellformed Fixed.SRO.m ==> wellformed Fixed.SRO.m].
+proof.
+proc; sp; if; last by conseq (_: true ==> true).
+wp; ecall (shape_get (oget k)); by auto => />.
+qed.
+
+op [opaque] real_state (p:Fixed.pp) (pn:pp) (h c hn cn made cor:int fset) (fresh:int)
+ (ks:(int,CommonGP.exp) fmap) (kn:(int,scalar) fmap) (vs:(int,point) fmap) (vn:(int,elem) fmap)
+ (ss sn:(msg,int fset) fmap) (t:(Fixed.in_t,Fixed.out_t) fmap) (extra tn:(in_t,out_t) fmap) =
+ pn=native_pp p /\ h=hn /\ c=cn /\ ss=sn /\ keymaps Point.val vs vn /\ keymaps from_fixed ks kn /\
+ bookkeeping h c made cor fresh vs /\ has_sk h ks /\ real_tables extra t tn.
+
+module TypedSessionUF (A:MS.Adv_HMS) = {
+ proc main() = { var r;
+  Fixed.SRO.init(); Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO).init();
+  r <@ LiftUF(A,Fixed.SRO,Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).run(Fixed.MS.MSO.pp);
+  return r;
+ }
+}.
+module NativeSessionUF (A:MS.Adv_HMS) = {
+ proc main() = { var r;
+  UniformRO.init(); Given.d <- d; MS.MSO(Prepared,UniformRO).init();
+  r <@ A(UniformRO,MS.MSO(Prepared,UniformRO)).run(MS.MSO.pp);
+  return r;
+ }
+}.
+lemma session_uf (A <: MS.Adv_HMS {-Fixed.SRO,-UniformRO,-MS.MSO,-Fixed.MS.MSO,-HandlesN,-Given}) :
+ equiv [TypedSessionUF(A).main ~ NativeSessionUF(A).main : ={glob A} ==>
+ res{1}=(if member d res{2}.`3.`1 then res{2}.`1 else HandlesN.fresh{1},res{2}.`2,fsig res{2}.`3) /\
+ real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}].
+proof.
+proc; inline LiftUF(A,Fixed.SRO,Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).run.
+wp; call (: real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}).
++ conseq keygen_real real_keeps_sk _ => />; rewrite /real_state; smt().
++ conseq keycor_real real_cor_sk _ => />; rewrite /real_state; smt().
++ exlim UniformRO.tab{1} => extra; conseq (keysign_real extra) => />; rewrite /real_state; smt().
++ conseq route_real routed_wellformed _ => />; rewrite /real_state /real_tables; smt().
+inline *; auto => />; rewrite /real_state /real_tables; smt(agrees_empty outside_empty keymaps_empty bookkeeping_init shape_empty in_fset0).
+qed.
+module TypedSessionPred (A:MS.Adv_HMP) = {
+ proc main() = { var r;
+  Fixed.SRO.init(); Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO).init();
+  r <@ LiftPred(A,Fixed.SRO,Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).run(Fixed.MS.MSO.pp);
+  return r;
+ }
+}.
+module NativeSessionPred (A:MS.Adv_HMP) = {
+ proc main() = { var r;
+  UniformRO.init(); Given.d <- d; MS.MSO(Prepared,UniformRO).init();
+  r <@ A(UniformRO,MS.MSO(Prepared,UniformRO)).run(MS.MSO.pp);
+  return r;
+ }
+}.
+lemma session_pred (A <: MS.Adv_HMP {-Fixed.SRO,-UniformRO,-MS.MSO,-Fixed.MS.MSO,-HandlesN,-Given}) :
+ equiv [TypedSessionPred(A).main ~ NativeSessionPred(A).main : ={glob A} ==>
+ ={res} /\
+ real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}].
+proof.
+proc; inline LiftPred(A,Fixed.SRO,Fixed.MS.MSO(Fixed.Schnorr,Fixed.SRO)).run.
+wp; call (: real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}).
++ conseq keygen_real real_keeps_sk _ => />; rewrite /real_state; smt().
++ conseq keycor_real real_cor_sk _ => />; rewrite /real_state; smt().
++ exlim UniformRO.tab{1} => extra; conseq (keysign_real extra) => />; rewrite /real_state; smt().
++ conseq route_real routed_wellformed _ => />; rewrite /real_state /real_tables; smt().
+inline *; auto => />; rewrite /real_state /real_tables; smt(agrees_empty outside_empty keymaps_empty bookkeeping_init shape_empty in_fset0).
+qed.
+
+module ScoreFixedUF (A:MS.Adv_HMS) = {
+ proc main() = { var r,b; r <@ TypedSessionUF(A).main(); b <@ Fixed.IndvUFFinish(Fixed.Schnorr,Fixed.SRO).run(r); return b; }
+}.
+module ScoreNativeUF (A:MS.Adv_HMS) = {
+ proc main() = { var r,b; r <@ NativeSessionUF(A).main(); b <@ IndvUFFinish(Prepared,UniformRO).run(r); return b; }
+}.
+
+section Sources.
+declare module A <: MS.Adv_HMS {-Fixed.SRO,-UniformRO,-MS.MSO,-Fixed.MS.MSO,-HandlesN,-Given}.
+local lemma score_uf : equiv [ScoreFixedUF(A).main ~ ScoreNativeUF(A).main : ={glob A} ==> ={res}].
+proof.
+proc; seq 1 1 : (r{1}=(if member d r{2}.`3.`1 then r{2}.`1 else HandlesN.fresh{1},r{2}.`2,fsig r{2}.`3) /\
+ real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}).
++ call (session_uf A); by auto.
+inline Fixed.IndvUFFinish(Fixed.Schnorr,Fixed.SRO).run IndvUFFinish(Prepared,UniformRO).run.
+sp; case: (member d s{2}.`1).
++ if; first by auto => />; rewrite /real_state; smt().
+  - exlim UniformRO.tab{1} => extra; wp; call (real_ver extra); auto => />; rewrite /real_state;
+    smt(fsigK keymaps_read).
+  by auto.
+rcondf{1} 1; first by auto => />; rewrite /real_state; smt(bookkeeping_fresh).
+if{2}; last by auto.
+inline Native(UniformRO).ver; sp; rcondf{2} 1; first by auto => />; rewrite /real_state; smt().
+by auto.
+qed.
+lemma same_indv_source &m :
+ Pr[Fixed.MS.IndvUF(Fixed.Schnorr,Fixed.SRO,LiftUF(A)).main() @ &m : res] =
+ Pr[ContinuingUF(A).main(d) @ &m : res].
+proof.
+have -> : Pr[Fixed.MS.IndvUF(Fixed.Schnorr,Fixed.SRO,LiftUF(A)).main() @ &m : res] =
+ Pr[ScoreFixedUF(A).main() @ &m : res].
++ have -> : Pr[Fixed.MS.IndvUF(Fixed.Schnorr,Fixed.SRO,LiftUF(A)).main() @ &m : res] =
+  Pr[Fixed.IndvUFContinue(Fixed.Schnorr,Fixed.SRO,LiftUF(A)).main() @ &m : res]
+  by byequiv (Fixed.indvuf_split Fixed.SRO Fixed.Schnorr (LiftUF(A))).
+  byequiv => //; proc; inline TypedSessionUF(A).main; by sim.
+have -> : Pr[ScoreFixedUF(A).main() @ &m : res] = Pr[ScoreNativeUF(A).main() @ &m : res]
+ by byequiv score_uf.
+byequiv (: arg{2}=d /\ ={glob A} ==> ={res}) => //.
+proc; inline NativeSessionUF(A).main IndvUFFinish(Prepared,UniformRO).run MS.IndvUF(Prepared,UniformRO,A).main.
+seq 4 5 : (r0{1}=(i,m,s){2} /\ !b0{2} /\ ={glob MS.MSO,glob UniformRO}).
++ call (: ={glob MS.MSO,glob UniformRO,Given.d}); try by sim.
+  inline *; wp; sp; rnd; rnd; by auto => /> /#.
+sp; wp; if.
++ by auto => /> /#.
++ wp; call (: ={arg,glob UniformRO} ==> ={res}); first by sim. by auto => /> /#.
+by auto => /> /#.
+qed.
+end section Sources.
+module ScoreFixedPred (A:MS.Adv_HMP) = {
+ proc main() = { var r,b; r <@ TypedSessionPred(A).main(); b <@ Fixed.ProjPredFinish(Fixed.Schnorr,Fixed.SRO).run(r); return b; }
+}.
+module ScoreNativePred (A:MS.Adv_HMP) = {
+ proc main() = { var r,b; r <@ NativeSessionPred(A).main(); b <@ ProjPredFinish(Prepared,UniformRO).run(r); return b; }
+}.
+
+section PredSources.
+declare module A <: MS.Adv_HMP {-Fixed.SRO,-UniformRO,-MS.MSO,-Fixed.MS.MSO,-HandlesN,-Given}.
+local lemma score_pred : equiv [ScoreFixedPred(A).main ~ ScoreNativePred(A).main : ={glob A} ==> ={res}].
+proof.
+proc; seq 1 1 : (={r} /\
+ real_state Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} UniformRO.tab{2}).
++ call (session_pred A); by auto.
+inline Fixed.ProjPredFinish(Fixed.Schnorr,Fixed.SRO).run ProjPredFinish(Prepared,UniformRO).run.
+sp; if.
++ by auto => />; rewrite /real_state; smt().
++ exlim UniformRO.tab{1} => extra; wp; call (real_sig extra); auto => />; rewrite /real_state;
+  smt(keymaps_read fixed_projection).
+by auto.
+qed.
+lemma same_pred_source &m :
+ Pr[Fixed.MS.ProjPred(Fixed.Schnorr,Fixed.SRO,LiftPred(A)).main() @ &m : res] =
+ Pr[ContinuingPred(A).main(d) @ &m : res].
+proof.
+have -> : Pr[Fixed.MS.ProjPred(Fixed.Schnorr,Fixed.SRO,LiftPred(A)).main() @ &m : res] =
+ Pr[ScoreFixedPred(A).main() @ &m : res].
++ have -> : Pr[Fixed.MS.ProjPred(Fixed.Schnorr,Fixed.SRO,LiftPred(A)).main() @ &m : res] =
+  Pr[Fixed.ProjPredContinue(Fixed.Schnorr,Fixed.SRO,LiftPred(A)).main() @ &m : res]
+  by byequiv (Fixed.projpred_split Fixed.SRO Fixed.Schnorr (LiftPred(A))).
+  byequiv => //; proc; inline TypedSessionPred(A).main; by sim.
+have -> : Pr[ScoreFixedPred(A).main() @ &m : res] = Pr[ScoreNativePred(A).main() @ &m : res]
+ by byequiv score_pred.
+byequiv (: arg{2}=d /\ ={glob A} ==> ={res}) => //.
+proc; inline NativeSessionPred(A).main ProjPredFinish(Prepared,UniformRO).run MS.ProjPred(Prepared,UniformRO,A).main.
+seq 4 5 : (r0{1}=(i,m,sf){2} /\ !b0{2} /\ ={glob MS.MSO,glob UniformRO}).
++ call (: ={glob MS.MSO,glob UniformRO,Given.d}); try by sim.
+  inline *; wp; sp; rnd; rnd; by auto => /> /#.
+sp; wp; if.
++ by auto => /> /#.
++ wp; call (: ={arg,glob UniformRO} ==> ={res}); first by sim. by auto => /> /#.
+by auto => /> /#.
+qed.
+end section PredSources.
+end Games.

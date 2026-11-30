@@ -1,0 +1,485 @@
+(* Transport the fixed-group proof through exponent coordinates. The inverse
+   of base appears only in this mathematical comparison. The generated
+   signing scheme and DDH distinguishers operate on native elements. *)
+require import AllCore List Distr Dexcepted FMap FSet.
+require Subtype Group SchnorrNativeBudget SchnorrRealBudget.
+clone include SchnorrNativeBudget.
+import F.
+
+(* A common mathematical carrier keeps the exponent subtype independent
+   of the description when the conditional proof is generalized. *)
+type point = scalar.
+op at (s:scalar) : point = s.
+op mult (u v:point) : point = u+v.
+op neg (u:point) : point = -u.
+lemma at_inj : injective at. proof. by []. qed.
+lemma atW (x:point) : exists s, x=at s. proof. by exists x. qed.
+lemma multE a b : mult (at a) (at b)=at (a+b). proof. by []. qed.
+lemma negE a : neg (at a)=at (-a). proof. by []. qed.
+
+clone Group.CyclicGroup as CG with
+ type group = point, op elems = map at F.DZmodP.Support.enum,
+ op e = at zero, op g = at one, op ( * ) = mult, op inv = neg
+ proof *.
+realize elems_spec.
+proof.
+move=> v; rewrite count_uniq_mem.
++ by rewrite map_inj_in_uniq 1:#smt:(at_inj) F.DZmodP.Support.enum_uniq.
+by apply/b2i_eq1/mapP; have [k ->] := atW v; exists k; rewrite F.DZmodP.Support.enumP.
+qed.
+realize mulcC by move=> u v; have [a ->] := atW u; have [b ->] := atW v; rewrite /CG.( * ) !multE ZModpRing.addrC.
+realize mul1c by move=> u; have [a ->] := atW u; rewrite /CG.( * ) /CG.e multE ZModpRing.add0r.
+realize mulcA. proof. move=> u v w; have [a ->] := atW u; have [b ->] := atW v; have [c ->] := atW w.
+by change (mult (at a) (mult (at b) (at c))=mult (mult (at a) (at b)) (at c)); rewrite !multE ZModpRing.addrA.
+qed.
+realize mulVc by move=> u; have [a ->] := atW u; rewrite /CG.( * ) /CG.inv negE multE ZModpRing.addNr.
+realize monogenous.
+proof.
+have pow_int : forall i, 0<=i => CG.(^) CG.g i=at (inzmod i).
++ elim => [|i hi ih]; first by rewrite CG.exp0.
+  by rewrite CG.expS ih /CG.( * ) /CG.g multE F.inzmodD.
+move=> x; have [a ->] := atW x; exists (asint a); by rewrite pow_int 1:F.ge0_asint F.asintK.
+qed.
+lemma orderE : CG.order=F.p.
+proof. by rewrite /CG.order /CG.elems size_map -F.DZmodP.cardE. qed.
+lemma pow_int k i : 0<=i => CG.(^) (at k) i=at (k*inzmod i).
+proof.
+elim: i => [|i hi ih]; first by rewrite CG.exp0 ZModpRing.mulr0.
+rewrite CG.expS ih /CG.( * ) multE F.inzmodD.
+congr; change (k*inzmod i + k = k*(inzmod i+one)); ring.
+qed.
+
+lemma prime_common : IntDiv.prime CG.order. proof. rewrite orderE; exact F.prime_p. qed.
+clone CG.PowZMod as CommonGP with lemma prime_order <- prime_common.
+clone CommonGP.FDistr as CommonFD.
+
+abstract theory Instance.
+op d : desc.
+(* Discrete logarithms appear only in this mathematical change of
+   representation. The native source games and the uniform DDH algorithms
+   operate on elements and never evaluate this map. *)
+clone Subtype as Point with type T <- elem, type sT <- point, op P <- member d,
+ op val = base d, op insub = fun x => if member d x then Some (log d x) else None
+ proof inhabited by (exists (base d zero); apply base_member),
+ insubN by smt(), insubT by smt(baseK), valP by apply base_member, valK by smt(base_member logK).
+lemma atE s : Point.val (at s)=base d s. proof. by []. qed.
+
+(* The paper requires an injective projection encoding on group elements. *)
+axiom encoding : forall u v, member d u => member d v => encode d u=encode d v => u=v.
+clone SchnorrRealBudget as Fixed with
+ theory G <- CG, theory GP <- CommonGP, theory FD <- CommonFD,
+ type msg <- msg, type hk <- hk, type sproj <- sproj,
+ op msp_dom <- msp_dom, op dhk1 <- dhk1 d, op dhk2 <- dhk2 d,
+ op enc <- fun x => encode d (Point.val x), op dh <- dunit witness,
+ op qchal <- qchal, op qgen <- qgen, op qsign <- qsign,
+ op qgen_pred <- qgen_pred, op qsign_pred <- qsign_pred
+ proof *.
+realize prime_order by rewrite orderE; apply F.prime_p.
+realize dhk1_ll by apply dhk1_ll.
+realize dhk2_ll by apply dhk2_ll.
+realize enc_inj by move=> u v h; apply Point.val_inj; apply encoding; smt(Point.valP).
+realize dh_ll by apply dunit_ll.
+(* Scalars in the two libraries are distinct EasyCrypt subtypes. Conversion
+   uses only the canonical integer representative at their shared prime. *)
+op from_fixed (a:CommonGP.exp) : scalar = inzmod (CommonGP.ZModE.asint a).
+op to_fixed (a:scalar) : CommonGP.exp = CommonGP.ZModE.inzmod (asint a).
+lemma from_int i : from_fixed (CommonGP.ZModE.inzmod i)=inzmod i.
+proof. by rewrite /from_fixed CommonGP.ZModE.inzmodK orderE -F.inzmod_mod. qed.
+lemma fromK a : from_fixed (to_fixed a)=a.
+proof. by rewrite /to_fixed from_int F.asintK. qed.
+lemma toK a : to_fixed (from_fixed a)=a.
+proof.
+rewrite /to_fixed /from_fixed F.inzmodK -orderE -CommonGP.ZModE.inzmod_mod CommonGP.ZModE.asintK.
+done.
+qed.
+lemma from0 : from_fixed CommonGP.ZModE.zero=zero.
+proof. by rewrite /CommonGP.ZModE.zero from_int. qed.
+lemma fixed0 a : (a=CommonGP.ZModE.zero) <=> from_fixed a=zero.
+proof. by have := toK a; have := toK CommonGP.ZModE.zero; rewrite from0; smt(from0). qed.
+lemma fromM a b : from_fixed (CommonGP.ZModE.( * ) a b)=(from_fixed a)*(from_fixed b).
+proof.
+by rewrite /CommonGP.ZModE.( * ) from_int /from_fixed F.inzmodM.
+qed.
+lemma fromD a b : from_fixed (CommonGP.ZModE.(+) a b)=(from_fixed a)+(from_fixed b).
+proof. by rewrite /CommonGP.ZModE.(+) from_int /from_fixed F.inzmodD. qed.
+
+lemma native_pow (x:point) (s:CommonGP.exp) :
+ Point.val (CommonGP.(^) x s) = power d (Point.val x) (from_fixed s).
+proof.
+have [a ->] := atW x; rewrite CommonGP.expE pow_int 1:CommonGP.ZModE.ge0_asint !atE powerE.
+done.
+qed.
+lemma native_gen (s:CommonGP.exp) : Point.val (CommonGP.(^) CG.g s)=base d (from_fixed s).
+proof. by rewrite native_pow /CG.g atE base_one. qed.
+lemma native_DT a : mu1 CommonFD.dt a=mu1 dt (from_fixed a).
+proof. by rewrite CommonFD.dt1E orderE /dt F.DZmodP.dunifin1E F.DZmodP.cardE. qed.
+lemma native_DNZ a : mu1 Fixed.dZqs a=mu1 dZqs (from_fixed a).
+proof.
+have q2 := F.ge2_p.
+rewrite /Fixed.dZqs /dZqs !dexcepted1E 1:CommonFD.dt_ll 1:F.DZmodP.dunifin_ll
+ /= /pred1 !native_DT from0 fixed0.
+done.
+qed.
+module AsFixed (B:Distinguisher) : Fixed.Adv_DDH = {
+ proc guess(x y z:point) = {
+   var b; b <@ B.guess(d,Point.val x,Point.val y,Point.val z); return b;
+ }
+}.
+lemma same_real_DDH (B <: Distinguisher) &m :
+ Pr[Fixed.DDH1(AsFixed(B)).main() @ &m : res] = Pr[DH(B).real(d) @ &m : res].
+proof.
+byequiv (: ={glob B} /\ arg{2}=d ==> ={res}) => //.
+proc; inline AsFixed(B).guess; wp; call (: true); wp.
+rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(fromK toK native_DNZ native_gen fromM).
+qed.
+lemma same_random_DDH (B <: Distinguisher) &m :
+ Pr[Fixed.DDH0(AsFixed(B)).main() @ &m : res] = Pr[DH(B).random(d) @ &m : res].
+proof.
+byequiv (: ={glob B} /\ arg{2}=d ==> ={res}) => //.
+proc; inline AsFixed(B).guess; wp; call (: true); wp.
+rnd from_fixed to_fixed; rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(fromK toK native_DT native_DNZ native_gen).
+qed.
+
+op native_pp (p: Fixed.pp) : pp = (d,p.`1,p.`2).
+op nsig (s:Fixed.sig) : sig = (Point.val s.`1,from_fixed s.`2,from_fixed s.`3).
+op ntrans (t:Fixed.trans) : trans =
+ (t.`1,Point.val t.`2,Point.val t.`3,Point.val t.`4,Point.val t.`5,Point.val t.`6,Point.val t.`7).
+op nquery (x:Fixed.in_t) =
+ with x=Fixed.Q1 k m => Q1 d k m
+ with x=Fixed.Q2 k t => Q2 d k (ntrans t).
+op fresponse (r:out_t) =
+ with r=R1 x => Fixed.R1 (Point.insubd x)
+ with r=R2 c => Fixed.R2 (to_fixed c).
+op nresponse (r:Fixed.out_t) =
+ with r=Fixed.R1 x => R1 (Point.val x)
+ with r=Fixed.R2 c => R2 (from_fixed c).
+op nskpk (key:CommonGP.exp*point) = (from_fixed key.`1,Point.val key.`2).
+
+lemma native_prod u v : Point.val (CG.( * ) u v)=product d (Point.val u) (Point.val v).
+proof. have [a ->] := atW u; have [b ->] := atW v; by rewrite /CG.( * ) multE !atE productE. qed.
+lemma native_inv u : Point.val (CG.inv u)=inverse d (Point.val u).
+proof. have [a ->] := atW u; by rewrite /CG.inv negE !atE inverseE. qed.
+lemma native_good u : good d (Point.val u)=(u<>CG.e).
+proof.
+rewrite /good Point.valP /=; have he : Point.val CG.e=identity d by rewrite /CG.e atE.
+by rewrite -he; smt(Point.val_inj).
+qed.
+
+module View (R: MS.Oracle) : Fixed.MS.Oracle = {
+ proc get(x:Fixed.in_t) : Fixed.out_t = {
+   var y; y <@ R.get(nquery x); return fresponse y;
+ }
+}.
+lemma view_query x0 : equiv [View(Lazy).get ~ Lazy.get :
+ arg{1}=x0 /\ arg{2}=nquery x0 /\ ={glob Lazy} ==> res{1}=fresponse res{2} /\ ={glob Lazy} /\
+ (if Fixed.isQ2 x0 then exists c, res{2}=R2 c else exists a, res{2}=R1 (base d a))].
+proof.
+proc*; inline View(Lazy).get; wp.
+call (: ={arg,glob Lazy} /\ arg{1}=nquery x0 ==> ={res,glob Lazy} /\
+ (if Fixed.isQ2 x0 then exists c, res{2}=R2 c else exists a, res{2}=R1 (base d a))).
++ conseq (_: ={arg,glob Lazy} ==> ={res,glob Lazy}) _
+   (_: arg=nquery x0 ==> if Fixed.isQ2 x0 then exists c, res=R2 c else exists a, res=R1 (base d a)) => //.
+  - by proc; sp; if; [sp; if | ]; auto => />; case: x0; progress; smt().
+  by sim.
+by auto => />.
+qed.
+lemma fixed_setup : equiv [Fixed.Schnorr(View(Lazy)).setup ~ Prepared(Lazy).setup :
+ Given.d{2}=d ==> res{2}=native_pp res{1}].
+proof. by proc; auto => />. qed.
+lemma fixed_gen : equiv [Fixed.Schnorr(View(Lazy)).gen ~ Native(Lazy).gen :
+ arg{2}=native_pp arg{1} ==> res{2}=nskpk res{1}].
+proof. proc; rnd from_fixed to_fixed; auto => />; smt(native_DNZ fromK toK native_gen). qed.
+
+lemma fixed_sig : equiv [Fixed.Schnorr(View(Lazy)).sig ~ Native(Lazy).sig :
+ p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m,glob Lazy}
+ ==> res{2}=nsig res{1} /\ ={glob Lazy}].
+proof.
+proc; inline Fixed.Schnorr(View(Lazy)).h1 Fixed.Schnorr(View(Lazy)).h2.
+seq 4 2 : (p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m,glob Lazy} /\ h{2}=Point.val h{1}).
++ wp; ecall (view_query (Fixed.Q1 pp{1}.`1 m{1})).
+  auto => />; rewrite /native_pp /=; smt(Point.insubdK base_member).
+seq 3 3 : (p{2}=native_pp pp{1} /\ sk{2}=from_fixed sk{1} /\ ={m,glob Lazy} /\
+ h{2}=Point.val h{1} /\ v{2}=Point.val vk{1} /\ u{2}=Point.val u{1} /\ r{2}=from_fixed r{1}).
++ rnd from_fixed to_fixed; auto => />; smt(native_DT fromK toK native_gen native_pow).
+wp; ecall (view_query (Fixed.Q2 pp{1}.`2 (m{1},CG.g,h{1},vk{1},u{1},
+  CommonGP.(^) h{1} r{1},CommonGP.(^) CG.g r{1}))).
+auto => />; rewrite /nquery /ntrans /native_pp /nsig /= /CG.g atE base_one.
+smt(native_pow native_gen fromD fromM fromK).
+qed.
+
+lemma native_transcript m h v s :
+ ntrans (Fixed.verT h v m s) =
+ transcript d m (Point.val h) (Point.val v) (nsig s).`1 (nsig s).`2 (nsig s).`3.
+proof.
+by rewrite /Fixed.verT /ntrans /nsig /transcript /= !native_prod !native_inv !native_pow
+ /CG.g atE base_one.
+qed.
+lemma fixed_projection p s :
+ projection (native_pp p) (nsig s)=Some (encode d (Point.val s.`1)).
+proof. by rewrite /projection /nsig /native_pp /= Point.valP. qed.
+lemma fixed_ver : equiv [Fixed.Schnorr(View(Lazy)).ver ~ Native(Lazy).ver :
+ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\ ={m,glob Lazy}
+ ==> ={res,glob Lazy}].
+proof.
+proc; sp; if.
++ auto => />; have hh := native_good; smt(Point.valP).
++ inline Fixed.Schnorr(View(Lazy)).h1 Fixed.Schnorr(View(Lazy)).h2.
+  seq 4 2 : (p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\
+    ={m,glob Lazy} /\ h{2}=Point.val h{1}).
+  - wp; ecall (view_query (Fixed.Q1 pp{1}.`1 m{1})); auto => />; rewrite /native_pp /=; smt(Point.insubdK base_member).
+  wp; ecall (view_query (Fixed.Q2 pp{1}.`2 (Fixed.verT h{1} vk{1} m{1} s{1}))).
+  auto => /> &1 &2; split; first by rewrite native_transcript.
+  rewrite /nsig /=; smt(fromK toK).
+by auto.
+qed.
+lemma fixed_check : equiv [Fixed.Schnorr(View(Lazy)).check ~ Native(Lazy).check :
+ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} ==> ={res}].
+proof. proc; auto => />; smt(native_good). qed.
+op nentry (v:point*Fixed.sig) = (Point.val v.`1,nsig v.`2).
+lemma fixed_akey : equiv [Fixed.Schnorr(View(Lazy)).akey ~ Native(Lazy).akey :
+ p{2}=native_pp pp{1} /\ vs{2}=map Point.val vks{1}
+ ==> res{2}=omap (map Point.val) res{1}].
+proof.
+proc; auto => /> &1; rewrite size_map all_map.
+have -> : preim Point.val (good d) = (fun (x:point)=>x<>CG.e)
+ by apply fun_ext => x; rewrite /preim native_good.
+by case: (1<=size vks{1} /\ all (fun (x:point)=>x<>CG.e) vks{1}).
+qed.
+lemma fixed_asig : equiv [Fixed.Schnorr(View(Lazy)).asig ~ Native(Lazy).asig :
+ p{2}=native_pp pp{1} /\ l{2}=map nentry l{1}
+ ==> res{2}=omap (map nsig) res{1}].
+proof.
+proc; auto => /> &1; rewrite size_map all_map.
+have -> : preim nentry (fun (x:elem*sig)=>good d x.`1) = (fun (x:point*Fixed.sig)=>x.`1<>CG.e)
+ by apply fun_ext => x; rewrite /preim /nentry /= native_good.
+case: (1<=size l{1} /\ all (fun (x:point*Fixed.sig)=>x.`1<>CG.e) l{1}) => //=.
+move=> _; by elim: (l{1}) => //= x xs ->.
+qed.
+lemma fixed_aver : equiv [Fixed.Schnorr(View(Lazy)).aver ~ Native(Lazy).aver :
+ pp{2}=native_pp pp{1} /\ avk{2}=map Point.val avk{1} /\ t{2}=map nsig t{1} /\ ={m,glob Lazy}
+ ==> ={res,glob Lazy}].
+proof.
+proc; sp; if; first by auto => />; smt(size_map).
++ sp; while (pp{2}=native_pp pp{1} /\ avk{2}=map Point.val avk{1} /\ t{2}=map nsig t{1}
+  /\ ={m,b,i,glob Lazy} /\ 0<=i{1} /\ size t{1}=size avk{1}).
+  - wp; call fixed_ver; auto => />; smt(nth_map size_map).
+  by auto => />; smt(size_map).
+by auto.
+qed.
+lemma native_id (u:point) : (u=CG.e)=(Point.val u=identity d).
+proof. have h : Point.val CG.e=identity d by rewrite /CG.e atE. smt(Point.val_inj). qed.
+lemma native_mask y a b : Point.val (CG.( * ) (CommonGP.(^) y a) (CommonGP.(^) CG.g b)) =
+ mask d (Point.val y) (from_fixed a) (from_fixed b).
+proof. by rewrite native_prod native_pow native_gen. qed.
+lemma native_response x z a b : Point.val (CG.( * ) (CommonGP.(^) z a) (CommonGP.(^) x b)) =
+ response d (Point.val x) (Point.val z) (from_fixed a,from_fixed b).
+proof. by rewrite native_prod !native_pow. qed.
+
+lemma native_DBC y a (b:CommonGP.exp) :
+ mu1 (Fixed.dbc y a) b = mu1 (select_mask d (Point.val y) (from_fixed a)) (from_fixed b).
+proof.
+pose f := fun (bd:CommonGP.exp*CommonGP.exp) => (from_fixed bd.`1,from_fixed bd.`2).
+have hd : dt `*` dZqs = dmap (CommonFD.dt `*` Fixed.dZqs) f.
++ apply eq_distr => -[s t].
+  rewrite (dmap1E_can _ _ (fun (v:scalar*scalar) => (to_fixed v.`1,to_fixed v.`2)) (s,t)) /=.
+  - by move=> [x z]; rewrite /f /= !fromK.
+  - by move=> [x z] _; rewrite /f /= !toK.
+  by rewrite !dprod1E !native_DT !native_DNZ !fromK.
+rewrite /select_mask hd dmap_comp /Fixed.dbc !dmap1E; apply mu_eq => -[v w].
+rewrite /f /(\o) /masked_exp /pred1 /= -native_mask -native_id.
+smt(fromD toK).
+qed.
+lemma ntrans_inj : injective ntrans.
+proof.
+move=> [m g h v u r z] [m' g' h' v' u' r' z']; rewrite /ntrans /=.
+smt(Point.val_inj).
+qed.
+lemma nquery_inj : injective nquery.
+proof. move=> [k m|k t] [k' m'|k' t'] /=; smt(ntrans_inj). qed.
+op nab (ab:CommonGP.exp*CommonGP.exp) = (from_fixed ab.`1,from_fixed ab.`2).
+pred agrees ['a 'b] (f:'a->'b) (t:(Fixed.in_t,'a) fmap) (u:(in_t,'b) fmap) =
+ forall k, u.[nquery k]=omap f t.[k].
+lemma agrees_empty ['a 'b] (f:'a->'b) : agrees f empty empty.
+proof. by rewrite /agrees => k; rewrite !emptyE. qed.
+lemma agrees_mem ['a 'b] (f:'a->'b) t u k : agrees f t u =>
+ (nquery k \in u)=(k \in t).
+proof. rewrite /agrees !domE => /(_ k) ->; by case: t.[k]. qed.
+lemma agrees_read ['a 'b] (f:'a->'b) t u k : agrees f t u => k \in t =>
+ oget u.[nquery k]=f (oget t.[k]).
+proof. rewrite /agrees domE => /(_ k) ->; by case: t.[k]. qed.
+lemma agrees_set ['a 'b] (f:'a->'b) t u k v : agrees f t u =>
+ agrees f t.[k<-v] u.[nquery k<-f v].
+proof. rewrite /agrees => h k'; rewrite !get_setE; case: (k'=k); smt(nquery_inj). qed.
+lemma challE k : chal (nquery k)=Fixed.isQ2 k.
+proof. by case: k. qed.
+lemma descE k : description (nquery k)=d.
+proof. by case: k. qed.
+lemma fixed_chal_point k t a : mu1 (Fixed.dout (Fixed.Q2 k t)) (Fixed.R2 a) = mu1 dt (from_fixed a).
+proof.
+rewrite /= (in_dmap1E_can _ _ Fixed.ofR2) /=; smt(native_DT).
+qed.
+
+lemma fixed_chal_supp k r : Fixed.isQ2 k => r \in Fixed.dout k => r=Fixed.R2 (Fixed.ofR2 r).
+proof.
+case: k => [h m|h t] //=; smt(supp_dmap).
+qed.
+lemma fixed_chal_mu k c : Fixed.isQ2 k => mu1 (Fixed.dout k) (Fixed.R2 (to_fixed c))=mu1 dt c.
+proof. case: k => [h m|h t] //=.
+by have := fixed_chal_point h t (to_fixed c); rewrite fromK. qed.
+
+lemma reduction_get k0 : equiv [Fixed.EROB.get ~ Reduction.get :
+ arg{1}=k0 /\ arg{2}=nquery k0 /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\ agrees nab Fixed.RS.ab{1} Reduction.masks{2}
+ ==> res{2}=nresponse res{1} /\ agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\
+ agrees nab Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+proc; case: (Fixed.isQ2 k0).
++ rcondt{1} 1; first by auto => />.
+  sp; if; first by auto => />; smt(agrees_mem).
+  - rcondt{1} 1; first by auto => />.
+    rcondt{2} 1; first by auto => />; smt(challE).
+    wp; rnd (fun r => from_fixed (Fixed.ofR2 r)) (fun c => Fixed.R2 (to_fixed c)).
+    auto => /> &1 &2 ht hm hc hn.
+    split; first by smt(fromK).
+    move=> _; split; first by smt(fixed_chal_mu).
+    move=> _ r hr; have -> := fixed_chal_supp _ _ hc hr.
+    by rewrite /= toK !get_set_sameE /=; apply agrees_set.
+  by auto => />; smt(agrees_read).
+rcondf{1} 1; first by auto => />.
+sp; if; first by auto => />; smt(agrees_mem).
++ rcondf{1} 1; first by auto => />.
+  rcondf{2} 1; first by auto => />; smt(challE).
+  rcondt{2} 1; first by auto => />; smt(descE).
+  wp; rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+  auto => /> &1 &2 ht hm _ _.
+  split; first by smt(fromK).
+  move=> _; split; first by smt(native_DNZ fromK).
+  move=> _ a ha; have ha' : from_fixed a \in dZqs by smt(native_DNZ supportP).
+  rewrite ha' toK /=; split; first by smt(fromK).
+  move=> _; split; first by smt(native_DBC fromK).
+  move=> _ b hb; have hb' : from_fixed b \in select_mask d (Point.val Fixed.RS.yg{1}) (from_fixed a)
+    by smt(native_DBC supportP).
+  rewrite hb' toK /= !get_set_sameE /= -native_mask.
+  split; first done. split; [exact (agrees_set nresponse _ _ k0 _ ht) | exact (agrees_set nab _ _ k0 _ hm)].
+by auto => />; smt(agrees_read).
+qed.
+lemma nsample (a:CommonGP.exp distr) (b:scalar distr) :
+ (forall s, mu1 a s=mu1 b (from_fixed s)) => b=dmap a from_fixed.
+proof.
+move=> h; apply eq_distr => s; rewrite (dmap1E_can a from_fixed to_fixed s) //=;
+ smt(fromK toK).
+qed.
+lemma dout_transport k : native_dout (nquery k) = dmap (Fixed.dout k) nresponse.
+proof.
+case: k => [h m|h t] /=.
++ rewrite /Fixed.dG1 (nsample _ _ native_DNZ) !dmap_comp; congr; apply fun_ext => a.
+  by rewrite /(\o) /= native_gen.
+rewrite (nsample _ _ native_DT) !dmap_comp; congr; by apply fun_ext.
+qed.
+lemma respK r : fresponse (nresponse r)=r.
+proof. case: r => [p|a] /=; smt(Point.val_inj Point.insubdK Point.valP toK). qed.
+lemma real_query k0 : equiv [Fixed.SRO.get ~ UniformRO.get :
+ arg{1}=k0 /\ arg{2}=nquery k0 /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2}
+ ==> res{2}=nresponse res{1} /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2}].
+proof.
+proc; if; first by auto => />; smt(agrees_mem).
++ wp; rnd nresponse fresponse; auto => /> &1 &2 ht hn; rewrite dout_transport.
+  have supportK : forall r, r \in dmap (Fixed.dout k0) nresponse => r=nresponse (fresponse r)
+    by move=> r; rewrite supp_dmap => -[v [_ ->]]; rewrite respK.
+  split; first exact supportK.
+  move=> _; split.
+  - move=> r hr; move: hr; rewrite supp_dmap => -[v [_ ->]].
+    by rewrite respK (in_dmap1E_can _ _ fresponse) /=; smt(respK).
+  move=> r hr; rewrite respK !get_set_sameE /=; smt(agrees_set supp_dmap).
+by auto => />; smt(agrees_read).
+qed.
+op ftrans (t:trans) : Fixed.trans = (t.`1,Point.insubd t.`2,Point.insubd t.`3,Point.insubd t.`4,
+ Point.insubd t.`5,Point.insubd t.`6,Point.insubd t.`7).
+op parse (k:in_t) : Fixed.in_t option =
+ with k=Q1 e h m => if d=e then Some (Fixed.Q1 h m) else None
+ with k=Q2 e h t => if d=e /\ ntrans (ftrans t)=t then Some (Fixed.Q2 h (ftrans t)) else None.
+lemma ftransK t : ftrans (ntrans t)=t.
+proof.
+case: t => [m g h v u r z]; rewrite /ftrans /ntrans /=.
+smt(Point.insubdK Point.valP Point.val_inj).
+qed.
+lemma parseK k : parse (nquery k)=Some k.
+proof. case: k => [h m|h t] //=; by rewrite ftransK. qed.
+lemma parse_success k x : parse x=Some k => nquery k=x.
+proof. case: x => [e h m|e h t] /=; [case: (d=e) | case: (d=e /\ ntrans (ftrans t)=t)]; smt(). qed.
+
+(* A native adversary can query other descriptions and malformed group
+   tuples. Their independent cells are simulated locally by its adapter. *)
+module Route (R:Fixed.MS.Oracle) = {
+ proc get(x:in_t) : out_t = {
+  var k,y,r;
+  k <- parse x;
+  if (k<>None) { y <@ R.get(oget k); r <- nresponse y; }
+  else { r <@ UniformRO.get(x); }
+  return r;
+ }
+}.
+pred outside (u v:(in_t,out_t) fmap) = forall k, parse k=None => u.[k]=v.[k].
+lemma outside_empty : outside empty empty.
+proof. by rewrite /outside. qed.
+lemma outside_inside u v k r : outside u v => outside u v.[nquery k<-r].
+proof. rewrite /outside => h x hx; rewrite get_setE; smt(parseK). qed.
+lemma outside_set u v k r : outside u v => outside u.[k<-r] v.[k<-r].
+proof. rewrite /outside => h x hx; rewrite !get_setE; smt(). qed.
+lemma agrees_outside (t:(Fixed.in_t,Fixed.out_t) fmap) v x r : parse x=None =>
+ agrees nresponse t v => agrees nresponse t v.[x<-r].
+proof. rewrite /agrees => hx h k; rewrite get_setE; smt(parseK). qed.
+lemma preserve_outside k0 u : hoare [UniformRO.get :
+ arg=nquery k0 /\ outside u UniformRO.tab ==> outside u UniformRO.tab].
+proof. proc; if; auto => />; smt(outside_inside). qed.
+
+lemma route_real : equiv [Route(Fixed.SRO).get ~ UniformRO.get :
+ ={arg} /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2} /\ outside UniformRO.tab{1} UniformRO.tab{2}
+ ==> ={res} /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2} /\ outside UniformRO.tab{1} UniformRO.tab{2}].
+proof.
+proc*; inline Route(Fixed.SRO).get; sp; if{1}.
++ exlim (oget k{1}),UniformRO.tab{1} => k0 u.
+  wp; call (: arg{1}=k0 /\ arg{2}=nquery k0 /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2} /\ outside u UniformRO.tab{2}
+   ==> res{2}=nresponse res{1} /\ agrees nresponse Fixed.SRO.m{1} UniformRO.tab{2} /\ outside u UniformRO.tab{2}).
+  - by conseq (real_query k0) _ (preserve_outside k0 u) => />.
+  auto => />; smt(parse_success).
+inline UniformRO.get; sp; if; first by auto => />; smt(domE).
++ by auto => />; smt(outside_set agrees_outside get_set_sameE).
+by auto => />; smt().
+qed.
+lemma reduction_preserve_outside k0 u : hoare [Reduction.get :
+ arg=nquery k0 /\ outside u Reduction.tab ==> outside u Reduction.tab].
+proof. proc; if; [if; [| if] | ]; auto => />; smt(outside_inside). qed.
+lemma outside_first x : parse x=None => !chal x => description x<>d.
+proof. by case: x => [e h m|e h t] /=; smt(). qed.
+lemma native_chal_law x : chal x => native_dout x=dmap dt R2.
+proof. by case: x. qed.
+lemma route_reduction : equiv [Route(Fixed.EROB).get ~ Reduction.get :
+ ={arg} /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\ agrees nab Fixed.RS.ab{1} Reduction.masks{2} /\
+ outside UniformRO.tab{1} Reduction.tab{2}
+ ==> ={res} /\ agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\
+ agrees nab Fixed.RS.ab{1} Reduction.masks{2} /\ outside UniformRO.tab{1} Reduction.tab{2}].
+proof.
+proc*; inline Route(Fixed.EROB).get; sp; if{1}.
++ exlim (oget k{1}),UniformRO.tab{1} => k0 u.
+  wp; call (: arg{1}=k0 /\ arg{2}=nquery k0 /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+   agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\ agrees nab Fixed.RS.ab{1} Reduction.masks{2} /\ outside u Reduction.tab{2}
+   ==> res{2}=nresponse res{1} /\ agrees nresponse Fixed.SRO.m{1} Reduction.tab{2} /\
+   agrees nab Fixed.RS.ab{1} Reduction.masks{2} /\ outside u Reduction.tab{2}).
+  - by conseq (reduction_get k0) _ (reduction_preserve_outside k0 u) => />.
+  auto => />; smt(parse_success).
+inline UniformRO.get Reduction.get; sp; if; first by auto => />; smt(domE).
++ if{2}.
+  - wp; rnd ofR2 R2; auto => /> &1 &2 ht _ ho hp _ hc.
+    rewrite (native_chal_law _ hc); split.
+    * by move=> r _; rewrite (in_dmap1E_can _ _ ofR2) /=; smt().
+    move=> _ r; rewrite supp_dmap => -[v [_ ->]] /=.
+    by rewrite !get_set_sameE /=; smt(outside_set agrees_outside).
+  rcondf{2} 1; first by auto => />; smt(outside_first).
+  by auto => />; smt(outside_set agrees_outside get_set_sameE).
+by auto => />; smt().
+qed.
+end Instance.

@@ -1,0 +1,282 @@
+(* Projection uniqueness for a sampled group description. The adversary
+   observes only group elements from the first table and field elements from
+   the independent lazy challenge table. *)
+require import AllCore List FSet FMap Distr FelTactic StdOrder StdBigop.
+require SchnorrGenerated PROM FinType.
+clone include SchnorrGenerated.
+import F RealOrder Bigreal.
+
+op qchal : int.
+op chal (x:in_t) = with x=Q1 _ _ _ => false with x=Q2 _ _ _ => true.
+op slot (x:in_t) = with x=Q1 _ _ _ => witness with x=Q2 d k t => (d,k,t).
+op log d x = choiceb (fun a => x=base d a) zero.
+lemma logK d a : log d (base d a)=a.
+proof. rewrite /log; have := choicebP (fun k => base d a=base d k) zero _; [by exists a | smt(base_inj)]. qed.
+lemma baseK d x : member d x => base d (log d x)=x.
+proof. by move/memberE => [a ->]; rewrite logK. qed.
+
+(* Re-express the accepting equations in the common scalar field. Only
+   the proof uses discrete logarithms. *)
+op false_statement d (t:trans) =
+ t.`2=generator d /\ member d t.`3 /\ member d t.`4 /\ member d t.`5 /\
+ t.`5<>power d t.`3 (log d t.`4).
+op accepting d (t:trans) (c:scalar) =
+ exists s, t.`6=product d (power d t.`3 s) (inverse d (power d t.`5 c)) /\
+           t.`7=product d (base d s) (inverse d (power d t.`4 c)).
+lemma single_challenge d t c c' :
+ false_statement d t => accepting d t c => accepting d t c' => c=c'.
+proof.
+case: t => m g h v u r z; rewrite /false_statement /accepting /=.
+move=> [_ [/memberE [y ->] [/memberE [x ->] [/memberE [a ->] hf]]]] [s [-> ->]] [s' [h1 h2]].
+rewrite !powerE !inverseE !productE in h1; rewrite !powerE !inverseE !productE in h2.
+move/base_inj: h1 => h1; move/base_inj: h2 => h2.
+apply: contraR hf => ne; rewrite logK powerE; congr.
+have hn : c-c'<>zero by rewrite ZModpRing.subr_eq0.
+have e : (c-c')*(a-y*x)=zero.
++ have -> : (c-c')*(a-y*x) =
+   (y*s' - a*c' -(y*s-a*c)) + y*((s-x*c)-(s'-x*c')) by ring.
+  by rewrite h1 h2; ring.
+by move: e; rewrite ZModpField.mulf_eq0 hn /= ZModpRing.subr_eq0.
+qed.
+op bad (j:desc*hk*trans) (c:scalar) = false_statement j.`1 j.`3 /\ accepting j.`1 j.`3 c.
+lemma bad_pr j : mu dt (bad j)<=1%r/F.p%r.
+proof.
+case: (exists c, bad j c) => [[c hc]|hn].
++ have <- : mu1 dt c=1%r/F.p%r by rewrite /dt F.DZmodP.dunifin1E F.DZmodP.cardE.
+  apply mu_sub => c' hc'; move: hc hc'; rewrite /bad; smt(single_challenge).
+by rewrite (mu_eq _ _ pred0) 1:/# mu0; smt(F.ge2_p).
+qed.
+
+(* At a fixed security parameter the paper bounds the lengths of public
+   descriptions, keys, and messages. Eager sampling here is confined to
+   this finite H1 input domain. H2 is sampled lazily. *)
+clone FinType.FinType as FirstInputs with type t = desc * hk * msg.
+clone PROM.FullRO as FirstRO with type in_t <- desc * hk * msg,
+ type out_t <- scalar, op dout <- fun _ => dZqs, type d_in_t <- unit, type d_out_t <- bool.
+clone FirstRO.FinEager as FirstEager with theory FinFrom <- FirstInputs.
+op first_tables : tables distr =
+ dmap (FirstEager.MUniFinFun.dfun (fun _ => dZqs))
+  (fun f => (fun d k m => f (d,k,m), fun _ _ _ => zero)).
+module Lazy = {
+ var f : tables
+ var tab : (desc*hk*trans,scalar) fmap
+ proc init() = { f <$ first_tables; tab <- empty; }
+ proc get(x:in_t) : out_t = {
+   var c,r,j;
+   r <- answer f x;
+   if (chal x) {
+     j <- slot x;
+     if (j \notin tab) { c <$ dt; tab.[j] <- c; }
+     r <- R2 (oget tab.[j]);
+   }
+   return r;
+ }
+}.
+module Count (R:MS.Oracle) = {
+ var c : int
+ proc get(x:in_t) : out_t = {
+   var r; if (chal x) { c <- c+1; } r <@ R.get(x); return r;
+ }
+}.
+module Watch = {
+ var hit : bool
+ proc get(x:in_t) : out_t = {
+   var c,r,j; r <- answer Lazy.f x;
+   if (chal x) {
+     j <- slot x;
+     if (j \notin Lazy.tab) { c <$ dt; Lazy.tab.[j] <- c; hit <- hit \/ bad j c; }
+     r <- R2 (oget Lazy.tab.[j]);
+   }
+   return r;
+ }
+}.
+pred checked (t:(desc*hk*trans,scalar) fmap) b = forall j, j \in t => bad j (oget t.[j]) => b.
+lemma checked_add t b j c : checked t b => j \notin t =>
+ checked t.[j<-c] (b \/ bad j c).
+proof. rewrite /checked => hc hn k; rewrite mem_set get_setE; case: (k=j) => [->|ne]; smt(). qed.
+lemma checked_good t b j c : checked t b => j \notin t => !bad j c => checked t.[j<-c] b.
+proof. by move=> ht hj hb; have := checked_add t b j c ht hj; rewrite hb. qed.
+
+lemma honest_good d k m y sk r c :
+ !bad (d,k,(m,generator d,base d y,base d sk,power d (base d y) sk,
+             power d (base d y) r,base d r)) c.
+proof. by rewrite /bad /false_statement /= logK. qed.
+lemma sig_checked :
+ hoare [Native(Lazy).sig : checked Lazy.tab Watch.hit ==> checked Lazy.tab Watch.hit].
+proof.
+proc; inline Lazy.get; sp; rcondf 1; first by auto.
+rcondt 8; first by auto.
+seq 8 : (checked Lazy.tab Watch.hit /\ !false_statement j0.`1 j0.`3).
++ auto => /> &hr *; rewrite /false_statement /= ?logK /#.
+if; last by auto.
+auto => /> &hr ht hf hn r _; apply checked_good => //; by rewrite /bad hf.
+qed.
+
+lemma watch_checked :
+ hoare [Count(Watch).get : checked Lazy.tab Watch.hit ==> checked Lazy.tab Watch.hit].
+proof. proc; call (_: checked Lazy.tab Watch.hit ==> checked Lazy.tab Watch.hit).
++ proc; sp; if; last by auto.
+  sp; if; auto => />; smt(checked_add).
+by auto. qed.
+lemma watch_eq : equiv [Lazy.get ~ Count(Watch).get :
+ ={arg,glob Lazy} ==> ={res,glob Lazy}].
+proof. proc; inline Watch.get; sim; auto => /> /#. qed.
+lemma ver_eq : equiv [Native(Lazy).ver ~ Native(Count(Watch)).ver :
+ ={arg,glob Lazy} ==> ={res,glob Lazy}].
+proof. proc; sp; if => //; wp; call watch_eq; wp; call watch_eq; by auto. qed.
+lemma first_query d k m b0 f0 n0 :
+ hoare [Count(Watch).get : arg=Q1 d k m /\ checked Lazy.tab Watch.hit /\ Watch.hit=b0 /\ Lazy.f=f0 /\ Count.c=n0
+ ==> res=R1 (base d (f0.`1 d k m)) /\ checked Lazy.tab Watch.hit /\ Watch.hit=b0 /\ Count.c=n0].
+proof. proc; rcondf 1; first by auto => />. inline Watch.get; sp; rcondf 1; by auto => /> /#. qed.
+lemma second_query d k t b0 n0 :
+ hoare [Count(Watch).get : arg=Q2 d k t /\ checked Lazy.tab Watch.hit /\ Watch.hit=b0 /\ Count.c=n0
+ ==> checked Lazy.tab Watch.hit /\ (b0 => Watch.hit) /\ Count.c=n0+1 /\ (bad (d,k,t) (ofR2 res) => Watch.hit)].
+proof.
+proc; rcondt 1; first by auto => />.
+inline Watch.get; sp; rcondt 1; first by auto => /> /#.
+sp; if; auto => />; smt(checked_add get_set_sameE).
+qed.
+
+lemma accepted_transcript d k m h v (s:sig) :
+ good d v => member d s.`1 => member d h => s.`1<>power d h (log d v) =>
+ bad (d,k,transcript d m h v s.`1 s.`2 s.`3) s.`2.
+proof.
+rewrite /good /bad /false_statement /accepting /transcript /= => *.
+split; first by smt().
+by exists s.`3.
+qed.
+lemma ver_outcome p0 v0 m0 s0 b0 f0 n0 :
+ hoare [Native(Count(Watch)).ver :
+ arg=(p0,v0,m0,s0) /\ checked Lazy.tab Watch.hit /\ Watch.hit=b0 /\ Lazy.f=f0 /\ Count.c=n0
+ ==> checked Lazy.tab Watch.hit /\ (b0 => Watch.hit) /\ Count.c<=n0+1 /\
+ (res => s0.`1=power p0.`1 (base p0.`1 (f0.`1 p0.`1 p0.`2 m0)) (log p0.`1 v0) \/ Watch.hit)].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; call (second_query p0.`1 p0.`3
+ (transcript p0.`1 m0 (base p0.`1 (f0.`1 p0.`1 p0.`2 m0)) v0 s0.`1 s0.`2 s0.`3) b0 n0).
+wp; call (first_query p0.`1 p0.`2 m0 b0 f0 n0).
+auto => />; smt(accepted_transcript base_member).
+qed.
+
+lemma count_get : equiv [Lazy.get ~ Count(Lazy).get : ={arg,glob Lazy} ==> ={res,glob Lazy}].
+proof. proc*; inline Count(Lazy).get; wp; call (: ={glob Lazy}); first by sim. by auto => /> /#. qed.
+lemma count_ver : equiv [Native(Lazy).ver ~ Native(Count(Lazy)).ver :
+ ={arg,glob Lazy} ==> ={res,glob Lazy}].
+proof. proc; sp; if => //; wp; call count_get; wp; call count_get; by auto. qed.
+lemma monitored_get : equiv [Count(Lazy).get ~ Count(Watch).get :
+ ={arg,glob Lazy,Count.c} ==> ={res,glob Lazy,Count.c}].
+proof. proc; inline Lazy.get Watch.get; by sim. qed.
+lemma monitored_ver : equiv [Native(Count(Lazy)).ver ~ Native(Count(Watch)).ver :
+ ={arg,glob Lazy,Count.c} ==> ={res,glob Lazy,Count.c}].
+proof. proc; sp; if => //; wp; call monitored_get; wp; call monitored_get; by auto. qed.
+
+module Metered (A : MS.Adv_ProjUnique) (R : MS.Oracle) = {
+ var used : int
+ proc main() : bool = {
+  var r,b;
+  b <- false; Abort.failed <- false; Watch.hit <- false; Count.c <- 0;
+  Lazy.init(); MS.MSO(Native,Lazy).init();
+  r <@ A(PaperRO(R),PaperO(Native,Lazy)).run(MS.MSO.pp);
+  used <- Count.c;
+  if (!Abort.failed) { b <@ ProjUniqueFinish(Native,R).run(r); }
+  return b;
+ }
+}.
+
+section Uniqueness.
+declare module A <: MS.Adv_ProjUnique {-MS.MSO,-Lazy,-Abort,-Watch,-Count,-Metered}.
+local module Measured = Metered(A,Count(Lazy)).
+local module Mon = Metered(A,Count(Watch)).
+local lemma meter_real : equiv [PaperProjUnique(Native,Lazy,A).main ~ Measured.main :
+ ={glob A} ==> ={res}].
+proof.
+proc; seq 5 7 : (={b,r,glob Lazy,glob MS.MSO,Abort.failed}).
++ call (: ={glob Lazy,glob MS.MSO,Abort.failed}); 1..3: by sim.
+  - proc; sp; if => //; inline Count(Lazy).get; wp; call (: ={glob Lazy}); first by sim.
+    by auto => /> /#.
+  by inline *; auto => /> /#.
+sp; if; [by auto => /> /# | | by auto => /> /#].
+inline ProjUniqueFinish(Native,Lazy).run ProjUniqueFinish(Native,Count(Lazy)).run;
+sp; if; [by auto => /> /# | | by auto => /> /#].
+wp; call count_ver; call count_ver; by auto => /> /#.
+qed.
+local lemma meter_watch : equiv [Measured.main ~ Mon.main :
+ ={glob A} ==> ={res, Metered.used}].
+proof.
+proc; seq 8 8 : (={b,r,glob Lazy,glob MS.MSO,Abort.failed,Metered.used,Count.c}).
++ wp; call (: ={glob Lazy,glob MS.MSO,Abort.failed,Count.c}); 1..3: by sim.
+  - proc; sp; if => //; inline Count(Lazy).get Count(Watch).get Lazy.get Watch.get.
+    by sim; auto => /> /#.
+  by inline *; auto => /> /#.
+if; [by auto => /> /# | | by auto => /> /#].
+inline ProjUniqueFinish(Native,Count(Lazy)).run ProjUniqueFinish(Native,Count(Watch)).run.
+sp; if; [by auto => /> /# | | by auto => /> /#].
+wp; call monitored_ver; call monitored_ver; by auto => /> /#.
+qed.
+
+local lemma finish p old f0 n0 :
+ hoare [ProjUniqueFinish(Native,Count(Watch)).run :
+ MS.MSO.pp=p /\ checked Lazy.tab Watch.hit /\ Watch.hit=old /\ Lazy.f=f0 /\ Count.c=n0
+ ==> (res => Watch.hit) /\ Count.c<=n0+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+exlim vk,m,s0,s1 => v0 m0 s t.
+seq 1 : (vk=v0 /\ m=m0 /\ s0=s /\ s1=t /\ MS.MSO.pp=p /\ Lazy.f=f0 /\
+ checked Lazy.tab Watch.hit /\ Count.c<=n0+1 /\
+ (b0 => s.`1=power p.`1 (base p.`1 (f0.`1 p.`1 p.`2 m0)) (log p.`1 v0) \/ Watch.hit)).
++ call (ver_outcome p v0 m0 s old f0 n0); by auto => /> /#.
+exlim Count.c,Watch.hit => n1 bh.
+wp; call (ver_outcome p v0 m0 t bh f0 n1).
+auto => />; rewrite /projection; smt().
+qed.
+
+local lemma mon_bad : hoare [Mon.main : true ==> (res => Watch.hit) /\ Count.c<=Metered.used+2].
+proof.
+proc; seq 6 : (!b /\ checked Lazy.tab Watch.hit).
++ by inline *; auto => />; rewrite /checked; smt(mem_empty).
+seq 1 : (!b /\ checked Lazy.tab Watch.hit).
++ call (: checked Lazy.tab Watch.hit).
+  - by proc; sp; if; [call (_: true ==> true); first by auto | ]; auto.
+  - by proc; sp; if; [call (_: true ==> true); first by auto | ]; auto.
+  - proc; sp; if; last by auto.
+    inline MS.MSO(Native,Lazy).sign; sp; if; last by auto.
+sp; if; last by auto. wp; call sig_checked; by auto.
+  - proc; sp; if; last by auto.
+    call watch_checked; by auto.
+  by auto.
+sp; if; last by auto => /> /#.
+exlim MS.MSO.pp,Watch.hit,Lazy.f,Count.c => p bh f0 n0.
+call (finish p bh f0 n0); by auto => /> /#.
+qed.
+
+local lemma mon_fel &m : 0<=qchal =>
+ Pr[Mon.main() @ &m : Watch.hit /\ Count.c<=qchal+2] <= (qchal+2)%r/F.p%r.
+proof.
+move=> hq; fel 6 Count.c (fun _ => 1%r/F.p%r) (qchal+2) Watch.hit
+ [Count(Watch).get : (chal x)] => //.
++ rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt().
++ by inline *; auto.
++ proc; inline Watch.get; rcondt 1; first by auto.
+  sp; rcondt 1; first by auto => /> /#.
+  sp; if; last by hoare; auto => />; smt(F.ge2_p).
+  wp; rnd (bad j); auto => /> &hr *; have := bad_pr (slot x{hr}); smt().
++ move=> n; proc; inline Watch.get; rcondt 1; first by auto.
+  sp; rcondt 1; first by auto => /> /#.
+  by sp; if; auto => /> /#.
+move=> b n; proc; inline Watch.get; rcondf 1; first by auto.
+sp; rcondf 1; by auto => /> /#.
+qed.
+
+lemma generated_proj_unique &m : 0<=qchal =>
+ hoare [Metered(A,Count(Lazy)).main : true ==> Metered.used<=qchal] =>
+ Pr[PaperProjUnique(Native,Lazy,A).main() @ &m : res] <= (qchal+2)%r/F.p%r.
+proof.
+move=> hq hb.
+have -> : Pr[PaperProjUnique(Native,Lazy,A).main() @ &m : res] = Pr[Measured.main() @ &m : res]
+ by byequiv meter_real.
+have h : Pr[Measured.main() @ &m : res] <= Pr[Mon.main() @ &m : Watch.hit /\ Count.c<=qchal+2].
++ byequiv (: ={glob A} ==> res{1} => Watch.hit{2} /\ Count.c{2}<=qchal+2) => //.
+  by conseq meter_watch hb mon_bad => /> /#.
+have := mon_fel &m hq; smt().
+qed.
+end section Uniqueness.

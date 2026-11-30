@@ -1,0 +1,124 @@
+(* The perfect parts of the theorem in the same UniformRO as the DDH
+   bounds. Reification below is only a coupling of oracle tables. *)
+require import AllCore List FSet FMap Distr DMap.
+require SchnorrGeneratedROM.
+clone include SchnorrGeneratedROM.
+
+op table_of (f:in_t -> out_t) : tables =
+ (fun d k m => scalar1 d (f (Q1 d k m)), fun d k t => ofR2 (f (Q2 d k t))).
+op raw_law = Eager.MUniFinFun.dfun native_dout.
+lemma raw_ll : is_lossless raw_law.
+proof. by apply Eager.MUniFinFun.dfun_ll; apply native_dout_ll. qed.
+lemma table_read f : f \in raw_law => forall x, answer (table_of f) x=f x.
+proof.
+rewrite /raw_law Eager.MUniFinFun.dfun_supp => h x.
+have := h x; case: x => [d k m|d k t] /=; rewrite supp_dmap.
++ rewrite /table_of /= => -[a [_ ->]]; by rewrite (firstK d a).
+by rewrite /table_of /= => -[c [_ ->]].
+qed.
+lemma table_recover t : table_of (answer t)=t.
+proof.
+case: t => u v; rewrite /table_of; congr.
++ apply fun_ext => d; apply fun_ext => k; apply fun_ext => m.
+  exact (firstK d (u d k m)).
+by apply fun_ext => d; apply fun_ext => k; apply fun_ext => tr.
+qed.
+
+clone PerfectTables as UniformTables with op table_law <- dmap raw_law table_of
+ proof table_law_ll by rewrite dmap_ll raw_ll.
+
+module TableTrial (T:Trial) = {
+ proc main() = { var b; UniformTables.RO.init(); b <@ T(UniformTables.RO).play(); return b; }
+}.
+lemma uniform_table (T <: Trial {-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[LazyTrial(T).main() @ &m : res]=Pr[TableTrial(T).main() @ &m : res].
+proof.
+rewrite (real_full T &m); byequiv (: ={glob T} ==> ={res}) => //; proc.
+call (: forall x, Eager.FunRO.f{1} x=answer UniformTables.RO.f{2} x); first by proc; auto => /> /#.
+inline *; wp; rnd table_of answer; auto => />.
+split; first by move=> t _; rewrite table_recover.
+move=> hc; split.
++ move=> t ht; apply (in_dmap1E_can _ _ answer); first by rewrite table_recover.
+  by move=> f hf <-; apply fun_ext => x; rewrite table_read.
+move=> _ f hf; split; first by apply supp_dmap; exists f.
+move=> _; have he : answer (table_of f)=f by apply fun_ext => x; rewrite table_read.
+by rewrite he.
+qed.
+
+module SigCorrect (A:MS.Adv_HM) (R:MS.Oracle) = { proc play = MS.SigCorr(Native,Initialized(R),A).main }.
+lemma uniform_sig_corr (A <: MS.Adv_HM {-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[MS.SigCorr(Native,UniformRO,A).main() @ &m : res]=0%r.
+proof.
+have -> : Pr[MS.SigCorr(Native,UniformRO,A).main() @ &m : res]=Pr[LazyTrial(SigCorrect(A)).main() @ &m : res].
++ byequiv (: ={glob A} ==> ={res}) => //; proc; inline SigCorrect(A,UniformRO).play Initialized(UniformRO).init.
+  swap{2} 1 1; by sim (: ={glob MS.MSO,glob UniformRO}).
+rewrite (uniform_table (SigCorrect(A)) &m) -(UniformTables.generated_sig_corr A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline SigCorrect(A,UniformTables.RO).play Initialized(UniformTables.RO).init.
+swap{1} 1 1; by sim (: ={glob MS.MSO,glob UniformTables.RO}).
+qed.
+
+module AggCorrect (A:MS.Adv_AggCorr) (R:MS.Oracle) = { proc play = MS.AggCorr(Native,Initialized(R),A).main }.
+lemma uniform_agg_corr (A <: MS.Adv_AggCorr {-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[MS.AggCorr(Native,UniformRO,A).main() @ &m : res]=0%r.
+proof.
+have -> : Pr[MS.AggCorr(Native,UniformRO,A).main() @ &m : res]=Pr[LazyTrial(AggCorrect(A)).main() @ &m : res].
++ byequiv (: ={glob A} ==> ={res}) => //; proc; inline AggCorrect(A,UniformRO).play Initialized(UniformRO).init.
+  swap{2} 1 1; by sim (: ={glob MS.MSO,glob UniformRO}).
+rewrite (uniform_table (AggCorrect(A)) &m) -(UniformTables.generated_agg_corr A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline AggCorrect(A,UniformTables.RO).play Initialized(UniformTables.RO).init.
+swap{1} 1 1; by sim (: ={glob MS.MSO,glob UniformTables.RO}).
+qed.
+
+module BatchCheck (A:MS.Adv_Batch) (R:MS.Oracle) = { proc play = MS.Batch(Native,Initialized(R),A).main }.
+lemma uniform_batch (A <: MS.Adv_Batch {-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[MS.Batch(Native,UniformRO,A).main() @ &m : res]=0%r.
+proof.
+have -> : Pr[MS.Batch(Native,UniformRO,A).main() @ &m : res]=Pr[LazyTrial(BatchCheck(A)).main() @ &m : res].
++ byequiv (: ={glob A} ==> ={res}) => //; proc; inline BatchCheck(A,UniformRO).play Initialized(UniformRO).init.
+  swap{2} 1 1; by sim (: ={glob MS.MSO,glob UniformRO}).
+rewrite (uniform_table (BatchCheck(A)) &m) -(UniformTables.generated_batch A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline BatchCheck(A,UniformTables.RO).play Initialized(UniformTables.RO).init.
+swap{1} 1 1; by sim (: ={glob MS.MSO,glob UniformTables.RO}).
+qed.
+
+(* In a lazy run the public H1 value is the answer cached at signing. *)
+op cells_ok (t:(in_t,out_t) fmap) = forall x, x \in t => oget t.[x] \in native_dout x.
+lemma cells_init : hoare [UniformRO.init : true ==> cells_ok UniformRO.tab].
+proof. by proc; auto => />; rewrite /cells_ok; smt(mem_empty). qed.
+lemma cells_get k0 :
+ phoare [UniformRO.get : k=k0 /\ cells_ok UniformRO.tab ==>
+   cells_ok UniformRO.tab /\ UniformRO.tab.[k0]=Some res /\ res \in native_dout k0] = 1%r.
+proof.
+proc; if; last by auto => />; rewrite /cells_ok; smt(domE).
+auto => />; rewrite native_dout_ll /cells_ok /=; move=> &m ho _ x hx.
+rewrite get_set_sameE /= hx /=; move=> z; rewrite mem_set get_setE; case: (z=k0) => //=; smt().
+qed.
+lemma second_preserves a q d l0 tr :
+ phoare [UniformRO.get : k=Q2 d l0 tr /\ UniformRO.tab.[q]=Some a /\ (forall z l t, q<>Q2 z l t) ==>
+   UniformRO.tab.[q]=Some a] = 1%r.
+proof.
+proc; if; last by auto.
+by auto => />; smt(native_dout_ll get_setE).
+qed.
+lemma first_member d k m x : x \in native_dout (Q1 d k m) => member d (ofR1 x).
+proof. by rewrite /native_dout /= supp_dmap => -[a [_ ->]] /=; apply base_member. qed.
+lemma uniform_sig_proj p0 s m0 :
+ phoare [Native(UniformRO).sig : arg=(p0,s,m0) /\ cells_ok UniformRO.tab ==>
+   let x=Q1 p0.`1 p0.`2 m0 in
+   projection p0 res=Some (encode p0.`1 (power p0.`1 (ofR1 (oget UniformRO.tab.[x])) s))] = 1%r.
+proof.
+proc; seq 1 : (p=p0 /\ sk=s /\ m=m0 /\
+ UniformRO.tab.[Q1 p0.`1 p0.`2 m0]=Some x /\ member p0.`1 (ofR1 x)) 1%r 1%r 0%r 0%r => //.
++ call (cells_get (Q1 p0.`1 p0.`2 m0)); by auto => />; smt(first_member).
+sp; exlim x => v0.
+wp; ecall (second_preserves v0 (Q1 p0.`1 p0.`2 m0) p.`1 p.`3
+ (m,generator p.`1,h,v,u,power p.`1 h r,base p.`1 r)).
+rnd; auto => />; rewrite /projection.
++ move=> &hr _ hm; apply eq1_mu; first exact F.DZmodP.dunifin_ll.
+  by move=> r _ v t -> /=; rewrite power_member.
++ by move=> *; rewrite F.DZmodP.dunifin_ll.
+hoare; call (_: k=Q1 p0.`1 p0.`2 m0 /\ cells_ok UniformRO.tab ==>
+   cells_ok UniformRO.tab /\ UniformRO.tab.[Q1 p0.`1 p0.`2 m0]=Some res /\ res \in native_dout (Q1 p0.`1 p0.`2 m0)).
++ by conseq (cells_get (Q1 p0.`1 p0.`2 m0)).
+by auto => />; smt(first_member).
+qed.

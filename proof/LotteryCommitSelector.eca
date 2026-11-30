@@ -1,0 +1,188 @@
+(* Compare selectors when the paper's richer declaration prefix determines
+   the formal observation and the conditional valid-opening law factors
+   through that observation. *)
+require import AllCore List Distr DBool DInterval FMap FixMath.
+require LotteryCommitFix.
+clone include LotteryCommitFix.
+
+abstract theory CommitmentSelectors.
+clone include CommitmentFixing.
+
+type observation = fenv * fpre.
+
+(* Run the existing game to its submission. Keep the selector-independent
+   accepted openings and their actual declaration observations. *)
+module Submission (AL : FAlg) (B : Adv_Fix) = {
+  proc main() : (observation * fopen) option = {
+    var pv, l, y, outp;
+    pv <$ commit_setup;
+    FRun(AL,B).start(pv);
+    FRun(AL,B).loop();
+    outp <- None;
+    if (!Fix.fl) {
+      (l,y) <- done_of FRun.s;
+      if (1 <= l <= Fix.k /\ lot_commit Fix.pvc y.`1 y.`2 = Fix.decl.[l]) {
+        outp <- Some (((omega FO.h, Fix.pvc), oget Fix.pre.[l]), y);
+      }
+    }
+    return outp;
+  }
+}.
+
+op mismatch (e : fenv -> fpre -> fopen option) (r : observation * fopen) =
+  Some r.`2 <> e r.`1.`1 r.`1.`2.
+
+lemma fix_submission (AL <: FAlg {-FO,-Fix,-FRun})
+                     (B <: Adv_Fix {-FO,-Fix,-FRun,-AL}) sel &m :
+  Pr[Fix(AL,B).main(sel) @ &m : res] =
+  Pr[Submission(AL,B).main() @ &m : res <> None /\ mismatch sel (oget res)].
+proof.
+byequiv (: ={glob AL,glob B} /\ e{1}=sel ==>
+  res{1} = (res{2} <> None /\ mismatch sel (oget res{2}))) => //.
+proc; inline FRun(AL,B).start FRun(AL,B).loop.
+inline FO.init; swap{2} 3 -2.
+seq 10 12 : (={glob AL,glob B,glob Fix,FO.h} /\ e{1}=sel /\ s{1}=FRun.s{2} /\ r{1}=FRun.r{2}).
++ seq 9 11 : (#post).
+  - wp; call (: ={FO.h,glob AL}); 1..10: by sim.
+    by auto.
+  if; 1,3: by auto.
+  call (_ : ={arg,glob AL,glob B,glob Fix,FO.h} ==> ={res,glob AL,glob B,glob Fix,FO.h}); first by sim.
+  by auto.
+wp; while (={glob AL,glob B,glob Fix,FO.h} /\ e{1}=sel /\ s{1}=FRun.s{2} /\ r{1}=FRun.r{2}).
++ seq 1 1 : (={glob AL,glob B,glob Fix,FO.h} /\ e{1}=sel /\ s{1}=FRun.s{2} /\ r{1}=FRun.r{2}); last first.
+  - if; 1,3: by auto.
+    call (_ : ={arg,glob AL,glob B,glob Fix,FO.h} ==> ={res,glob AL,glob B,glob Fix,FO.h}); first by sim.
+    by auto.
+  call (: ={FO.h,glob AL}); 1..10: by sim.
+  by auto.
+by auto => />; smt().
+qed.
+
+(* Choose one opening for each formal observation before the experiment.
+   The comparison allows an abstaining or unbounded transcript selector. *)
+op modal (d : fopen distr) =
+  choiceb (fun z => forall y, mu1 d y <= mu1 d z) witness.
+
+lemma modal_minimizes (d : fopen distr) (z : fopen option) :
+  mu d (fun y => Some y <> Some (modal d)) <= mu d (fun y => Some y <> z).
+proof.
+have hid : injective (fun y : fopen => y) by move=> x y.
+have hm0 := pw_argmax d (fun y : fopen => y) (fun _ : fopen => true) hid.
+have hex : exists m, forall y, mu1 d y <= mu1 d m by move: hm0; rewrite /pw.
+have hm := choicebP (fun z => forall y, mu1 d y <= mu1 d z) witness hex.
+case: z => [| z]; first by apply mu_le.
+have hcomp : forall (x : fopen),
+  mu d (fun y => Some y <> Some x) = weight d - mu1 d x.
++ move=> x; rewrite -mu_not; apply mu_eq => y; rewrite /predC /pred1 /=; smt().
+rewrite !hcomp /modal; smt().
+qed.
+
+(* The prefix distribution and opening kernel describe the valid submissions
+   of one reduction, independently of the selector. They may be
+   subdistributions, so failures need not be assigned a dummy opening. *)
+lemma fix_selector_transfer ['prefix]
+  (AL <: FAlg {-FO,-Fix,-FRun}) (B <: Adv_Fix {-FO,-Fix,-FRun,-AL})
+  (prefixes : 'prefix distr) (view : 'prefix -> observation)
+  (opening : observation -> fopen distr) &m :
+  (forall (P : observation * fopen -> bool),
+    Pr[Submission(AL,B).main() @ &m : res <> None /\ P (oget res)] =
+    mu (dlet prefixes (fun p => dmap (opening (view p))
+                                     (fun y => (view p,y)))) P) =>
+  exists (e : fenv -> fpre -> fopen option), forall (paper : 'prefix -> fopen option),
+    Pr[Fix(AL,B).main(e) @ &m : res] <=
+    mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (p,y))))
+       (fun (r : 'prefix * fopen) => Some r.`2 <> paper r.`1).
+proof.
+move=> law; pose e := fun (env : fenv) (pre : fpre) => Some (modal (opening (env,pre))).
+exists e => paper; rewrite (fix_submission AL B e &m) (law (mismatch e)).
+apply mu_dlet_le => p _; rewrite !dmapE /(\o) /mismatch /e /=.
+have hp := modal_minimizes (opening (view p)) (paper p).
+by move: hp; case: (view p).
+qed.
+
+(* The paper experiment at a fixed security parameter. A deterministic
+   machine's next request depends on pp and its complete public history.
+   The setup tape represents its private random choices, independently
+   sampled from the adversary's Coin and Sample calls. *)
+type paper_event = [
+  | CoinReply of bool | SampleReply of int & int
+  | OracleReply of oin & oout | Declared of digest
+].
+type paper_step = [
+  | Coin | Sample of int | Query of oin | Declare of digest
+  | Submit of int & fopen
+].
+type paper_prefix = ((oin -> oout) * int list) * (vc_pp * int * digest * paper_event list).
+type paper_setup = {
+  setup_coins : int list distr;
+  setup_pp : (oin -> oout) -> int list -> vc_pp
+}.
+type paper_machine = vc_pp -> paper_event list -> paper_step.
+
+module PaperSubmission = {
+  proc main(cs : paper_setup, machine : paper_machine) : (paper_prefix * fopen) option = {
+    var om, seed, pp, tr, k, saved, running, step, bit, v, outp;
+    om <$ dO;
+    seed <$ cs.`setup_coins;
+    pp <- cs.`setup_pp om seed;
+    tr <- []; k <- 0; saved <- empty;
+    running <- true; outp <- None;
+    while (running) {
+      step <- machine pp tr;
+      match step with
+      | Coin => {
+          bit <$ {0,1};
+          tr <- tr ++ [CoinReply bit];
+        }
+      | Sample m => {
+          if (0 < m) {
+            v <$ [0 .. m-1];
+            tr <- tr ++ [SampleReply m v];
+          } else { running <- false; }
+        }
+      | Query x => { tr <- tr ++ [OracleReply x (om x)]; }
+      | Declare c => {
+          k <- k + 1;
+          saved.[k] <- (c,tr);
+          tr <- tr ++ [Declared c];
+        }
+      | Submit l y => {
+          running <- false;
+          if (l \in saved) {
+            if (lot_commit pp y.`1 y.`2 = Some (oget saved.[l]).`1) {
+              outp <- Some (((om,seed),(pp,l,(oget saved.[l]).`1,(oget saved.[l]).`2)),y);
+            }
+          }
+        }
+      end;
+    }
+    return outp;
+  }
+}.
+
+(* Both hypotheses concern the selector-independent joint law of a valid
+   submission. The second says that the additional prefix information does
+   not change the opening law once [view p] is known. *)
+lemma paper_fix_selector_transfer
+  (AL <: FAlg {-FO,-Fix,-FRun}) (B <: Adv_Fix {-FO,-Fix,-FRun,-AL})
+  (cs : paper_setup) (machine : paper_machine) (prefixes : paper_prefix distr)
+  (view : paper_prefix -> observation) (opening : observation -> fopen distr) &m :
+  (forall (P : observation * fopen -> bool),
+    Pr[Submission(AL,B).main() @ &m : res <> None /\ P (oget res)] =
+    mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (view p,y)))) P) =>
+  (forall (P : paper_prefix * fopen -> bool),
+    Pr[PaperSubmission.main(cs,machine) @ &m : res <> None /\ P (oget res)] =
+    mu (dlet prefixes (fun p => dmap (opening (view p)) (fun y => (p,y)))) P) =>
+  exists (e : fenv -> fpre -> fopen option), forall (paper : paper_prefix -> fopen option),
+    Pr[Fix(AL,B).main(e) @ &m : res] <=
+    Pr[PaperSubmission.main(cs,machine) @ &m :
+       res <> None /\ Some (oget res).`2 <> paper (oget res).`1].
+proof.
+move=> formal_law paper_law.
+have [e h] := fix_selector_transfer AL B prefixes view opening &m formal_law.
+exists e => paper.
+rewrite (paper_law (fun (r : paper_prefix * fopen) => Some r.`2 <> paper r.`1)).
+exact (h paper).
+qed.
+
+end CommitmentSelectors.

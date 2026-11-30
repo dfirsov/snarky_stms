@@ -1,0 +1,522 @@
+(* Enforce all three bounds before forwarding requests to an arbitrary
+   oracle. Relate this wrapper to the measured, generated-group paper run. *)
+require import AllCore List FMap FSet Distr Dexcepted.
+require SchnorrNativeReduction.
+clone include SchnorrNativeReduction.
+import F.
+lemma native_nz_ll : is_lossless dZqs.
+proof.
+apply dexcepted_ll; first exact F.DZmodP.dunifin_ll.
+rewrite /dt F.DZmodP.dunifin1E F.DZmodP.cardE; smt(F.ge2_p).
+qed.
+lemma native_dout_ll k : is_lossless (native_dout k).
+proof. by case: k=> [g h m|g h t] /=; apply dmap_ll; [exact native_nz_ll | exact F.DZmodP.dunifin_ll]. qed.
+lemma uniform_query_ll : islossless UniformRO.get.
+proof. proc; if; islossless; smt(native_dout_ll). qed.
+lemma uniform_ver_ll : islossless Native(UniformRO).ver.
+proof. proc; inline *; islossless; smt(native_dout_ll). qed.
+module MeterKeys (Go : MS.GOracles) : MS.GOracles = {
+  var ng   : int
+  var ns   : int
+  var seen : int fset
+
+  proc gen(i : int) : elem = {
+    var r;
+
+    if (! (i \in seen)) {
+      ng   <- ng + 1;
+      seen <- seen `|` fset1 i;
+    }
+    r <@ Go.gen(i);
+    return r;
+  }
+
+  proc corrupt(i : int) : scalar option = {
+    var r;
+
+    seen <- seen `|` fset1 i;
+    r <@ Go.corrupt(i);
+    return r;
+  }
+
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+
+    ns <- ns + 1;
+    r <@ Go.sign(i, m);
+    return r;
+  }
+}.
+abstract theory Budget.
+type answer.
+op maxgen, maxsign : int.
+
+module type Runner (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer
+}.
+
+module Limit = {
+  var c,ng,ns : int
+  var seen : int fset
+}.
+module LimitR (R : MS.Oracle) = {
+  proc get(x : in_t) : out_t = {
+    var r;
+    r <- witness;
+    if (!chal x \/ Limit.c<qchal) {
+      if (chal x) { Limit.c <- Limit.c+1; }
+      r <@ R.get(x);
+    }
+    return r;
+  }
+}.
+module LimitO (O : MS.GOracles) = {
+  proc gen(i : int) : elem = {
+    var r;
+    r <- witness;
+    if (i \in Limit.seen \/ Limit.ng<maxgen) {
+      if (i \notin Limit.seen) {
+        Limit.ng <- Limit.ng+1; Limit.seen <- Limit.seen `|` fset1 i;
+      }
+      r <@ O.gen(i);
+    }
+    return r;
+  }
+  proc corrupt(i : int) : scalar option = {
+    var r; Limit.seen <- Limit.seen `|` fset1 i; r <@ O.corrupt(i); return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (Limit.ns<maxsign) { Limit.ns <- Limit.ns+1; r <@ O.sign(i,m); }
+    return r;
+  }
+}.
+module Capped (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Limit.c <- 0; Limit.ng <- 0; Limit.ns <- 0; Limit.seen <- fset0;
+    r <@ A(LimitR(R),LimitO(O)).run(p);
+    return r;
+  }
+}.
+module Logged (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Count.c <- 0; MeterKeys.ng <- 0; MeterKeys.ns <- 0; MeterKeys.seen <- fset0;
+    r <@ A(Count(R),MeterKeys(O)).run(p);
+    return r;
+  }
+}.
+module Session (A : Runner) = {
+  proc main() : answer = {
+    var r;
+    UniformRO.init(); MS.MSO(Native,UniformRO).init();
+    r <@ A(UniformRO,MS.MSO(Native,UniformRO)).run(MS.MSO.pp);
+    return r;
+  }
+}.
+pred within c ng ns = c<=qchal /\ ng<=maxgen /\ ns<=maxsign.
+
+section Normalize.
+declare module A <: Runner {-Limit,-Count,-MeterKeys,-UniformRO,-MS.MSO}.
+
+lemma capped_ll :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Capped(A)}) (O <: MS.GOracles {-Capped(A)}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Capped(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (LimitR(R)) (LimitO(O))).
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
+by auto.
+qed.
+
+lemma session_log :
+ equiv [Session(A).main ~ Session(Logged(A)).main :
+ ={glob A} ==> ={res,glob UniformRO,glob MS.MSO}].
+proof.
+proc; inline Logged(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+wp; call (: ={glob UniformRO,glob MS.MSO}).
++ proc*; inline MeterKeys(MS.MSO(Native,UniformRO)).gen; wp; call (: ={glob UniformRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline MeterKeys(MS.MSO(Native,UniformRO)).corrupt; wp; call (: ={glob UniformRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline MeterKeys(MS.MSO(Native,UniformRO)).sign; wp; call (: ={glob UniformRO,glob MS.MSO});
+  first by sim. by auto => /> /#.
++ proc*; inline Count(UniformRO).get; wp; call (: ={glob UniformRO}); first by sim. by auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+local lemma honest_gen_ll : islossless MS.MSO(Native,UniformRO).gen.
+proof. proc; inline *; islossless; smt(native_nz_ll). qed.
+local lemma honest_corrupt_ll : islossless MS.MSO(Native,UniformRO).corrupt.
+proof. by proc; auto. qed.
+local lemma honest_sign_ll : islossless MS.MSO(Native,UniformRO).sign.
+proof. proc; inline *; islossless; smt(native_dout_ll F.DZmodP.dunifin_ll). qed.
+
+lemma session_upto :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=maxgen => 0<=maxsign =>
+ equiv [Session(Capped(A)).main ~ Session(Logged(A)).main : ={glob A} ==>
+   within Count.c{2} MeterKeys.ng{2} MeterKeys.ns{2} => ={res,glob UniformRO,glob MS.MSO}].
+proof.
+move=> ha hq hg hs; proc; inline Capped(A,UniformRO,MS.MSO(Native,UniformRO)).run Logged(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+wp; call (_ : !within Count.c MeterKeys.ng MeterKeys.ns,
+  ={glob UniformRO,glob MS.MSO} /\ Limit.c{1}=Count.c{2} /\ Limit.ng{1}=MeterKeys.ng{2} /\
+  Limit.ns{1}=MeterKeys.ns{2} /\ Limit.seen{1}=MeterKeys.seen{2},
+  !within Count.c{2} MeterKeys.ng{2} MeterKeys.ns{2}).
++ by move=> R O hgen hcor hsign hget; exact (ha R O hget hgen hcor hsign).
++ proc; sp; if{1}.
+  - wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} honest_gen_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call honest_gen_ll; by auto => /> /#.
++ move=> &1; proc; wp; call honest_gen_ll; by auto => />; rewrite /within; smt().
++ proc; wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; wp; call honest_corrupt_ll; by auto.
++ move=> &1; proc; wp; call honest_corrupt_ll; by auto => />; rewrite /within; smt().
++ proc; sp; if{1}.
+  - wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} honest_sign_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call honest_sign_ll; by auto => /> /#.
++ move=> &1; proc; wp; call honest_sign_ll; by auto => />; rewrite /within; smt().
++ proc; sp; if{1}.
+  - wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    by auto => />; rewrite /within; smt().
+  wp; call{2} uniform_query_ll; by auto => />; rewrite /within; smt().
++ move=> &2 hbad; proc; sp; if; last by auto.
+  wp; call uniform_query_ll; by auto => /> /#.
++ move=> &1; proc; wp; call uniform_query_ll; by auto => />; rewrite /within; smt().
+by inline *; auto => />; rewrite /within; smt().
+qed.
+
+lemma session_normalized :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=maxgen => 0<=maxsign =>
+ hoare [Session(Logged(A)).main : true ==> within Count.c MeterKeys.ng MeterKeys.ns] =>
+ equiv [Session(A).main ~ Session(Capped(A)).main :
+ ={glob A} ==> ={res,glob UniformRO,glob MS.MSO}].
+proof.
+move=> ha hq hg hs hb.
+transitivity Session(Logged(A)).main
+ (={glob A} ==> ={res,glob UniformRO,glob MS.MSO})
+ (={glob A} ==> ={res,glob UniformRO,glob MS.MSO}) => //.
++ by move=> &1 &2 /= h; exists (glob A){1}.
++ exact session_log.
+symmetry; by conseq (session_upto ha hq hg hs) _ hb => /> /#.
+qed.
+end section Normalize.
+(* Counts stop at the first failed check. The failing signing request itself
+   consumes one signing call, as in the paper. *)
+module MeterPaperO = {
+  proc gen(i : int) : elem = {
+    var r; r <- witness;
+    if (!Abort.failed) { r <@ MeterKeys(PaperO(Native,UniformRO)).gen(i); }
+    return r;
+  }
+  proc corrupt(i : int) : scalar option = {
+    var r; r <- None;
+    if (!Abort.failed) { r <@ MeterKeys(PaperO(Native,UniformRO)).corrupt(i); }
+    return r;
+  }
+  proc sign(i : int,m : msg) : sig option = {
+    var r; r <- None;
+    if (!Abort.failed) { r <@ MeterKeys(PaperO(Native,UniformRO)).sign(i,m); }
+    return r;
+  }
+}.
+module PaperSession (A : Runner) = {
+  proc main() : answer = {
+    var r;
+    UniformRO.init(); MS.MSO(Native,UniformRO).init();
+    Abort.failed <- false;
+    Count.c <- 0; MeterKeys.ng <- 0; MeterKeys.ns <- 0; MeterKeys.seen <- fset0;
+    r <@ A(PaperRO(Count(UniformRO)),MeterPaperO).run(MS.MSO.pp);
+    return r;
+  }
+}.
+module Stopped (A : Runner) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : answer = {
+    var r;
+    Stop.failed <- false;
+    r <@ A(StopRO(R),StopO(O)).run(p);
+    return r;
+  }
+}.
+section PaperBudget.
+declare module A <: Runner {-MS.MSO,-UniformRO,-Stop,-Abort,-Count,-MeterKeys,-Limit}.
+
+lemma stopped_ll :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Stopped(A)}) (O <: MS.GOracles {-Stopped(A)}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Stopped(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (StopRO(R)) (StopO(O)));
+ try by proc; islossless.
+by auto.
+qed.
+
+lemma paper_counts :
+ equiv [Session(Logged(Stopped(A))).main ~ PaperSession(A).main :
+ ={glob A} ==> ={res,Count.c,glob MeterKeys}].
+proof.
+proc; inline Logged(Stopped(A),UniformRO,MS.MSO(Native,UniformRO)).run
+ Stopped(A,Count(UniformRO),MeterKeys(MS.MSO(Native,UniformRO))).run.
+wp; call (: ={glob UniformRO,glob MS.MSO,Count.c,glob MeterKeys} /\ Stop.failed{1}=Abort.failed{2}).
++ proc; sp; if => //; inline MeterKeys(MS.MSO(Native,UniformRO)).gen MeterKeys(PaperO(Native,UniformRO)).gen PaperO(Native,UniformRO).gen.
+  wp; sp; rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  by auto => /> /#.
++ proc; sp; if => //; inline MeterKeys(MS.MSO(Native,UniformRO)).corrupt MeterKeys(PaperO(Native,UniformRO)).corrupt PaperO(Native,UniformRO).corrupt.
+  sp; rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  by auto => /> /#.
++ proc; sp; if => //; inline MeterKeys(MS.MSO(Native,UniformRO)).sign MeterKeys(PaperO(Native,UniformRO)).sign PaperO(Native,UniformRO).sign.
+  sp; rcondt{2} 1; first by auto => /> /#.
+  if{2}.
+  - inline MS.MSO(Native,UniformRO).sign; sp; if => //; last by auto => /> /#.
+    wp; call (: ={glob UniformRO}); first by sim.
+    by auto => /> /#.
+  inline MS.MSO(Native,UniformRO).sign; sp; rcondf{1} 1; first by auto => /> /#.
+  by auto => /> /#.
++ proc; sp; if => //; call (: ={Count.c,glob UniformRO}); first by sim.
+  by auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+lemma paper_budget :
+ hoare [PaperSession(A).main : true ==> within Count.c MeterKeys.ng MeterKeys.ns] =>
+ hoare [Session(Logged(Stopped(A))).main : true ==> within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> hb; bypr => &m _.
+have -> : Pr[Session(Logged(Stopped(A))).main() @ &m : !within Count.c MeterKeys.ng MeterKeys.ns] =
+ Pr[PaperSession(A).main() @ &m : !within Count.c MeterKeys.ng MeterKeys.ns] by byequiv paper_counts.
+by byphoare (: true ==> !within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
+qed.
+end section PaperBudget.
+end Budget.
+
+lemma real_akey_ll : islossless Native(UniformRO).akey.
+proof. by proc; auto. qed.
+lemma real_aver_ll : islossless Native(UniformRO).aver.
+proof.
+proc; sp; if; last by auto.
+wp; while (0<=i<=size avk) (size avk-i).
++ move=> z; wp; call uniform_ver_ll; auto => /> /#.
+by auto => /> /#.
+qed.
+lemma real_sig_ll : islossless Native(UniformRO).sig.
+proof. proc; inline *; islossless; smt(native_dout_ll F.DZmodP.dunifin_ll). qed.
+
+clone Budget as IndvUFBudget with type answer <- int * msg * sig,
+ op maxgen <- qgen, op maxsign <- qsign.
+
+module IndvUFScore (A : MS.Adv_HMS) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ IndvUFBudget.Session(A).main();
+    b <@ IndvUFFinish(Native,UniformRO).run(r);
+    return b;
+  }
+}.
+lemma score_indvuf (D <: MS.Adv_HMS {-UniformRO,-MS.MSO}) &m :
+ Pr[MS.IndvUF(Native,UniformRO,D).main() @ &m : res] =
+ Pr[IndvUFScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.IndvUF(Native,UniformRO,D).main() @ &m : res] =
+ Pr[IndvUFContinue(Native,UniformRO,D).main() @ &m : res]
+ by byequiv (indvuf_split UniformRO Native D).
+byequiv => //; proc; inline IndvUFBudget.Session(D).main.
+by sim (: ={glob UniformRO,glob MS.MSO,glob D}).
+qed.
+section RealIndvUF.
+declare module A <: MS.Adv_HMS {-UniformRO,-MS.MSO,-Stop,-Abort,-Count,-MeterKeys,-IndvUFBudget.Limit}.
+lemma paper_native_indv_uf_normalized &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res]
+ <= Pr[MS.IndvUF(Native,UniformRO,IndvUFBudget.Capped(IndvUFBudget.Stopped(A))).main() @ &m : res].
+proof.
+move=> hq hs hg ha hb.
+have hal := IndvUFBudget.stopped_ll A ha.
+have hm := IndvUFBudget.session_normalized (IndvUFBudget.Stopped(A)) hal hq _ hs (IndvUFBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_indvuf UniformRO Native A &m uniform_ver_ll.
+have h1 : Pr[MS.IndvUF(Native,UniformRO,IndvUFAdapter(A)).main() @ &m : res] =
+ Pr[MS.IndvUF(Native,UniformRO,IndvUFBudget.Capped(IndvUFBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_indvuf (IndvUFAdapter(A)) &m) (score_indvuf (IndvUFBudget.Capped(IndvUFBudget.Stopped(A))) &m).
+  have -> : Pr[IndvUFScore(IndvUFAdapter(A)).main() @ &m : res] =
+     Pr[IndvUFScore(IndvUFBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    inline IndvUFBudget.Session(IndvUFAdapter(A)).main IndvUFBudget.Session(IndvUFBudget.Stopped(A)).main
+      IndvUFAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run IndvUFBudget.Stopped(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+    wp; call (: ={glob UniformRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+smt().
+qed.
+end section RealIndvUF.
+clone Budget as AggUFBudget with type answer <- msg * elem list * sig list,
+ op maxgen <- qgen, op maxsign <- qsign.
+
+module AggUFScore (A : MS.Adv_AggUF) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ AggUFBudget.Session(A).main();
+    b <@ AggUFFinish(Native,UniformRO).run(r);
+    return b;
+  }
+}.
+lemma score_agguf (D <: MS.Adv_AggUF {-UniformRO,-MS.MSO}) &m :
+ Pr[MS.AggUF(Native,UniformRO,D).main() @ &m : res] =
+ Pr[AggUFScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.AggUF(Native,UniformRO,D).main() @ &m : res] =
+ Pr[AggUFContinue(Native,UniformRO,D).main() @ &m : res]
+ by byequiv (agguf_split UniformRO Native D).
+byequiv => //; proc; inline AggUFBudget.Session(D).main.
+by sim (: ={glob UniformRO,glob MS.MSO,glob D}).
+qed.
+section RealAggUF.
+declare module A <: MS.Adv_AggUF {-UniformRO,-MS.MSO,-Stop,-Abort,-Count,-MeterKeys,-AggUFBudget.Limit}.
+lemma paper_native_agg_uf_normalized &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res]
+ <= Pr[MS.AggUF(Native,UniformRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res].
+proof.
+move=> hq hs hg ha hb.
+have hal := AggUFBudget.stopped_ll A ha.
+have hm := AggUFBudget.session_normalized (AggUFBudget.Stopped(A)) hal hq _ hs (AggUFBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_agguf UniformRO Native A &m real_akey_ll real_aver_ll.
+have h1 : Pr[MS.AggUF(Native,UniformRO,AggUFAdapter(A)).main() @ &m : res] =
+ Pr[MS.AggUF(Native,UniformRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_agguf (AggUFAdapter(A)) &m) (score_agguf (AggUFBudget.Capped(AggUFBudget.Stopped(A))) &m).
+  have -> : Pr[AggUFScore(AggUFAdapter(A)).main() @ &m : res] =
+     Pr[AggUFScore(AggUFBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    inline AggUFBudget.Session(AggUFAdapter(A)).main AggUFBudget.Session(AggUFBudget.Stopped(A)).main
+      AggUFAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run AggUFBudget.Stopped(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+    wp; call (: ={glob UniformRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+smt().
+qed.
+end section RealAggUF.
+clone Budget as ProjPredBudget with type answer <- int * msg * sproj,
+ op maxgen <- qgen_pred, op maxsign <- qsign_pred.
+
+module ProjPredScore (A : MS.Adv_HMP) = {
+  proc main() : bool = {
+    var r,b;
+    r <@ ProjPredBudget.Session(A).main();
+    b <@ ProjPredFinish(Native,UniformRO).run(r);
+    return b;
+  }
+}.
+lemma score_projpred (D <: MS.Adv_HMP {-UniformRO,-MS.MSO}) &m :
+ Pr[MS.ProjPred(Native,UniformRO,D).main() @ &m : res] =
+ Pr[ProjPredScore(D).main() @ &m : res].
+proof.
+have -> : Pr[MS.ProjPred(Native,UniformRO,D).main() @ &m : res] =
+ Pr[ProjPredContinue(Native,UniformRO,D).main() @ &m : res]
+ by byequiv (projpred_split UniformRO Native D).
+byequiv => //; proc; inline ProjPredBudget.Session(D).main.
+by sim (: ={glob UniformRO,glob MS.MSO,glob D}).
+qed.
+section RealProjPred.
+declare module A <: MS.Adv_HMP {-UniformRO,-MS.MSO,-Stop,-Abort,-Count,-MeterKeys,-ProjPredBudget.Limit}.
+lemma paper_native_proj_pred_normalized &m :
+ 0<=qchal => 0<=qsign_pred => 1<=qgen_pred =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ hoare [ProjPredBudget.PaperSession(A).main : true ==> ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperProjPred(Native,UniformRO,A).main() @ &m : res]
+ <= Pr[MS.ProjPred(Native,UniformRO,ProjPredBudget.Capped(ProjPredBudget.Stopped(A))).main() @ &m : res].
+proof.
+move=> hq hs hg ha hb.
+have hal := ProjPredBudget.stopped_ll A ha.
+have hm := ProjPredBudget.session_normalized (ProjPredBudget.Stopped(A)) hal hq _ hs (ProjPredBudget.paper_budget A hb);
+ first by smt().
+have h0 := paper_projpred UniformRO Native A &m real_sig_ll.
+have h1 : Pr[MS.ProjPred(Native,UniformRO,ProjPredAdapter(A)).main() @ &m : res] =
+ Pr[MS.ProjPred(Native,UniformRO,ProjPredBudget.Capped(ProjPredBudget.Stopped(A))).main() @ &m : res].
++ rewrite (score_projpred (ProjPredAdapter(A)) &m) (score_projpred (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) &m).
+  have -> : Pr[ProjPredScore(ProjPredAdapter(A)).main() @ &m : res] =
+     Pr[ProjPredScore(ProjPredBudget.Stopped(A)).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    inline ProjPredBudget.Session(ProjPredAdapter(A)).main ProjPredBudget.Session(ProjPredBudget.Stopped(A)).main
+      ProjPredAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run ProjPredBudget.Stopped(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+    wp; call (: ={glob UniformRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  call hm; by auto => /> /#.
+smt().
+qed.
+end section RealProjPred.
+
+module ContinuingUF (A:MS.Adv_HMS) = {
+ proc main(group:desc) = { var b; Given.d <- group; b <@ MS.IndvUF(Prepared,UniformRO,A).main(); return b; }
+}.
+module ContinuingPred (A:MS.Adv_HMP) = {
+ proc main(group:desc) = { var b; Given.d <- group; b <@ MS.ProjPred(Prepared,UniformRO,A).main(); return b; }
+}.
+module ContinuingAgg (A:MS.Adv_AggUF) = {
+ proc main(group:desc) = { var b; Given.d <- group; b <@ MS.AggUF(Prepared,UniformRO,A).main(); return b; }
+}.
+lemma condition_ContinuingUF (A <: MS.Adv_HMS {-Given,-UniformRO,-MS.MSO}) &m :
+ Pr[MS.IndvUF(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[ContinuingUF(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (ContinuingUF(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline ContinuingUF(A).main MS.IndvUF(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 9 -8.
+seq 12 14 : (={glob A,glob MS.MSO,glob UniformRO} /\ b{1}=b1{2}).
++ by auto => />.
+by sim (: ={glob MS.MSO,glob UniformRO}).
+qed.
+lemma condition_ContinuingPred (A <: MS.Adv_HMP {-Given,-UniformRO,-MS.MSO}) &m :
+ Pr[MS.ProjPred(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[ContinuingPred(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (ContinuingPred(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline ContinuingPred(A).main MS.ProjPred(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 9 -8.
+seq 12 14 : (={glob A,glob MS.MSO,glob UniformRO} /\ b{1}=b1{2}).
++ by auto => />.
+by sim (: ={glob MS.MSO,glob UniformRO}).
+qed.
+lemma condition_ContinuingAgg (A <: MS.Adv_AggUF {-Given,-UniformRO,-MS.MSO}) &m :
+ Pr[MS.AggUF(Native,UniformRO,A).main() @ &m : res] =
+ E grpgen (fun d => Pr[ContinuingAgg(A).main(d) @ &m : res]).
+proof.
+rewrite -(condition (ContinuingAgg(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //.
+proc; inline ContinuingAgg(A).main MS.AggUF(Prepared,UniformRO,A).main.
+inline UniformRO.init MS.MSO(Native,UniformRO).init MS.MSO(Prepared,UniformRO).init Native(UniformRO).setup Prepared(UniformRO).setup.
+swap{1} 9 -8.
+seq 12 14 : (={glob A,glob MS.MSO,glob UniformRO} /\ b{1}=b1{2}).
++ by auto => />.
+by sim (: ={glob MS.MSO,glob UniformRO}).
+qed.

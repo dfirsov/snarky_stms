@@ -1,0 +1,304 @@
+(* Schnorr with public, sampled group descriptions. Group elements may have
+   different representations and domains for different descriptions. All
+   executable group operations below take the selected description. *)
+require import AllCore List FMap FSet Distr Dexcepted.
+require ZModP MSPaperTargets.
+
+clone ZModP.ZModField as F.
+import F.
+type scalar = F.zmod.
+op dt : scalar distr = F.DZmodP.dunifin.
+op dZqs = dt \ pred1 zero.
+
+type desc, elem, msg, hk, sproj.
+op [lossless] grpgen : desc distr.
+op generator : desc -> elem.
+op member : desc -> elem -> bool.
+op power : desc -> elem -> scalar -> elem.
+op product : desc -> elem -> elem -> elem.
+op inverse : desc -> elem -> elem.
+op base d a = power d (generator d) a.
+op identity d = base d zero.
+
+(* Cyclic prime-order group syntax at the common scalar field F. These
+   are representation laws. No inverse map from elements to scalars is
+   available to the scheme or the adversary. *)
+axiom base_one d : base d one=generator d.
+axiom base_inj d : injective (base d).
+axiom memberE d x : member d x <=> exists k, x=base d k.
+axiom powerE d k a : power d (base d k) a=base d (k*a).
+axiom productE d a b : product d (base d a) (base d b)=base d (a+b).
+axiom inverseE d a : inverse d (base d a)=base d (-a).
+op good d x = member d x /\ x<>identity d.
+op encode : desc -> elem -> sproj.
+op msp_dom : msg -> bool.
+op [lossless] dhk1 (d : desc) : hk distr.
+op [lossless] dhk2 (d : desc) : hk distr.
+
+type trans = msg * elem * elem * elem * elem * elem * elem.
+type in_t = [ Q1 of desc & hk & msg | Q2 of desc & hk & trans ].
+type out_t = [ R1 of elem | R2 of scalar ].
+op ofR1 (r : out_t) = with r=R1 x => x with r=R2 _ => witness.
+op ofR2 (r : out_t) = with r=R2 c => c with r=R1 _ => witness.
+type sig = elem * scalar * scalar.
+type pp = desc * hk * hk.
+
+op projection (p:pp) (s:sig) = if member p.`1 s.`1 then Some (encode p.`1 s.`1) else None.
+
+clone include MSPaperTargets with
+ type MS.pp <- pp, type MS.sk <- scalar, type MS.pk <- elem,
+ type MS.msg <- msg, type MS.sig <- sig, type MS.apk <- elem list,
+ type MS.asig <- sig list, type MS.proj <- sproj, type MS.in_t <- in_t, type MS.out_t <- out_t,
+ op MS.msp <- fun (_:pp) m => msp_dom m,
+ op MS.proj <- projection.
+
+(* A fixed hash table for each public description. Sampling a group
+   element by its uniform exponent does not disclose that exponent. The
+   perfect parts hold for every table, including arbitrary correlations. *)
+type tables = (desc -> hk -> msg -> scalar) * (desc -> hk -> trans -> scalar).
+op [lossless] dtables : tables distr.
+op answer (f : tables) (x : in_t) =
+ with x=Q1 d k m => R1 (base d (f.`1 d k m))
+ with x=Q2 d k tr => R2 (f.`2 d k tr).
+
+
+op transcript d (m:msg) h v u c s : trans =
+ (m,generator d,h,v,u,product d (power d h s) (inverse d (power d u c)),
+                      product d (power d (generator d) s) (inverse d (power d v c))).
+
+module Native (R : MS.Oracle) = {
+ proc setup() : pp = {
+  var d,k,l; d <$ grpgen; k <$ dhk1 d; l <$ dhk2 d; return (d,k,l);
+ }
+ proc gen(p : pp) = {
+  var sk; sk <$ dZqs; return (sk,base p.`1 sk);
+ }
+ proc check(p : pp,v : elem) = { return good p.`1 v; }
+ proc sig(p : pp,sk : scalar,m : msg) : sig = {
+  var x,h,u,v,r,c;
+  x <@ R.get(Q1 p.`1 p.`2 m); h <- ofR1 x;
+  v <- base p.`1 sk; u <- power p.`1 h sk; r <$ dt;
+  x <@ R.get(Q2 p.`1 p.`3 (m,generator p.`1,h,v,u,power p.`1 h r,base p.`1 r));
+  c <- ofR2 x; return (u,c,r+c*sk);
+ }
+ proc ver(p : pp,v : elem,m : msg,s : sig) : bool = {
+  var x,h,b; b <- false;
+  if (good p.`1 v /\ member p.`1 s.`1) {
+    x <@ R.get(Q1 p.`1 p.`2 m); h <- ofR1 x;
+    x <@ R.get(Q2 p.`1 p.`3 (transcript p.`1 m h v s.`1 s.`2 s.`3));
+    b <- s.`2=ofR2 x;
+  }
+  return b;
+ }
+ proc akey(p : pp,vs : elem list) : elem list option = {
+  return if 1<=size vs /\ all (good p.`1) vs then Some vs else None;
+ }
+ proc asig(p : pp,l : (elem * sig) list) : sig list option = {
+  return if 1<=size l /\ all (fun (x:elem * sig) => good p.`1 x.`1) l
+         then Some (unzip2 l) else None;
+ }
+  proc aver(pp : pp, avk : elem list, m : msg, t : sig list) : bool = {
+    var b, bi, i;
+
+    b <- false;
+    if (size avk = size t /\ 1 <= size avk) {
+      b <- true;
+      i <- 0;
+      while (i < size avk) {
+        bi <@ ver(pp, nth witness avk i, m, nth witness t i);
+        b  <- b /\ bi;
+        i  <- i + 1;
+      }
+    }
+    return b;
+  }
+}.
+
+lemma base_member d k : member d (base d k).
+proof. by apply/memberE; exists k. qed.
+lemma base_good d k : k<>zero => good d (base d k).
+proof. rewrite /good /identity base_member /=; smt(base_inj). qed.
+lemma cancel d x r c sk : member d x =>
+ product d (power d x (r+c*sk)) (inverse d (power d (power d x sk) c))=power d x r.
+proof.
+move/memberE => [k ->]; rewrite !powerE inverseE productE.
+congr; ring.
+qed.
+lemma honest_transcript d m h sk r c : member d h =>
+ transcript d m h (base d sk) (power d h sk) c (r+c*sk) =
+ (m,generator d,h,base d sk,power d h sk,power d h r,base d r).
+proof.
+move=> hh; have hg : member d (generator d) by rewrite -(base_one d) base_member.
+by rewrite /transcript (cancel d h r c sk hh) /base (cancel d (generator d) r c sk hg).
+qed.
+lemma power_member d h sk : member d h => member d (power d h sk).
+proof. by move/memberE => [k ->]; rewrite powerE base_member. qed.
+lemma dZqs_ne x : x \in dZqs => x<>zero.
+proof. by rewrite supp_dexcepted. qed.
+
+op keys_ok (p:pp) (hon:int fset) (sk:(int,scalar) fmap) (vk:(int,elem) fmap) =
+ forall j, j \in hon => vk.[j]=Some (base p.`1 (oget sk.[j])) /\ oget sk.[j]<>zero.
+op [opaque] verf (h:tables) (p:pp) v m (s:sig) =
+ good p.`1 v /\ member p.`1 s.`1 /\
+ s.`2=h.`2 p.`1 p.`3 (transcript p.`1 m (base p.`1 (h.`1 p.`1 p.`2 m)) v s.`1 s.`2 s.`3).
+op [opaque] allver (h:tables) (p:pp) m (l:(elem*sig) list) =
+ forall j, 0<=j<size l => verf h p (nth witness l j).`1 m (nth witness l j).`2.
+lemma allver_ne h p m l : allver h p m l => all (fun (x:elem*sig) => good p.`1 x.`1) l.
+proof.
+rewrite /allver => ha; apply/(all_nthP _ _ witness) => j hj.
+by have := ha j hj; rewrite /verf; smt().
+qed.
+abstract theory PerfectTables.
+op [lossless] table_law : tables distr.
+module RO = {
+ var f : tables
+ proc init() = { f <$ table_law; }
+ proc get(x : in_t) = { return answer f x; }
+}.
+
+lemma ver_spec p0 v0 m0 s0 :
+ hoare [Native(RO).ver : arg=(p0,v0,m0,s0) ==> res=verf RO.f p0 v0 m0 s0].
+proof. by proc; inline *; auto => />; rewrite /verf /#. qed.
+
+lemma listver_spec ppx mx lx :
+  hoare [MS.ListVer(Native, RO).run : arg = (ppx, mx, lx)
+         ==> res = (lx <> [] /\ allver RO.f ppx mx lx)].
+proof.
+proc; inline Native(RO).akey Native(RO).asig; sp.
+if; last first.
+- auto => /> &hr; rewrite size_map all_map /preim /= => hc.
+  case: (lx = []) => //= hl.
+  have : ! allver RO.f{hr} ppx mx lx.
+  + apply/negP => /allver_ne ha; apply: hc; rewrite ha /=; smt(size_eq0 size_ge0).
+  smt().
+inline Native(RO).aver; sp.
+rcondt 1; 1: by auto => /> &hr; smt(size_map size_eq0 size_ge0).
+wp; while (avk0 = unzip1 lx /\ t = unzip2 lx /\ pp0 = ppx /\ m0 = mx /\ lx <> []
+           /\ 0 <= i <= size lx
+           /\ (b0 <=> forall j, 0 <= j < i => verf RO.f ppx (nth witness lx j).`1 mx (nth witness lx j).`2)).
+- wp; ecall (ver_spec pp0 (nth witness avk0 i) m0 (nth witness t i)).
+  auto => /> &hr h1 h2 h3 h4; rewrite size_map in h4.
+  rewrite (nth_map witness) 1:/# (nth_map witness) 1:/#.
+  split; 1: smt().
+  rewrite /=; split.
+  + move=> hall hv j hj0 hj1; case: (j = i{hr}) => [-> // | hne]; apply hall; smt().
+  move=> hall; split; [move=> j *; apply hall; smt() | apply hall; smt()].
+auto => /> &hr h1 h2.
+have [hs ha] : 1 <= size lx /\ all (fun (p : elem * sig) => good ppx.`1 p.`1) lx by smt().
+have hl : lx <> [] by smt(size_eq0).
+rewrite /allver hl /= size_map all_map /preim /= hs ha /=.
+split; 1: smt(size_ge0).
+move=> i0; rewrite size_map => hi0 hi1 hi2; have -> // : i0 = size lx by smt().
+qed.
+
+lemma nth_zipw (s : elem list) (t : sig list) i :
+  size s = size t => 0 <= i < size s => nth witness (zip s t) i = (nth witness s i, nth witness t i).
+proof.
+move=> hs hi; rewrite nth_zip_cond size_zip hs /= (_ : i < size t) 1:/# /=.
+by rewrite (nth_change_dfl witness) 1:/# (nth_change_dfl witness (witness<:elem * sig>).`2) 1:/#.
+qed.
+
+
+lemma generated_sig_proj p sk m (h:tables) :
+ phoare [Native(RO).sig : arg=(p,sk,m) /\ RO.f=h ==>
+ projection p res=Some (encode p.`1 (power p.`1 (base p.`1 (h.`1 p.`1 p.`2 m)) sk))] = 1%r.
+proof. proc; inline *; auto => />.
+by split; [apply F.DZmodP.dunifin_ll | move=> *; rewrite /projection /= power_member 1:base_member].
+qed.
+
+section Correctness.
+
+declare module A <: MS.Adv_HM {-RO, -MS.MSO}.
+declare module B <: MS.Adv_Batch {-RO, -MS.MSO}.
+declare module C <: MS.Adv_AggCorr {-RO, -MS.MSO}.
+
+lemma generated_sig_corr &m : Pr[MS.SigCorr(Native, RO, A).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b /\ keys_ok MS.MSO.pp MS.MSO.hon MS.MSO.sk MS.MSO.vk).
+- call (_ : keys_ok MS.MSO.pp MS.MSO.hon MS.MSO.sk MS.MSO.vk).
+  + proc; if => //; inline *; auto => /> &hr hk _ _ x /dZqs_ne hx j.
+    by rewrite !get_setE in_fsetU in_fset1; case: (j = i{hr}) => [-> | hj /= /hk].
+  + by proc; auto => /> &hr hk j; rewrite in_fsetD in_fset1 => -[/hk].
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto => /> *; smt(in_fset0).
+if; 2: by auto.
+inline *; auto => /> &hr _ hk hi _ r _.
+have [-> hs] := hk _ hi.
+have vg := base_good MS.MSO.pp{hr}.`1 (oget MS.MSO.sk{hr}.[i{hr}]) hs.
+ move: vg; rewrite /good /= honest_transcript 1:base_member.
+ smt(power_member base_member).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (viii): perfect batch-verification         *)
+(* soundness: list verification checks every pair.                      *)
+(* -------------------------------------------------------------------- *)
+lemma generated_batch &m : Pr[MS.Batch(Native, RO, B).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; 2: by auto.
+wp; ecall (listver_spec MS.MSO.pp m l).
+while (0 <= i <= size l /\ (bad <=> exists j, 0 <= j < i /\
+         ! verf RO.f MS.MSO.pp (nth witness l j).`1 m (nth witness l j).`2)).
+- wp; ecall (ver_spec MS.MSO.pp (nth witness l i).`1 m (nth witness l i).`2).
+  auto => /> &hr h0 _ hi; split; 1: smt().
+  split => [[[j [hj hv]] | hv] | j hj0 hj1 hv].
+  + by exists j; smt().
+  + by exists i{hr}; smt().
+  by case: (j = i{hr}) => [->> | hne]; [right | left; exists j]; smt().
+auto => /> &hr *; split; 1: smt(size_ge0).
+move=> i0 h1 h2 h3; apply/negP => -[ha [j [hj hv]]]; move: ha; rewrite /allver => ha.
+by apply hv; apply ha; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* [thm:schnorr-ms-security] (ii): perfect aggregate correctness.       *)
+(* -------------------------------------------------------------------- *)
+lemma generated_agg_corr &m : Pr[MS.AggCorr(Native, RO, C).main() @ &m : res] = 0%r.
+proof.
+byphoare => //; hoare; proc.
+seq 4 : (! b).
+- call (_ : true).
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  + by proc; inline *; sp; if; auto.
+  + by proc; auto.
+  by inline *; auto.
+if; 2: by auto.
+seq 3 : (size ss = size vks /\ 1 <= size vks /\
+         (ok <=> forall j, 0 <= j < size vks =>
+                   verf RO.f MS.MSO.pp (nth witness vks j) m (nth witness ss j))).
+- while (size ss = size vks /\ 1 <= size vks /\ 0 <= i <= size vks /\
+         (ok <=> forall j, 0 <= j < i =>
+                   verf RO.f MS.MSO.pp (nth witness vks j) m (nth witness ss j))).
+  + wp; ecall (ver_spec MS.MSO.pp (nth witness vks i) m (nth witness ss i)).
+    auto => /> &hr h0 h1 h2 _ hi; split; 1: smt().
+    split.
+    * move=> hall hv j hj0 hj1; case: (j = i{hr}) => [-> // | hne]; apply hall; smt().
+    by move=> hall; split; [move=> j *; apply hall; smt() | apply hall; smt()].
+  auto => /> &hr *; split; 1: smt().
+  move=> i0 h1 h2 h3; have -> : i0 = size vks{hr} by smt().
+  by split => hall j *; apply hall.
+sp; if; 2: by auto.
+wp; ecall (listver_spec MS.MSO.pp m (zip vks ss)).
+auto => /> &hr h0 h1 hall.
+have hz : zip vks{hr} ss{hr} <> [] by smt(size_zip size_eq0).
+rewrite hz /allver /= => j hj; rewrite size_zip in hj.
+by rewrite nth_zipw 1,2:/# /=; apply hall; smt().
+qed.
+
+end section Correctness.
+
+end PerfectTables.
+
+clone include PerfectTables with op table_law <- dtables
+ proof table_law_ll by exact dtables_ll.

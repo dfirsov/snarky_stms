@@ -1,0 +1,133 @@
+(* A target-game reduction can answer invalid UnGrind requests locally.
+   The admissibility of each request is determined by public information. *)
+require import AllCore List FMap FSet Distr.
+require STMSPaperGames.
+clone include STMSPaperGames.
+
+module Registry = {
+  var p : ms_pp
+  var nn : int
+  var hon : int fset
+  var cor : int fset
+}.
+module GuardUGO (O : UGOracles) = {
+  proc gen(i : int) : vk option = {
+    var r;
+    r <- None;
+    if (1<=i<=Registry.nn) {
+      r <@ O.gen(i);
+      if (i \notin Registry.hon /\ i \notin Registry.cor) {
+        Registry.hon <- Registry.hon `|` fset1 i;
+      }
+    }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    r <- None;
+    if (1<=i<=Registry.nn) {
+      r <@ O.corrupt(i);
+      Registry.cor <- Registry.cor `|` fset1 i;
+      Registry.hon <- Registry.hon `\` fset1 i;
+    }
+    return r;
+  }
+  proc reveal(i : int,x : ms_msg) : sig option = {
+    var r;
+    r <- None;
+    if (i \in Registry.hon /\ MS.msp Registry.p x) { r <@ O.reveal(i,x); }
+    return r;
+  }
+}.
+module GuardUG (A : Adv_UnGrind) (R : MS.Oracle) (O : UGOracles) = {
+  proc setw(p : ms_pp,c : vc_pp,k : hk) : int list = {
+    var w;
+    Registry.p <- p; Registry.hon <- fset0; Registry.cor <- fset0;
+    w <@ A(R,GuardUGO(O)).setw(p,c,k);
+    Registry.nn <- size w;
+    return w;
+  }
+  proc forge = A(R,GuardUGO(O)).forge
+}.
+section GuardOracles.
+declare module MSc <: MS.Scheme {-FO,-UGO,-Abort,-Registry}.
+
+lemma guarded_gen :
+ equiv [UGO(MSc,FO).gen ~ GuardUGO(PaperUGO(MSc)).gen :
+ ={arg} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1} ==> ={res} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}].
+proof.
+proc*; inline GuardUGO(PaperUGO(MSc)).gen UGO(MSc,FO).gen PaperUGO(MSc).gen.
+    sp; if => //; last by auto => /> /#.
+    sp; rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    sp; rcondt{2} 1; first by auto => /> /#.
+    if => //; last by auto => /> /#.
+    wp; call (: ={glob FO}); first by sim.
+    by auto => /> /#.
+qed.
+
+lemma guarded_corrupt :
+ equiv [UGO(MSc,FO).corrupt ~ GuardUGO(PaperUGO(MSc)).corrupt :
+ ={arg} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1} ==> ={res} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}].
+proof.
+proc*; inline *; by auto => /> /#.
+qed.
+
+lemma guarded_reveal :
+ equiv [UGO(MSc,FO).reveal ~ GuardUGO(PaperUGO(MSc)).reveal :
+ ={arg} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1} ==> ={res} /\ ={glob MSc,glob FO,glob UGO} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}].
+proof.
+proc*; inline GuardUGO(PaperUGO(MSc)).reveal UGO(MSc,FO).reveal PaperUGO(MSc).reveal.
+    sp; if => //; last by auto => /> /#.
+    sp; rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    sp; rcondt{2} 1; first by auto => /> /#.
+    wp; call (: ={glob FO}); first by sim.
+    by auto => /> /#.
+qed.
+end section GuardOracles.
+section Target.
+declare module MSc <: MS.Scheme {-FO,-UGO,-Abort,-Registry}.
+declare module H <: LH.Scheme {-FO,-UGO,-Abort,-Registry,-MSc}.
+declare module A <: Adv_UnGrind {-FO,-UGO,-Abort,-Registry,-MSc,-H}.
+
+lemma target_ungrind &m :
+ Pr[UnGrind(MSc,H,FO,A).main() @ &m : res] =
+ Pr[PaperUnGrind(MSc,H,GuardUG(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob MSc,glob H,glob A,glob FO} ==> ={res}) => //; proc.
+seq 14 15 : (={w,b,glob MSc,glob H,glob A,glob FO,glob UGO} /\ !Abort.failed{2}
+ /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1}
+ /\ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=size w{1}).
++ inline GuardUG(A,AbortRO,PaperUGO(MSc)).setw.
+  wp; call (: ={glob FO} /\ !Abort.failed{2}).
+  - proc*; inline AbortRO.get FO.get; by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  rnd; call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => /> /#.
+if => //.
+seq 4 4 : (={u,vks,sl,b,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
++ call (: ={glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2} /\
+    Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+    Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}).
+  - conseq (guarded_gen MSc) => /> /#.
+  - conseq (guarded_corrupt MSc) => /> /#.
+  - conseq (guarded_reveal MSc) => /> /#.
+  - proc*; inline AbortRO.get FO.get; by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+by sim.
+qed.
+end section Target.

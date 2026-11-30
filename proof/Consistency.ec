@@ -96,7 +96,7 @@ realize ge1_t        by done.
 realize t_le_n       by done.
 realize ge1_nmax     by done.
 realize ge1_wmax     by done.
-realize M_ge2        by done.
+realize M_ge1        by done.
 realize alpha_bounds by done.
 realize beta_bounds  by done.
 realize ge1_qgen     by done.
@@ -108,6 +108,7 @@ realize enc_full_inj by move=> x y; smt().
 realize enc_top_full by done.
 
 realize enc_lot_idx by move=> x j z; case: (j = 1).
+realize enc_lot_distinct by move=> x j j' z /=; case: (j = 1); case: (j' = 1).
 realize enc_lot_inj by move=> x j z x' j' z' /=; case: (j = 1); case: (j' = 1).
 
 realize app_msp_ms by done.
@@ -364,7 +365,7 @@ apply/mapP; exists [a; b; c; d; e; f] => /=.
 by rewrite alltuplesP /= !zs_full.
 qed.
 
-realize T.M_ge2     by done.
+realize T.M_ge1     by done.
 realize T.ge1_t     by done.
 realize T.t_le_n    by done.
 realize T.ge1_nmax  by done.
@@ -408,6 +409,7 @@ by case: c c' u u' v v' => [] [] [] [] [] [] /=; smt().
 qed.
 realize T.enc_top_full by move=> x m /=; smt().
 realize T.enc_lot_idx  by move=> x j z /=; case: (j = 1).
+realize T.enc_lot_distinct by move=> x j j' z /=; case: (j = 1); case: (j' = 1).
 realize T.enc_lot_inj  by move=> x j z x' j' z' /=; case: (j = 1); case: (j' = 1).
 realize T.app_msp_ms   by done.
 

@@ -54,7 +54,7 @@ axiom ge1_wmax : 1 <= wmax.
 
 (* Hash range size M (1/M negligible) and stake function phi.           *)
 op M : int.
-axiom ge2_M : 2 <= M.
+axiom ge1_M : 1 <= M.
 
 (* The stake function phi : [0,1] -> [0,1] ([sec:stms-construction]).   *)
 op phi : real -> real.
@@ -171,10 +171,8 @@ axiom enc_top_full (x : topic) (m : msg) : enc_top x <> enc_full m.
 op enc_lot : ms_msg -> int -> sproj -> lin option.
 
 axiom enc_lot_idx x j z : enc_lot x j z <> None => 1 <= j <= n.
-axiom enc_lot_inj x j z x' j' z' :
-  enc_lot x j z <> None =>
-  enc_lot x j z = enc_lot x' j' z' =>
-  (x, j, z) = (x', j', z').
+axiom enc_lot_distinct x j j' z :
+  enc_lot x j z <> None => enc_lot x j z = enc_lot x j' z => j = j'.
 
 (* Application message space: field types and size bounds, without     *)
 (* comparing the embedded key with a registry.                          *)
@@ -230,7 +228,7 @@ have hr : 0%r <= w%r / (wtotal ws)%r <= 1%r.
 - split; 1: smt().
   by rewrite StdOrder.RealOrder.ler_pdivr_mulr; smt().
 have [hp0 hp1] := phi_range _ hr.
-have hM : 0%r <= M%r * phi (w%r / (wtotal ws)%r) <= M%r by smt(ge2_M).
+have hM : 0%r <= M%r * phi (w%r / (wtotal ws)%r) <= M%r by smt(ge1_M).
 rewrite /theta hw0 /=; split.
 - have := floor_gt (M%r * phi (w%r / (wtotal ws)%r)); smt().
 have := floor_le (M%r * phi (w%r / (wtotal ws)%r)); smt().
@@ -280,7 +278,7 @@ have hsplit : exp (w'%r / ww%r * c) = exp (w%r / ww%r * c) * exp (- d * c).
 - rewrite -expD; congr; rewrite /d; field; smt().
 have hdiff : 1%r <= M%r * (1%r - exp (w%r / ww%r * c)) - M%r * (1%r - exp (w'%r / ww%r * c)).
 - rewrite hsplit.
-  have hM : 0%r < M%r by smt(ge2_M).
+  have hM : 0%r < M%r by smt(ge1_M).
   have : (1%r - f) * (d * f) <= exp (w%r / ww%r * c) * (exp (- d * c) - 1%r).
   + apply StdOrder.RealOrder.ler_pmul; smt(exp_gt0 StdOrder.RealOrder.divr_ge0).
   have : f * (1%r - f) * M%r / ww%r <= M%r * ((1%r - f) * (d * f)).

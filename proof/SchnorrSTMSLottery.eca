@@ -28,6 +28,12 @@ lemma schnorr_lottery_security &m :
   + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
 proof.
 move=> hq hn.
+have <- : Pr[T.LotUnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res] =
+ Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m : res]
+ by byequiv (T.registry_ungrind T.FO Schnorr Hash (T.Drive(Schnorr,T.BlotScheduler))).
+have <- : Pr[T.LotBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res] =
+ Pr[T.ComBinding(T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res]
+ by byequiv (T.registry_binding (T.CFix(T.ALI(Schnorr,Hash),T.BFix(T.BlotScheduler)))).
 apply (T.lottery_ro_bounds Schnorr Hash T.BlotScheduler).
 + exact lottery_encoding.
 + move=> k x g; conseq (modular_hash_det k x g) => />; rewrite /T.eval_f /T.hval; smt().
@@ -55,8 +61,16 @@ apply (T.lottery_ro_bounds Schnorr Hash T.BlotScheduler).
 + exact (concrete_hash_gen_ll keys_ll T.FO concrete_fo_ll).
 + have := budget_stride_positive cap_nonnegative; smt().
 + smt(T.ge1_nmax).
-+ exact (schnorr_driver_qlot_bound cap_nonnegative abudget_cap pbudget_cap xbudget_cap hq).
-+ exact (schnorr_driver_nN_bound hn).
++ have hb := (schnorr_driver_qlot_bound cap_nonnegative abudget_cap pbudget_cap xbudget_cap hq); bypr => &m0 _.
+  have -> : Pr[T.LotUnGrind(Schnorr,T.HLog(Hash),T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m0 : !(card (T.Drive.qs `|` T.HLog.q) <= T.qlot)] =
+            Pr[T.UnGrind(Schnorr,T.HLog(Hash),T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m0 : !(card (T.Drive.qs `|` T.HLog.q) <= T.qlot)]
+    by byequiv (T.registry_ungrind T.FO Schnorr (T.HLog(Hash)) (T.Drive(Schnorr,T.BlotScheduler))).
+  by byphoare (: true ==> !(card (T.Drive.qs `|` T.HLog.q) <= T.qlot)) => //; hoare; conseq hb => /> /#.
++ have hb := (schnorr_driver_nN_bound hn); bypr => &m0 _.
+  have -> : Pr[T.LotUnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m0 : !(T.UGO.nn <= T.nN)] =
+            Pr[T.UnGrind(Schnorr,Hash,T.FO,T.Drive(Schnorr,T.BlotScheduler)).main() @ &m0 : !(T.UGO.nn <= T.nN)]
+    by byequiv (T.registry_ungrind T.FO Schnorr (Hash) (T.Drive(Schnorr,T.BlotScheduler))).
+  by byphoare (: true ==> !(T.UGO.nn <= T.nN)) => //; hoare; conseq hb => /> /#.
 + exact lottery_distribution.
 + move=> g; proc; auto.
 + exact (T.scheduler_rewindable T.OmO (T.ALI(Schnorr,Hash,T.OmO))).

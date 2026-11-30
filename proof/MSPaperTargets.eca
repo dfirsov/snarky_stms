@@ -1,0 +1,238 @@
+(* Simulate the continuing MS interface for reductions in aborting games.
+   The simulator uses only the public parameters and the handle history. *)
+require import AllCore List FSet FMap Distr.
+require MSPaperGames.
+clone include MSPaperGames.
+import MS.
+
+module Handles = {
+  var pp : pp
+  var hon : int fset
+  var cor : int fset
+  proc init(p : pp) = {
+    pp <- p; hon <- fset0; cor <- fset0;
+  }
+}.
+module Guard (O : GOracles) = {
+  proc gen(i : int) : pk = {
+    var r;
+    r <@ O.gen(i);
+    if (i \notin Handles.hon /\ i \notin Handles.cor) {
+      Handles.hon <- Handles.hon `|` fset1 i;
+    }
+    return r;
+  }
+  proc corrupt(i : int) : sk option = {
+    var r;
+    r <@ O.corrupt(i);
+    Handles.hon <- Handles.hon `\` fset1 i;
+    Handles.cor <- Handles.cor `|` fset1 i;
+    return r;
+  }
+  proc sign(i : int, m : msg) : sig option = {
+    var r;
+    r <- None;
+    if (i \in Handles.hon /\ msp Handles.pp m) { r <@ O.sign(i,m); }
+    return r;
+  }
+}.
+
+section TargetOracles.
+declare module RO <: Oracle_i {-MSO,-Abort,-Handles}.
+declare module S <: Scheme {-RO,-MSO,-Abort,-Handles}.
+
+lemma guard_gen :
+ equiv [MSO(S,RO).gen ~ Guard(PaperO(S,RO)).gen :
+ ={arg} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}
+ ==> ={res} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}].
+proof.
+proc*; inline Guard(PaperO(S,RO)).gen PaperO(S,RO).gen.
+sp; rcondt{2} 1; first by auto => /> /#.
+inline MSO(S,RO).gen; sp; if => //.
++ wp; call (: ={glob RO}); first by sim.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma guard_corrupt :
+ equiv [MSO(S,RO).corrupt ~ Guard(PaperO(S,RO)).corrupt :
+ ={arg} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}
+ ==> ={res} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}].
+proof.
+proc*; inline *; by auto => /> /#.
+qed.
+
+lemma guard_sign :
+ equiv [MSO(S,RO).sign ~ Guard(PaperO(S,RO)).sign :
+ ={arg} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}
+ ==> ={res} /\ ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}].
+proof.
+proc*; inline Guard(PaperO(S,RO)).sign; sp; if{2}.
++ inline PaperO(S,RO).sign; sp; rcondt{2} 1; first by auto => /> /#.
+  rcondt{2} 1; first by auto => /> /#.
+  inline MSO(S,RO).sign; sp; if => //; last by auto => /> /#.
+  wp; call (: ={glob RO}); first by sim.
+  by auto => /> /#.
+inline MSO(S,RO).sign; sp; rcondf{1} 1; first by auto => /> /#.
+by auto => /> /#.
+qed.
+
+end section TargetOracles.
+
+module GuardIndvUF (A : Adv_HMS) (RO : Oracle) (O : GOracles) = {
+  proc run(p : pp) : int * msg * sig = {
+    var r;
+    Handles.init(p);
+    r <@ A(RO,Guard(O)).run(p);
+    return r;
+  }
+}.
+section TargetIndvUF.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort,-Handles}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort,-Handles}.
+declare module A <: Adv_HMS {-RO,-S,-MSO,-Abort,-Handles}.
+
+lemma target_indvuf &m :
+ Pr[IndvUF(S,RO,A).main() @ &m : res] =
+ Pr[PaperIndvUF(S,RO,GuardIndvUF(A)).main() @ &m : res].
+proof.
+have -> : Pr[IndvUF(S,RO,A).main() @ &m : res] =
+ Pr[IndvUFContinue(S,RO,A).main() @ &m : res]
+ by byequiv (indvuf_split RO S A).
+byequiv (: ={glob S,glob RO,glob A} ==> ={res}) => //; proc.
+seq 3 5 : (={r,glob S,glob RO,glob MSO} /\ !Abort.failed{2}).
++ inline GuardIndvUF(A,PaperRO(RO),PaperO(S,RO)).run Handles.init.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}).
+  - conseq (guard_gen RO S) => /> /#.
+  - conseq (guard_corrupt RO S) => /> /#.
+  - conseq (guard_sign RO S) => /> /#.
+  - proc*; inline PaperRO(RO).get; sp; rcondt{2} 1; first by auto => /> /#.
+    wp; call (: ={glob S,glob MSO}); by auto => /> /#.
+  inline MSO(S,RO).init; wp; call (: ={glob RO}); first by sim.
+  wp; call (: ={glob S}); by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+call (: ={glob S,glob RO,glob MSO}); first by sim.
+by auto => /> /#.
+qed.
+end section TargetIndvUF.
+
+module GuardProjUnique (A : Adv_ProjUnique) (RO : Oracle) (O : GOracles) = {
+  proc run(p : pp) : pk * msg * sig * sig = {
+    var r;
+    Handles.init(p);
+    r <@ A(RO,Guard(O)).run(p);
+    return r;
+  }
+}.
+section TargetProjUnique.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort,-Handles}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort,-Handles}.
+declare module A <: Adv_ProjUnique {-RO,-S,-MSO,-Abort,-Handles}.
+
+lemma target_projunique &m :
+ Pr[ProjUnique(S,RO,A).main() @ &m : res] =
+ Pr[PaperProjUnique(S,RO,GuardProjUnique(A)).main() @ &m : res].
+proof.
+have -> : Pr[ProjUnique(S,RO,A).main() @ &m : res] =
+ Pr[ProjUniqueContinue(S,RO,A).main() @ &m : res]
+ by byequiv (projunique_split RO S A).
+byequiv (: ={glob S,glob RO,glob A} ==> ={res}) => //; proc.
+seq 3 5 : (={r,glob S,glob RO,glob MSO} /\ !Abort.failed{2}).
++ inline GuardProjUnique(A,PaperRO(RO),PaperO(S,RO)).run Handles.init.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}).
+  - conseq (guard_gen RO S) => /> /#.
+  - conseq (guard_corrupt RO S) => /> /#.
+  - conseq (guard_sign RO S) => /> /#.
+  - proc*; inline PaperRO(RO).get; sp; rcondt{2} 1; first by auto => /> /#.
+    wp; call (: ={glob S,glob MSO}); by auto => /> /#.
+  inline MSO(S,RO).init; wp; call (: ={glob RO}); first by sim.
+  wp; call (: ={glob S}); by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+call (: ={glob S,glob RO,glob MSO}); first by sim.
+by auto => /> /#.
+qed.
+end section TargetProjUnique.
+
+module GuardAggUF (A : Adv_AggUF) (RO : Oracle) (O : GOracles) = {
+  proc run(p : pp) : msg * pk list * asig = {
+    var r;
+    Handles.init(p);
+    r <@ A(RO,Guard(O)).run(p);
+    return r;
+  }
+}.
+section TargetAggUF.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort,-Handles}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort,-Handles}.
+declare module A <: Adv_AggUF {-RO,-S,-MSO,-Abort,-Handles}.
+
+lemma target_agguf &m :
+ Pr[AggUF(S,RO,A).main() @ &m : res] =
+ Pr[PaperAggUF(S,RO,GuardAggUF(A)).main() @ &m : res].
+proof.
+have -> : Pr[AggUF(S,RO,A).main() @ &m : res] =
+ Pr[AggUFContinue(S,RO,A).main() @ &m : res]
+ by byequiv (agguf_split RO S A).
+byequiv (: ={glob S,glob RO,glob A} ==> ={res}) => //; proc.
+seq 3 5 : (={r,glob S,glob RO,glob MSO} /\ !Abort.failed{2}).
++ inline GuardAggUF(A,PaperRO(RO),PaperO(S,RO)).run Handles.init.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}).
+  - conseq (guard_gen RO S) => /> /#.
+  - conseq (guard_corrupt RO S) => /> /#.
+  - conseq (guard_sign RO S) => /> /#.
+  - proc*; inline PaperRO(RO).get; sp; rcondt{2} 1; first by auto => /> /#.
+    wp; call (: ={glob S,glob MSO}); by auto => /> /#.
+  inline MSO(S,RO).init; wp; call (: ={glob RO}); first by sim.
+  wp; call (: ={glob S}); by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+call (: ={glob S,glob RO,glob MSO}); first by sim.
+by auto => /> /#.
+qed.
+end section TargetAggUF.
+
+module GuardProjPred (A : Adv_HMP) (RO : Oracle) (O : GOracles) = {
+  proc run(p : pp) : int * msg * proj = {
+    var r;
+    Handles.init(p);
+    r <@ A(RO,Guard(O)).run(p);
+    return r;
+  }
+}.
+section TargetProjPred.
+declare module RO <: Oracle_i {-MSO,-Stop,-Abort,-Handles}.
+declare module S <: Scheme {-RO,-MSO,-Stop,-Abort,-Handles}.
+declare module A <: Adv_HMP {-RO,-S,-MSO,-Abort,-Handles}.
+
+lemma target_projpred &m :
+ Pr[ProjPred(S,RO,A).main() @ &m : res] =
+ Pr[PaperProjPred(S,RO,GuardProjPred(A)).main() @ &m : res].
+proof.
+have -> : Pr[ProjPred(S,RO,A).main() @ &m : res] =
+ Pr[ProjPredContinue(S,RO,A).main() @ &m : res]
+ by byequiv (projpred_split RO S A).
+byequiv (: ={glob S,glob RO,glob A} ==> ={res}) => //; proc.
+seq 3 5 : (={r,glob S,glob RO,glob MSO} /\ !Abort.failed{2}).
++ inline GuardProjPred(A,PaperRO(RO),PaperO(S,RO)).run Handles.init.
+  wp; call (: ={glob S,glob RO,glob MSO} /\ MSO.pp{1}=Handles.pp{2}
+ /\ MSO.hon{1}=Handles.hon{2} /\ MSO.cor{1}=Handles.cor{2} /\ !Abort.failed{2}).
+  - conseq (guard_gen RO S) => /> /#.
+  - conseq (guard_corrupt RO S) => /> /#.
+  - conseq (guard_sign RO S) => /> /#.
+  - proc*; inline PaperRO(RO).get; sp; rcondt{2} 1; first by auto => /> /#.
+    wp; call (: ={glob S,glob MSO}); by auto => /> /#.
+  inline MSO(S,RO).init; wp; call (: ={glob RO}); first by sim.
+  wp; call (: ={glob S}); by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+call (: ={glob S,glob RO,glob MSO}); first by sim.
+by auto => /> /#.
+qed.
+end section TargetProjPred.

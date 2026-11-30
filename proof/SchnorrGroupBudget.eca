@@ -1,0 +1,165 @@
+(* Transfer native signing, generation and challenge limits to the fixed
+   ROM proof. Off-description queries can only decrease its H2 count. *)
+require import AllCore List FMap FSet Distr.
+require SchnorrGroupReduction.
+clone include SchnorrGroupReduction.
+import F.
+
+abstract theory GroupBudget.
+clone include Reductions.
+
+section Termination_uf.
+declare module A <: MS.Adv_HMS {-HandlesN,-UniformRO}.
+lemma ll_uf : (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: Fixed.MS.Oracle {-LiftUF(A)}) (O <: Fixed.MS.GOracles {-LiftUF(A)}),
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless LiftUF(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (Route(R)) (RouteKeys(O))).
++ proc; sp; if; [wp; call hr; auto | wp; call uniform_query_ll; auto].
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
+by inline *; auto.
+qed.
+
+end section Termination_uf.
+section Lift_uf.
+declare module A <: MS.Adv_HMS {-IndvUFBudget.Limit,-Fixed.Cnt,-Fixed.CntG,-HandlesN,-UniformRO}.
+
+lemma chal_uf (R <: Fixed.MS.Oracle {-LiftUF(IndvUFBudget.Capped(A)),-Fixed.Cnt}) (O <: Fixed.MS.GOracles {-LiftUF(IndvUFBudget.Capped(A)),-Fixed.Cnt}) :
+ 0<=qchal => hoare [LiftUF(IndvUFBudget.Capped(A),Fixed.Cnt(R),O).run : Fixed.Cnt.c=0 ==> Fixed.Cnt.c<=qchal].
+proof.
+move=> h; proc; inline IndvUFBudget.Capped(A,Route(Fixed.Cnt(R)),RouteKeys(O)).run; wp;
+ call (: Fixed.Cnt.c<=IndvUFBudget.Limit.c /\ IndvUFBudget.Limit.c<=qchal).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline Route(Fixed.Cnt(R)).get; sp; if.
+  - inline Fixed.Cnt(R).get; wp; call (: true); auto => />; smt(challE parse_success).
+  by inline UniformRO.get; sp; if; auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+lemma sign_uf (P <: Fixed.POr {-LiftUF(IndvUFBudget.Capped(A)),-Fixed.CntG}) :
+ 0<=qsign => hoare [LiftUF(IndvUFBudget.Capped(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run : Fixed.CntG.ns=0 ==> Fixed.CntG.ns<=qsign].
+proof.
+move=> h; proc; inline IndvUFBudget.Capped(A,Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run; wp;
+ call (: Fixed.CntG.ns=IndvUFBudget.Limit.ns /\ IndvUFBudget.Limit.ns<=qsign).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).sign Fixed.CntG(Fixed.GOv(P)).sign Fixed.GOv(P).sign.
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+
+lemma gen_uf (P <: Fixed.POr {-LiftUF(IndvUFBudget.Capped(A)),-Fixed.CntG}) :
+ 0<=qgen => hoare [LiftUF(IndvUFBudget.Capped(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run :
+ Fixed.CntG.ng=0 /\ Fixed.CntG.seen=fset0 ==> Fixed.CntG.ng<=qgen].
+proof.
+move=> h; proc; inline IndvUFBudget.Capped(A,Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run; wp;
+ call (: Fixed.CntG.ng=IndvUFBudget.Limit.ng /\ IndvUFBudget.Limit.ng<=qgen /\ Fixed.CntG.seen=IndvUFBudget.Limit.seen).
++ proc; sp; if; last by auto => /> /#.
+  inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).gen Fixed.CntG(Fixed.GOv(P)).gen Fixed.GOv(P).gen.
+  wp; call (: true); by auto => /> /#.
++ proc; inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).corrupt Fixed.CntG(Fixed.GOv(P)).corrupt Fixed.GOv(P).corrupt;
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+end section Lift_uf.
+section Termination_pred.
+declare module A <: MS.Adv_HMP {-HandlesN,-UniformRO}.
+lemma ll_pred : (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: Fixed.MS.Oracle {-LiftPred(A)}) (O <: Fixed.MS.GOracles {-LiftPred(A)}),
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless LiftPred(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (ha (Route(R)) (RouteKeys(O))).
++ proc; sp; if; [wp; call hr; auto | wp; call uniform_query_ll; auto].
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
+by inline *; auto.
+qed.
+
+end section Termination_pred.
+section Lift_pred.
+declare module A <: MS.Adv_HMP {-ProjPredBudget.Limit,-Fixed.Cnt,-Fixed.CntG,-HandlesN,-UniformRO}.
+
+lemma chal_pred (R <: Fixed.MS.Oracle {-LiftPred(ProjPredBudget.Capped(A)),-Fixed.Cnt}) (O <: Fixed.MS.GOracles {-LiftPred(ProjPredBudget.Capped(A)),-Fixed.Cnt}) :
+ 0<=qchal => hoare [LiftPred(ProjPredBudget.Capped(A),Fixed.Cnt(R),O).run : Fixed.Cnt.c=0 ==> Fixed.Cnt.c<=qchal].
+proof.
+move=> h; proc; inline ProjPredBudget.Capped(A,Route(Fixed.Cnt(R)),RouteKeys(O)).run; wp;
+ call (: Fixed.Cnt.c<=ProjPredBudget.Limit.c /\ ProjPredBudget.Limit.c<=qchal).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline Route(Fixed.Cnt(R)).get; sp; if.
+  - inline Fixed.Cnt(R).get; wp; call (: true); auto => />; smt(challE parse_success).
+  by inline UniformRO.get; sp; if; auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+lemma sign_pred (P <: Fixed.POr {-LiftPred(ProjPredBudget.Capped(A)),-Fixed.CntG}) :
+ 0<=qsign_pred => hoare [LiftPred(ProjPredBudget.Capped(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run : Fixed.CntG.ns=0 ==> Fixed.CntG.ns<=qsign_pred].
+proof.
+move=> h; proc; inline ProjPredBudget.Capped(A,Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run; wp;
+ call (: Fixed.CntG.ns=ProjPredBudget.Limit.ns /\ ProjPredBudget.Limit.ns<=qsign_pred).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).sign Fixed.CntG(Fixed.GOv(P)).sign Fixed.GOv(P).sign.
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+
+lemma gen_pred (P <: Fixed.POr {-LiftPred(ProjPredBudget.Capped(A)),-Fixed.CntG}) :
+ 0<=qgen_pred => hoare [LiftPred(ProjPredBudget.Capped(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run :
+ Fixed.CntG.ng=0 /\ Fixed.CntG.seen=fset0 ==> Fixed.CntG.ng<=qgen_pred].
+proof.
+move=> h; proc; inline ProjPredBudget.Capped(A,Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run; wp;
+ call (: Fixed.CntG.ng=ProjPredBudget.Limit.ng /\ ProjPredBudget.Limit.ng<=qgen_pred /\ Fixed.CntG.seen=ProjPredBudget.Limit.seen).
++ proc; sp; if; last by auto => /> /#.
+  inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).gen Fixed.CntG(Fixed.GOv(P)).gen Fixed.GOv(P).gen.
+  wp; call (: true); by auto => /> /#.
++ proc; inline RouteKeys(Fixed.CntG(Fixed.GOv(P))).corrupt Fixed.CntG(Fixed.GOv(P)).corrupt Fixed.GOv(P).corrupt;
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+end section Lift_pred.
+lemma conditional_uf (A <: MS.Adv_HMS {-Fixed.SRO,-Fixed.BadRO,-Fixed.Cnt,-Fixed.CntG,-Fixed.MS.MSO,-Fixed.RS,-Fixed.UF2,-Fixed.XRO.RO,-Fixed.XRO.FRO,-Fixed.UF1,-HandlesN,-UniformRO,-MS.MSO,-Given,-Reduction,-IndvUFBudget.Limit,-Count,-MeterKeys}) &m :
+ 0<=qchal => 0<=qsign => 1<=qgen => (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+   islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ Pr[ContinuingUF(IndvUFBudget.Capped(A)).main(d) @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*((Pr[DH(NativeUF(IndvUFBudget.Capped(A))).real(d) @ &m : res]-Pr[DH(NativeUF(IndvUFBudget.Capped(A))).random(d) @ &m : res])+(qchal+2)%r/F.p%r).
+proof.
+move=> hq hs hg ha; rewrite -(same_indv_source (IndvUFBudget.Capped(A)) &m) -(uf_real (IndvUFBudget.Capped(A)) &m) -(uf_random (IndvUFBudget.Capped(A)) &m) -orderE.
+apply (Fixed.schnorr_indv_uf_signed (LiftUF(IndvUFBudget.Capped(A)))) => //.
++ move=> R O; exact (chal_uf A R O hq).
++ move=> P; exact (sign_uf A P hs).
++ move=> P; apply (gen_uf A P); smt().
+exact (ll_uf (IndvUFBudget.Capped(A)) (IndvUFBudget.capped_ll A ha)).
+qed.
+lemma conditional_pred (A <: MS.Adv_HMP {-Fixed.SRO,-Fixed.BadRO,-Fixed.Cnt,-Fixed.CntG,-Fixed.MS.MSO,-Fixed.RS,-Fixed.UF2,-Fixed.XRO.RO,-Fixed.XRO.FRO,-Fixed.PP2,-Fixed.ES,-Fixed.ARO.RO,-Fixed.ARO.FRO,-HandlesN,-UniformRO,-MS.MSO,-Given,-Reduction,-ProjPredBudget.Limit,-Count,-MeterKeys}) &m :
+ 0<=qchal => 0<=qsign_pred => 1<=qgen_pred => (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+   islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ Pr[ContinuingPred(ProjPredBudget.Capped(A)).main(d) @ &m : res] <= (qsign_pred*(qchal+qsign_pred))%r/F.p%r +
+ qgen_pred%r*((Pr[DH(NativePred(ProjPredBudget.Capped(A))).real(d) @ &m : res]-Pr[DH(NativePred(ProjPredBudget.Capped(A))).random(d) @ &m : res])+3%r/F.p%r).
+proof.
+move=> hq hs hg ha; rewrite -(same_pred_source (ProjPredBudget.Capped(A)) &m) -(pred_real (ProjPredBudget.Capped(A)) &m) -(pred_random (ProjPredBudget.Capped(A)) &m) -orderE.
+apply (Fixed.schnorr_proj_pred_signed (LiftPred(ProjPredBudget.Capped(A)))) => //.
++ move=> R O; exact (chal_pred A R O hq).
++ move=> P; exact (sign_pred A P hs).
++ move=> P; apply (gen_pred A P); smt().
+exact (ll_pred (ProjPredBudget.Capped(A)) (ProjPredBudget.capped_ll A ha)).
+qed.
+end GroupBudget.

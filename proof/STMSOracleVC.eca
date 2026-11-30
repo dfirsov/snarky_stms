@@ -1,0 +1,367 @@
+(* The key-only modular results need the commitment value to be fixed by
+   the oracle table. Auxiliary data and openings may use fresh randomness. *)
+require import AllCore List FSet FMap Distr.
+require STMSPaperSecurity.
+clone include STMSPaperSecurity.
+
+module type OracleVC (R : MS.Oracle) = {
+  proc setup() : vc_pp
+  proc commit(p : vc_pp, y : entry list) : (com * aux) option
+  proc vopen(p : vc_pp, c : com, a : aux, i : int) : opening option
+  proc verify(p : vc_pp, c : com, i : int, y : entry, w : opening) : bool
+}.
+(* The other public parameters may depend on the VC setup output. *)
+module type OtherSetup (R : MS.Oracle) = {
+  proc complete(p : vc_pp) : ms_pp * hk * ps_pp
+}.
+
+op setup_ok : (in_t -> out_t) -> vc_pp -> bool.
+op cv : (in_t -> out_t) -> vc_pp -> entry list -> com.
+op verifies : (in_t -> out_t) -> vc_pp -> com -> int -> entry -> opening -> bool.
+pred admissible (y : entry list) = 1<=size y<=nmax /\ all registry_entry_ok y.
+op valid_keys ks ws = valid_stakes ks ws /\ 1<=size ks<=nmax.
+op keyval h p ks ws : avk option =
+ if valid_keys ks ws then Some (cv h p (registry ks ws),size ks,wtotal ws) else None.
+
+lemma valid_registry ks ws : valid_keys ks ws => admissible (registry ks ws).
+proof.
+rewrite /valid_keys /admissible => -[hv hn]; rewrite size_registry.
+smt(registry_admissible).
+qed.
+
+module Keys (V : OracleVC) (R : MS.Oracle) = {
+  proc make(p : vc_pp,ks : vk option list,ws : int list) : avk option = {
+    var ca,r;
+    r <- None;
+    if (valid_keys ks ws) {
+      ca <@ V(R).commit(p,registry ks ws);
+      r <- omap (fun (ca : com * aux) => (ca.`1,size ks,wtotal ws)) ca;
+    }
+    return r;
+  }
+}.
+module type SigningPart (R : MS.Oracle) = {
+ proc kgen(pp : rpp * ps_pp) : sk * vk
+ proc vkcheck(pp : rpp * ps_pp,k : vk) : bool
+ proc sig(pp : rpp * ps_pp,vks : vk option list,ws : int list,i : int,s : sk,j : int,m : msg) : share option
+ proc asig(pp : rpp * ps_pp,a : avk,m : msg,sigma : (int,(vk * share option) list) fmap) : prf option
+ proc aver(pp : rpp * ps_pp,a : avk,m : msg,tau : prf,w : int) : bool
+}.
+module WithVC (V : OracleVC) (T : OtherSetup) (S : SigningPart) (R : MS.Oracle) = {
+  proc setup() : rpp * ps_pp = {
+    var p,m,k,q;
+    p <@ V(R).setup();
+    (m,k,q) <@ T(R).complete(p);
+    return ((m,k,p),q);
+  }
+  proc kgen = S(R).kgen
+  proc vkcheck = S(R).vkcheck
+  proc sig = S(R).sig
+  proc asig = S(R).asig
+  proc aver = S(R).aver
+  proc akey(pp : rpp * ps_pp,ks : vk option list,ws : int list) : avk option = {
+    var a; a <@ Keys(V,R).make(pp.`1.`3,ks,ws); return a;
+  }
+  proc acheck(pp : rpp * ps_pp,ks : vk option list,ws : int list,a : avk) : bool = {
+    var a0; a0 <@ Keys(V,R).make(pp.`1.`3,ks,ws); return a0=Some a;
+  }
+}.
+
+(* Perfect correctness for an honestly sampled auxiliary string. The open
+   procedure receives the very string returned by its own commit call. *)
+module CommitOpen (V : OracleVC) (R : MS.Oracle) = {
+  proc run(p : vc_pp,y : entry list,i : int) : opening option = {
+    var ca,r; r <- None;
+    ca <@ V(R).commit(p,y);
+    if (ca<>None) { r <@ V(R).vopen(p,(oget ca).`1,(oget ca).`2,i); }
+    return r;
+  }
+}.
+
+section KeyValue.
+declare module V <: OracleVC {-FO}.
+lemma make_value h p ks ws :
+ (forall p0 y,
+   phoare [V(FO).commit : arg=(p0,y) /\ FO.h=h /\ setup_ok h p0 /\ admissible y ==>
+    res<>None /\ (oget res).`1=cv h p0 y] = 1%r) =>
+ phoare [Keys(V,FO).make : arg=(p,ks,ws) /\ FO.h=h /\ setup_ok h p ==> res=keyval h p ks ws] = 1%r.
+proof.
+move=> hc; proc; sp; if; last by auto => /> /#.
+wp; call (hc p (registry ks ws)).
+auto => />; rewrite /keyval => hok hs hw hwm ha hn hnm.
+have hv : valid_keys ks ws by rewrite /valid_keys /valid_stakes /#.
+have had := valid_registry ks ws hv.
+rewrite hv /=; split; first by move: had; rewrite /admissible; smt().
+by move=> _ _ _ [|[c o]] //= _ ->.
+qed.
+lemma make_value_h h p ks ws :
+ (forall p0 y,
+   phoare [V(FO).commit : arg=(p0,y) /\ FO.h=h /\ setup_ok h p0 /\ admissible y ==>
+    res<>None /\ (oget res).`1=cv h p0 y] = 1%r) =>
+ hoare [Keys(V,FO).make : arg=(p,ks,ws) /\ FO.h=h /\ setup_ok h p ==> res=keyval h p ks ws].
+proof. move=> hc; conseq (make_value h p ks ws hc). qed.
+end section KeyValue.
+
+section KeyCorrectness.
+declare module V <: OracleVC {-FO,-STMS.STMSO,-Abort}.
+declare module T <: OtherSetup {-FO,-STMS.STMSO,-Abort}.
+declare module S <: SigningPart {-FO,-STMS.STMSO,-Abort}.
+declare module A <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Abort}.
+local module K = WithVC(V,T,S).
+
+lemma oracle_vc_modular_i &m :
+ hoare [V(FO).setup : true ==> setup_ok FO.h res] =>
+ (forall h p y,
+  phoare [V(FO).commit : arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+   res<>None /\ (oget res).`1=cv h p y] = 1%r) =>
+ Pr[PaperAvkCorr(WithVC(V,T,S),A).main() @ &m : res] = 0%r.
+proof.
+move=> hsetup hc; byphoare (: true ==> res) => //; hoare; proc.
+seq 6 : (!b /\ setup_ok FO.h STMS.STMSO.pp.`1.`3 /\
+ (ok => size STMS.STMSO.ws<=nmax /\ 0<wtotal STMS.STMSO.ws<=wmax /\
+ all (fun w => 0<=w) STMS.STMSO.ws /\ STMS.STMSO.nn=size STMS.STMSO.ws)).
++ inline STMS.STMSO(K,FO).setw; wp; call (: true).
+  - by proc; inline FO.get; auto.
+  inline STMS.STMSO(K,FO).init K(FO).setup; wp; call (: true).
+  - by proc; auto.
+  wp; call hsetup; by inline FO.init; auto => /> /#.
+if; last by auto.
+seq 1 : (!b /\ setup_ok FO.h STMS.STMSO.pp.`1.`3 /\ size STMS.STMSO.ws<=nmax /\
+ 0<wtotal STMS.STMSO.ws<=wmax /\ all (fun w => 0<=w) STMS.STMSO.ws /\ STMS.STMSO.nn=size STMS.STMSO.ws).
++ call (: true); try by proc; inline *; auto.
+  by auto => /> /#.
+sp; if; last by auto.
+if; last by auto.
+seq 3 : (!b /\ setup_ok FO.h STMS.STMSO.pp.`1.`3 /\ valid_keys vks STMS.STMSO.ws).
++ while (!b /\ setup_ok FO.h STMS.STMSO.pp.`1.`3 /\ valid_keys vks STMS.STMSO.ws).
+  - wp; if; last by auto.
+    wp; call (: true); first by proc; auto.
+    by auto.
+  auto => />; rewrite /valid_keys /valid_stakes /wtotal; smt(size_ge0 size_eq0).
+if; last by auto.
+exlim FO.h,STMS.STMSO.pp.`1.`3,vks,STMS.STMSO.ws => h p ks ws.
+inline K(FO).akey K(FO).acheck.
+seq 5 : (a=keyval h p ks ws /\ setup_ok h p /\ valid_keys ks ws /\
+ FO.h=h /\ STMS.STMSO.pp.`1.`3=p /\ vks=ks /\ STMS.STMSO.ws=ws).
++ wp; call (make_value_h V h p ks ws (hc h)); auto => /> /#.
+sp; rcondt 1; first by auto => />; rewrite /keyval; smt().
+wp; call (make_value_h V h p ks ws (hc h)); auto => />; rewrite /keyval; smt().
+qed.
+end section KeyCorrectness.
+
+type submission = avk option * vk option list * int list * vk option list * int list.
+type evidence = com * int * entry * opening * entry * opening.
+pred collision h p (s : submission) =
+ s.`1<>None /\ keyval h p s.`2 s.`3=s.`1 /\ keyval h p s.`4 s.`5=s.`1 /\
+ (s.`2,s.`3)<>(s.`4,s.`5).
+op position (s : submission) =
+ first_diff (registry s.`2 s.`3) (registry s.`4 s.`5) + 1.
+op can_open (s : submission) =
+ s.`1<>None /\ valid_keys s.`2 s.`3 /\ valid_keys s.`4 s.`5 /\
+ 1<=position s<=size (registry s.`2 s.`3) /\ 1<=position s<=size (registry s.`4 s.`5).
+pred accepted h p (w : evidence option) = w<>None /\
+ let (c,i,y,o,y',o') = oget w in verifies h p c i y o /\ verifies h p c i y' o' /\ y<>y'.
+
+lemma collision_opens h p s :
+ phi_exp => wmax%r<=f*(1%r-f)*M%r => collision h p s =>
+ can_open s /\ cv h p (registry s.`2 s.`3)=(oget s.`1).`1 /\
+ cv h p (registry s.`4 s.`5)=(oget s.`1).`1 /\
+ nth witness (registry s.`2 s.`3) (position s-1)<>nth witness (registry s.`4 s.`5) (position s-1).
+proof.
+case: s => a ks ws kt wt; rewrite /collision /can_open /position /= /keyval.
+case: a => [|[c n w]] //=.
+case: (valid_keys ks ws) => hv //; case: (valid_keys kt wt) => ht //=.
+move=> hp hw [#] ec hn hws et hnt hwt ne.
+have [hs hs'] : size (registry ks ws)=size ks /\ size (registry kt wt)=size kt
+ by rewrite !size_registry; move: hv ht; rewrite /valid_keys /valid_stakes; smt().
+have nr : registry ks ws<>registry kt wt.
++ apply/negP => eqr; have := registry_inj ks ws kt wt hp hw _ _ _ _ eqr;
+  move: hv ht; rewrite /valid_keys; smt().
+have := first_diffP (registry ks ws) (registry kt wt) _ nr; smt().
+qed.
+
+module Draw (T : OtherSetup) (A : AvkCollisionAdv) (R : MS.Oracle) = {
+ proc run(p : vc_pp) : submission = {
+  var m,k,q,s;
+  (m,k,q) <@ T(R).complete(p);
+  s <@ A(R).find(((m,k,p),q));
+  return s;
+ }
+}.
+module Score (V : OracleVC) (R : MS.Oracle) = {
+ proc run(p : vc_pp,s : submission) : bool = {
+  var a,b;
+  b <- false;
+  if (s.`1<>None) {
+    a <@ Keys(V,R).make(p,s.`2,s.`3);
+    b <- a=s.`1;
+    if (b) {
+      a <@ Keys(V,R).make(p,s.`4,s.`5);
+      b <- a=s.`1 /\ (s.`2,s.`3)<>(s.`4,s.`5);
+    }
+  }
+  return b;
+ }
+}.
+module ScoreGame (V : OracleVC) (T : OtherSetup) (A : AvkCollisionAdv) = {
+ proc main() : bool = {
+  var p,s,b; FO.init(); p <@ V(FO).setup(); s <@ Draw(T,A,FO).run(p);
+  b <@ Score(V,FO).run(p,s); return b;
+ }
+}.
+module OpenPair (V : OracleVC) (R : MS.Oracle) = {
+ proc run(p : vc_pp,s : submission) : evidence option = {
+  var i,y,z,o,u,w;
+  w <- None;
+  if (can_open s) {
+    i <- position s;
+    y <- registry s.`2 s.`3; z <- registry s.`4 s.`5;
+    o <@ CommitOpen(V,R).run(p,y,i);
+    u <@ CommitOpen(V,R).run(p,z,i);
+    if (o<>None /\ u<>None) {
+      w <- Some ((oget s.`1).`1,i,nth witness y (i-1),oget o,nth witness z (i-1),oget u);
+    }
+  }
+  return w;
+ }
+}.
+module CheckPair (V : OracleVC) (R : MS.Oracle) = {
+ proc run(p : vc_pp,w : evidence option) : bool = {
+  var c,i,y,o,z,u,b;
+  b <- false;
+  if (w<>None) {
+    (c,i,y,o,z,u) <- oget w;
+    b <@ V(R).verify(p,c,i,y,o);
+    if (b) { b <@ V(R).verify(p,c,i,z,u); b <- b /\ y<>z; }
+  }
+  return b;
+ }
+}.
+module type OracleBindingAdv (R : MS.Oracle) = {
+ proc find(p : vc_pp) : evidence option
+}.
+module BindAdv (V : OracleVC) (T : OtherSetup) (A : AvkCollisionAdv) (R : MS.Oracle) = {
+ proc find(p : vc_pp) : evidence option = {
+   var s,w; s <@ Draw(T,A,R).run(p); w <@ OpenPair(V,R).run(p,s); return w;
+ }
+}.
+module OracleBinding (V : OracleVC) (B : OracleBindingAdv) = {
+ proc main() : bool = {
+   var p,w,b; FO.init(); p <@ V(FO).setup(); w <@ B(FO).find(p);
+   b <@ CheckPair(V,FO).run(p,w); return b;
+ }
+}.
+
+section OracleBindingProof.
+declare module V <: OracleVC {-FO}.
+declare module T <: OtherSetup {-FO,-V}.
+declare module S <: SigningPart {-FO}.
+declare module A <: AvkCollisionAdv {-FO,-V,-T}.
+local module K = WithVC(V,T,S).
+lemma paper_score &m :
+ Pr[PaperAvkCR(WithVC(V,T,S),FO,A).main() @ &m : res] =
+ Pr[ScoreGame(V,T,A).main() @ &m : res].
+proof.
+byequiv => //; proc; inline K(FO).setup K(FO).acheck Draw(T,A,FO).run Score(V,FO).run.
+seq 5 6 : (={glob V,glob FO} /\ (a,ks,ws,ks',ws'){1}=s{2} /\ pp{1}.`1.`3=p{2}).
++ wp; call (: ={glob FO,glob V}); first by sim.
+  wp; call (: ={glob FO,glob V,glob A}); first by sim.
+  wp; call (: ={glob FO,glob T,glob A}); first by sim.
+  inline FO.init; auto => />. by move=> _ _ [a k w t u].
+sp; wp; if; first by auto => /> /#.
+
+seq 6 2 : (ok{1}=b0{2} /\ ={glob V,glob FO} /\
+ (a,ks,ws,ks',ws'){1}=s1{2} /\ pp{1}.`1.`3=p1{2} /\ a{1}<>None).
++ wp; call (: ={glob FO,glob V}); first by sim.
+  by auto => />; smt().
+if; first by auto => /> /#.
+wp; call (: ={glob FO,glob V}); first by sim.
+by auto => />; smt().
+by auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma score_value h q t :
+ (forall p0 y,
+   phoare [V(FO).commit : arg=(p0,y) /\ FO.h=h /\ setup_ok h p0 /\ admissible y ==>
+    res<>None /\ (oget res).`1=cv h p0 y] = 1%r) =>
+ phoare [Score(V,FO).run : arg=(q,t) /\ FO.h=h /\ setup_ok h q ==> res=collision h q t] = 1%r.
+proof.
+move=> hc; proc; sp; if; last by auto => />; rewrite /collision /#.
+seq 2 : (b=(keyval h q t.`2 t.`3=t.`1) /\ FO.h=h /\ setup_ok h q /\ t.`1<>None /\ p=q /\ s=t) 1%r 1%r 0%r 0%r => //.
++ wp; call (make_value V h q t.`2 t.`3 hc); by auto.
+if; last by auto => />; rewrite /collision /#.
+wp; call (make_value V h q t.`4 t.`5 hc); by auto => />; rewrite /collision /#.
+hoare; wp; call (make_value_h V h q t.`2 t.`3 hc); by auto => /> /#.
+qed.
+
+pred opens h p y i (o : opening option) = o<>None /\
+ verifies h p (cv h p y) i (nth witness y (i-1)) (oget o).
+
+lemma open_pair_value h q t :
+ phi_exp => wmax%r<=f*(1%r-f)*M%r =>
+ (forall y i, phoare [CommitOpen(V,FO).run :
+  arg=(q,y,i) /\ FO.h=h /\ setup_ok h q /\ admissible y /\ 1<=i<=size y
+  ==> opens h q y i res] = 1%r) =>
+ phoare [OpenPair(V,FO).run : arg=(q,t) /\ FO.h=h /\ setup_ok h q
+  ==> collision h q t => accepted h q res] = 1%r.
+proof.
+move=> hp hw ho; proc; sp; if.
++ wp; call (ho (registry t.`4 t.`5) (position t)).
+  call (ho (registry t.`2 t.`3) (position t)).
+  auto => />; move=> hs opn s1 l1 u1 a1 k1 n1 s2 l2 u2 a2 k2 n2 i0 i1 i2.
+  have [ha hb] : admissible (registry t.`2 t.`3) /\ admissible (registry t.`4 t.`5)
+   by split; apply valid_registry; rewrite /valid_keys /valid_stakes /#.
+  move: ha hb; rewrite /admissible; have := collision_opens h q t hp hw; rewrite /collision; smt().
+auto => />; have := collision_opens h q t hp hw; rewrite /can_open /collision /valid_keys /valid_stakes; smt().
+qed.
+
+lemma check_pair_value h q w0 :
+ (forall c i y o, phoare [V(FO).verify :
+     arg=(q,c,i,y,o) /\ FO.h=h ==> res=verifies h q c i y o] = 1%r) =>
+ phoare [CheckPair(V,FO).run : arg=(q,w0) /\ FO.h=h ==> res=accepted h q w0] = 1%r.
+proof.
+move=> hv; proc; sp; if; last by auto => />; rewrite /accepted /#.
+seq 2 : (FO.h=h /\ p=q /\ w=w0 /\ w0<>None /\ (c,i,y,o,z,u)=oget w0 /\ b=verifies h q c i y o) 1%r 1%r 0%r 0%r => //.
++ call (hv (oget w0).`1 (oget w0).`2 (oget w0).`3 (oget w0).`4).
+  by auto => />; case: (oget w0).
+if; last by auto => />; rewrite /accepted; case: (oget w0); smt().
+wp; call (hv (oget w0).`1 (oget w0).`2 (oget w0).`5 (oget w0).`6).
+by auto => />; rewrite /accepted; case: (oget w0); smt().
+hoare; call (_: arg=(q,(oget w0).`1,(oget w0).`2,(oget w0).`3,(oget w0).`4) /\ FO.h=h ==>
+ res=verifies h q (oget w0).`1 (oget w0).`2 (oget w0).`3 (oget w0).`4).
++ conseq (hv (oget w0).`1 (oget w0).`2 (oget w0).`3 (oget w0).`4).
+by auto => />; case: (oget w0).
+qed.
+
+(* A correctness hypothesis on CommitOpen is evaluated with honest auxiliary
+   data. The reduction makes two commitments and opens one position in each. *)
+lemma oracle_vc_modular_iv &m :
+ phi_exp => wmax%r<=f*(1%r-f)*M%r =>
+ hoare [V(FO).setup : true ==> setup_ok FO.h res] =>
+ (forall h p y, phoare [V(FO).commit : arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+  res<>None /\ (oget res).`1=cv h p y] = 1%r) =>
+ (forall h p y i, phoare [CommitOpen(V,FO).run :
+  arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+  ==> opens h p y i res] = 1%r) =>
+ (forall h p c i y o, phoare [V(FO).verify :
+  arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o] = 1%r) =>
+ Pr[PaperAvkCR(WithVC(V,T,S),FO,A).main() @ &m : res] <=
+ Pr[OracleBinding(V,BindAdv(V,T,A)).main() @ &m : res].
+proof.
+move=> hp hw hs hc ho hv; rewrite (paper_score &m).
+byequiv (: ={glob V,glob T,glob A} ==> res{1} => res{2}) => //.
+proc; inline BindAdv(V,T,A,FO).find.
+seq 3 4 : (p{1}=p0{2} /\ ={p,FO.h,s} /\ setup_ok FO.h{1} p{1}).
++ wp; call (: ={glob FO,glob A,glob T}); first by sim.
+  wp; call (: ={glob FO} /\ ={glob V} ==> ={res,glob FO} /\ setup_ok FO.h{1} res{1}).
+  - conseq (_: ={glob FO,glob V} ==> ={res,glob FO}) hs => //.
+    by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},p{1},s{1} => h q t.
+seq 1 2 : (p{2}=q /\ FO.h{2}=h /\ (b{1} => accepted h q w{2})).
++ wp; call{2} (open_pair_value h q t hp hw (ho h q)).
+  call{1} (score_value h q t (hc h)); by auto => /> /#.
+exlim w{2} => w0; call{2} (check_pair_value h q w0 (hv h q)); by auto => /> /#.
+qed.
+end section OracleBindingProof.

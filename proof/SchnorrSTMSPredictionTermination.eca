@@ -60,7 +60,7 @@ sp; if.
 + wp; call (schnorr_sig_ll (RuntimeCoreOracle(O)) prediction_core_oracle_ll); auto.
 qed.
 lemma prediction_hash_ll : islossless T.HPP.h.
-proof. proc; auto => />; smt(dinter_ll T.M_ge2). qed.
+proof. proc; auto => />; smt(dinter_ll T.M_ge1). qed.
 lemma prediction_game_init_ll :
  islossless T.UOP(T.ALI(Schnorr,Hash,RuntimeComponent(O)),Go).init.
 proof. proc; auto. qed.

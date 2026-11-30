@@ -1,0 +1,378 @@
+(* Modular security bounds with the paper's source experiments. *)
+require import AllCore List FSet FMap Distr RealExp.
+require STMSMSTargets.
+clone include STMSMSTargets.
+
+lemma paper_modular_security_i
+ (MSc <: MS.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO})
+ (H <: LH.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc})
+ (P <: PS.PS {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H})
+ (C <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-MSc,-H,-P}) &m :
+ VC.perfectly_correct =>
+ Pr[PaperAvkCorr(STMSc(MSc,H,P),C).main() @ &m : res] = 0%r.
+proof.
+rewrite (paper_avk_correctness MSc H P C &m).
+exact (stms_modular_security_i FO MSc H P (PaperAvkCorrAdapter(C)) &m).
+qed.
+
+(* The public AVK-CR finalizer first rejects a bottom aggregate key. *)
+module type AvkCollisionAdv (R : STMS.Oracle) = {
+  proc find(p : rpp * ps_pp) : avk option * vk option list * int list * vk option list * int list
+}.
+module PaperAvkCR (S : STMS.Scheme) (R : STMS.Oracle_i) (A : AvkCollisionAdv) = {
+  proc main() : bool = {
+    var pp, a, ks, ws, ks', ws', ok;
+    R.init();
+    pp <@ S(R).setup();
+    (a,ks,ws,ks',ws') <@ A(R).find(pp);
+    ok <- false;
+    if (a <> None) {
+      ok <@ S(R).acheck(pp,ks,ws,oget a);
+      if (ok) {
+        ok <@ S(R).acheck(pp,ks',ws',oget a);
+        ok <- ok /\ (ks,ws) <> (ks',ws');
+      }
+    }
+    return ok;
+  }
+}.
+module TypedCollision (A : AvkCollisionAdv) (R : STMS.Oracle) = {
+  proc find(pp : rpp * ps_pp) : avk * vk option list * int list * vk option list * int list = {
+    var a,ks,ws,ks',ws';
+    (a,ks,ws,ks',ws') <@ A(R).find(pp);
+    if (a=None) { ks' <- ks; ws' <- ws; }
+    return (oget a,ks,ws,ks',ws');
+  }
+}.
+module LiftCollision (A : STMS.Adv_AvkCR) (R : STMS.Oracle) = {
+  proc find(pp : rpp * ps_pp) : avk option * vk option list * int list * vk option list * int list = {
+    var a,ks,ws,ks',ws';
+    (a,ks,ws,ks',ws') <@ A(R).find(pp);
+    return (Some a,ks,ws,ks',ws');
+  }
+}.
+section Collision.
+declare module R <: STMS.Oracle_i.
+declare module MSc <: MS.Scheme {-R}.
+declare module H <: LH.Scheme {-R,-MSc}.
+declare module P <: PS.PS {-R,-MSc,-H}.
+local module S = STMSc(MSc,H,P).
+
+lemma paper_avkcr (A <: AvkCollisionAdv {-R,-MSc,-H,-P}) &m :
+ Pr[PaperAvkCR(STMSc(MSc,H,P),R,A).main() @ &m : res] =
+ Pr[STMS.AvkCR(STMSc(MSc,H,P),R,TypedCollision(A)).main() @ &m : res].
+proof.
+byequiv => //; proc; inline TypedCollision(A,R).find S(R).acheck.
+wp; call (: ={glob R}); first by sim.
+wp; call (: ={glob R,glob MSc,glob H,glob P}); first by sim.
+call (: true); by auto => /> /#.
+qed.
+
+lemma paper_modular_security_iv (A <: AvkCollisionAdv {-R,-MSc,-H,-P}) &m :
+ phi_exp => wmax%r <= f * (1%r-f) * M%r => VC.perfectly_correct =>
+ Pr[PaperAvkCR(STMSc(MSc,H,P),R,A).main() @ &m : res] <=
+ Pr[VC.Binding(BBind(MSc,H,P,R,TypedCollision(A))).main() @ &m : res].
+proof.
+rewrite (paper_avkcr A &m).
+exact (stms_modular_security_iv R MSc H P (TypedCollision(A)) &m).
+qed.
+end section Collision.
+
+section PaperAggregateCorrectness.
+declare module MSc <: MS.Scheme
+  {-Public, -Stop, -Abort, -FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch}.
+declare module H <: LH.Scheme
+  {-Public, -Stop, -Abort, -FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc}.
+declare module P <: PS.PS
+  {-Public, -Stop, -Abort, -FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc, -H}.
+declare module A <: STMS.Adv_AggCorr
+  {-Public, -Stop, -Abort, -FO, -STMS.STMSO, -MS.MSO, -REO, -GR, -CntO, -Budget, -Watch, -MSc, -H, -P}.
+
+
+local lemma correctness_collision &m :
+ Pr[STMS.AvkCR(STMSc(MSc,H,P),FO,BAvkC(MSc,H,P,Normalize(PaperCorrectnessAdapter(A)))).main() @ &m : res] =
+ Pr[PaperAvkCR(STMSc(MSc,H,P),FO,LiftCollision(BAvkC(MSc,H,P,Normalize(PaperCorrectnessAdapter(A))))).main() @ &m : res].
+proof.
+byequiv => //; proc; inline LiftCollision(BAvkC(MSc,H,P,Normalize(PaperCorrectnessAdapter(A))),FO).find STMSc(MSc,H,P,FO).acheck.
+seq 3 4 : (={pp} /\ (a,vks,ws,vks',ws'){1}=(a0,ks0,ws0,ks'0,ws'0){2}).
++ sim (: ={glob FO,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,glob Budget,glob Public,glob Stop}); auto => /> /#.
+by auto => /> /#.
+qed.
+
+(* All component premises below are the existing Corr premises. The
+   universal A_qgen premise is replaced by the real-experiment budget. *)
+lemma paper_modular_security_ii &m :
+ (forall pms k m s (g : glob MSc),
+  phoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g] = 1%r) =>
+ (forall pms ks (g : glob MSc),
+  phoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+          ==> res = akey_f FO.h pms ks /\ (glob MSc) = g] = 1%r) =>
+ (forall pms l (g : glob MSc),
+  phoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+          ==> res = asig_f FO.h pms l /\ (glob MSc) = g] = 1%r) =>
+ (forall pms ak m tt (g : glob MSc),
+  phoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+          ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g] = 1%r) =>
+ (forall k x (g : glob H),
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r) =>
+ (equiv [MSc(FO).gen ~ GenD.gen : ={arg, glob MSc, glob FO}
+         ==> ={res, glob MSc, glob FO}]) =>
+ (hoare [MSc(FO).setup : true ==> pp_ok FO.h res]) =>
+ (forall h pms k,
+  pp_ok h pms => k \in dgen h pms => kp_valid h pms k.`1 k.`2) =>
+ (forall h pms s v,
+  kp_valid h pms s v => pp_ok h pms) =>
+ (forall h pms,
+  is_lossless (dgen h pms)) =>
+ (forall pms s v x,
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r) =>
+ (forall h pms s v (tp : topic) j,
+  kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
+  projf h pms s (enc_top tp) <> None
+  /\ enc_lot (enc_top tp) j (oget (projf h pms s (enc_top tp))) <> None) =>
+ (forall h pms x (l : (vk * sig) list),
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l) =>
+ (islossless MSc(FO).sig) =>
+ (islossless P(RS(MSc, H, FO), FO).prove) =>
+ (islossless P(RS(MSc, H, FO), FO).verify) =>
+ (islossless H(FO).gen) =>
+ (islossless MSc(FO).setup) =>
+ (islossless P(RS(MSc, H, FO), FO).setup) =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless A(RO, O).setw) =>
+ (forall (RO <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}),
+  islossless RO.get => islossless O.gen => islossless O.corrupt =>
+  islossless O.sign => islossless A(RO, O).find) =>
+ hoare [Experiment(STMSc(MSc,H,P),Observe(PaperCorrectnessAdapter(A))).main : true ==> Watch.used<=qgen] =>
+
+  VC.perfectly_correct =>
+  (forall (B <: PS.Adv_Complete {-P, -FO}),
+     hoare[PS.Complete(RS(MSc, H), P, FO, B).main : true ==> !res]) =>
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[PaperCorrectness(STMSc(MSc, H, P), A).main() @ &m : res]
+  <=   Pr[PaperAvkCR(STMSc(MSc, H, P), FO, LiftCollision(BAvkC(MSc, H, P, Normalize(PaperCorrectnessAdapter(A))))).main() @ &m : res]
+     + qgen%r * `|2%r * Pr[RandExt(MSc, H, FO, Brand(MSc, H, P, Normalize(PaperCorrectnessAdapter(A)))).main() @ &m : res] - 1%r|
+     + exp (- eta_ * n%r).
+proof.
+move=> hv hk ha hav he hg hp hd hkp hll hs henc hagg hsig hprove hverify
+ hhash hsetup hpset hsetw hfind hbudget hvc hps hf hphi hb.
+rewrite (paper_correctness MSc H P A &m)
+ -(correctness_collision &m).
+have bound := stms_modular_security_ii_real_budget MSc H P (PaperCorrectnessAdapter(A)) &m
+ hv hk ha hav he hg hp hd hkp hll hs henc hagg hsig hprove hverify hhash hsetup hpset
+ (paper_setw_ll MSc H P A hsetw) (paper_find_ll MSc H P A hfind) hbudget hvc hps hf hphi hb.
+have hq : 0%r <= qgen%r by smt(ge1_qgen).
+smt(StdOrder.RealOrder.ler_norm).
+qed.
+end section PaperAggregateCorrectness.
+
+section PaperUnforgeability.
+declare module MSc <: MS.Scheme
+  {-MP.MS.MSO,-MP.Abort,-MP.Handles,-Stop, -Public, -Abort, -Budget, -CntO, -Watch, -Registry, -FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -GF}.
+declare module H <: LH.Scheme
+  {-MP.MS.MSO,-MP.Abort,-MP.Handles,-Stop, -Public, -Abort, -Budget, -CntO, -Watch, -Registry, -FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -GF, -MSc}.
+declare module P <: PS.PS
+  {-MP.MS.MSO,-MP.Abort,-MP.Handles,-Stop, -Public, -Abort, -Budget, -CntO, -Watch, -Registry, -FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -GF, -MSc, -H}.
+declare module X <: PS.Extractor
+  {-MP.MS.MSO,-MP.Abort,-MP.Handles,-Stop, -Public, -Abort, -Budget, -CntO, -Watch, -Registry, -FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -GF, -MSc, -H, -P}.
+declare module A <: STMS.Adv_UF
+  {-MP.MS.MSO,-MP.Abort,-MP.Handles,-Stop, -Public, -Abort, -Budget, -CntO, -Watch, -Registry, -FO, -PS.Traced, -STMS.STMSO, -MS.MSO, -UGO, -GV2, -GV, -GF, -MSc, -H, -P, -X}.
+
+(* -------------------------------------------------------------------- *)
+(* Step 0: hypotheses on the components.                                *)
+
+(* Determinism of the MS verifiers and aggregation, and of Hash.Eval.   *)
+declare axiom ver_det pms k m s (g : glob MSc) :
+  phoare [MSc(FO).ver : arg = (pms, k, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms k m s /\ (glob MSc) = g] = 1%r.
+
+declare axiom akey_det pms ks (g : glob MSc) :
+  phoare [MSc(FO).akey : arg = (pms, ks) /\ (glob MSc) = g
+          ==> res = akey_f FO.h pms ks /\ (glob MSc) = g] = 1%r.
+
+declare axiom asig_det pms l (g : glob MSc) :
+  phoare [MSc(FO).asig : arg = (pms, l) /\ (glob MSc) = g
+          ==> res = asig_f FO.h pms l /\ (glob MSc) = g] = 1%r.
+
+declare axiom aver_det pms ak m tt (g : glob MSc) :
+  phoare [MSc(FO).aver : arg = (pms, ak, m, tt) /\ (glob MSc) = g
+          ==> res = aver_f FO.h pms ak m tt /\ (glob MSc) = g] = 1%r.
+
+declare axiom eval_det k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = eval_f FO.h k x /\ (glob H) = g] = 1%r.
+
+(* The augmented setup simulates the honest setup                       *)
+(* ([def:ps-knowledge-soundness]): same public parameters, same         *)
+(* component states, same oracle.  The honest setup leaves the state of *)
+(* P as setup_plus does (it does not touch it).                         *)
+declare axiom setup_plus_sim :
+  equiv [P(RS(MSc, H, FO), FO).setup ~ X(PS.Traced(FO)).setup_plus :
+         ={arg, glob FO, glob P, glob MSc, glob H}
+         ==> res{1} = res{2}.`1 /\ ={glob FO, glob P, glob MSc, glob H}].
+
+(* Domain separation: the honest MS algorithms run by the MS game       *)
+(* challengers (setup, key generation, signing) never query the H_PS    *)
+(* part of the oracle, so running them on the traced oracle leaves the  *)
+(* trace as it is.                                                      *)
+declare axiom setup_tr :
+  equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+         ={glob MSc, glob FO, PS.Traced.tr}
+         ==> ={res, glob MSc, glob FO, PS.Traced.tr}].
+
+declare axiom gen_tr :
+  equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+         ={arg, glob MSc, glob FO, PS.Traced.tr}
+         ==> ={res, glob MSc, glob FO, PS.Traced.tr}].
+
+declare axiom hgen_tr :
+  equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+         ={glob H, glob FO, PS.Traced.tr}
+         ==> ={res, glob H, glob FO, PS.Traced.tr}].
+
+declare axiom msig_tr :
+  equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+         ={arg, glob MSc, glob FO, PS.Traced.tr}
+         ==> ={res, glob MSc, glob FO, PS.Traced.tr}].
+
+(* Algorithms are PPT, in particular they terminate.                   *)
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom verify_ll :
+  islossless P(RS(MSc, H, PS.Traced(FO)), PS.Traced(FO)).verify.
+
+
+local module BM = BMS(MSc,H,P,X,PaperUFAdapter(A)).
+local module BT = BBatch(MSc,H,P,X,PaperUFAdapter(A)).
+local lemma agg_target &m :
+ Pr[MS.AggUF(MSc,FO,BM).main() @ &m : res] =
+ Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(BM)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GF,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} ==> ={res}) => //; proc.
+seq 4 5 : ((m,vks,t){1}=r{2} /\ ={b,glob MSc,glob FO} /\ !b{1} /\
+ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2}).
++ inline MP.GuardAggUF(BM,MP.PaperRO(FO),MP.PaperO(MSc,FO)).run MP.Handles.init.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GF,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} ==>
+    ={res,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}).
+  - proc; sim (FO.get ~ MP.PaperRO(FO).get : ={glob FO})
+      (MS.MSO(MSc,FO).gen ~ MP.Guard(MP.PaperO(MSc,FO)).gen : ={glob FO,glob MSc})
+      (MS.MSO(MSc,FO).corrupt ~ MP.Guard(MP.PaperO(MSc,FO)).corrupt : ={glob FO,glob MSc})
+      (MS.MSO(MSc,FO).sign ~ MP.Guard(MP.PaperO(MSc,FO)).sign : ={glob FO,glob MSc})
+      / ((glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}) : (={tt,z,GV.m,glob MSc,glob FO}).
+    * conseq (modular_guard_sign MSc) => /> /#.
+    * conseq (modular_guard_corrupt MSc) => /> /#.
+    * conseq (modular_guard_gen MSc) => /> /#.
+    * proc*; inline MP.PaperRO(FO).get FO.get; by auto => /> /#.
+  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (: ={glob FO}); first by sim.
+  inline FO.init; by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+inline MP.AggUFFinish(MSc,FO).run; sp; if; first by auto => />; rewrite /MP.MS.signed_on /MS.signed_on; smt().
++ seq 1 1 : (={avk,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2}
+    /\ m{1}=m{2} /\ t{1}=t{2} /\ !b{1} /\ !b0{2}).
+  - call (: ={glob FO}); first by sim. by auto => /> /#.
+  sp; if => //; last by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim. by auto => /> /#.
+by auto => /> /#.
+qed.
+
+local lemma batch_target &m :
+ Pr[MS.Batch(MSc,FO,BT).main() @ &m : res] = Pr[PaperBatch(MSc,BT).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GF,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} ==> ={res}) => //; proc.
+seq 4 5 : (={m,l,b,glob MSc,glob FO} /\ !b{1} /\ MS.MSO.pp{1}=MP.MS.MSO.pp{2} /\ !MP.Abort.failed{2}).
++ call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GF,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} /\ !MP.Abort.failed{2} ==> ={res,glob MSc,glob FO} /\ !MP.Abort.failed{2}).
+  - proc; sim (FO.get ~ MP.PaperRO(FO).get : ={glob FO}) / (!MP.Abort.failed{2}) :
+       (={glob FO,glob MSc,GV.m,GV.zo,GV.c});
+       try by proc*; inline MP.PaperRO(FO).get FO.get; auto => /> /#; try by auto => /> /#.
+  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (: ={glob FO}); first by sim.
+  inline FO.init; by auto => /> /#.
+if; first by auto => /> /#.
++ wp; call (_ : ={arg,glob FO,glob MSc} ==> ={res}); first by sim (: ={glob FO,glob MSc}).
+  while (={m,l,i,bad,glob MSc,glob FO} /\ MS.MSO.pp{1}=MP.MS.MSO.pp{2}).
+  - wp; call (: ={glob FO}); first by sim. by auto => /> /#.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+local module L = Blot(MSc,H,P,X,PaperUFAdapter(A)).
+local lemma lottery_target &m :
+ Pr[UnGrind(MSc,H,FO,L).main() @ &m : res] =
+ Pr[PaperUnGrind(MSc,H,GuardUG(L)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} ==> ={res}) => //; proc.
+seq 14 15 : (={w,b,glob MSc,glob H,glob P,glob X,glob A,glob FO,glob UGO,
+ glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=size w{1}).
++ inline GuardUG(L,AbortRO,PaperUGO(MSc)).setw.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop} /\ !Abort.failed{2}
+     ==> ={res,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,
+     glob STMS.STMSO,glob Public,glob Stop} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO}) / (!Abort.failed{2}) : (={w,ok,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop});
+      try by proc; inline AbortRO.get FO.get; auto => /> /#; try by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  rnd; call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => /> /#.
+if => //.
+seq 4 4 : (={u,vks,sl,b,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
++ call (_ : ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,
+               glob Public,glob Stop,glob UGO} /\ !Abort.failed{2} /\
+    Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+    Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}
+    ==> ={res,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO})
+      (UGO(MSc,FO).gen ~ GuardUGO(PaperUGO(MSc)).gen : ={glob UGO,glob MSc,glob FO})
+      (UGO(MSc,FO).corrupt ~ GuardUGO(PaperUGO(MSc)).corrupt : ={glob UGO,glob MSc,glob FO})
+      (UGO(MSc,FO).reveal ~ GuardUGO(PaperUGO(MSc)).reveal : ={glob UGO,glob MSc,glob FO})
+      / (!Abort.failed{2} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+      Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}) :
+      (={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob GV,glob GV2,glob PS.Traced,glob STMS.STMSO,glob Public,glob Stop,glob UGO}).
+    * conseq (guarded_reveal MSc) => /> /#.
+    * conseq (guarded_corrupt MSc) => /> /#.
+    * conseq (guarded_gen MSc) => /> /#.
+    * proc*; inline AbortRO.get FO.get; by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+by sim.
+qed.
+
+local lemma uf_collision &m :
+ Pr[STMS.AvkCR(STMSc(MSc,H,P),FO,BAvk(MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] =
+ Pr[PaperAvkCR(STMSc(MSc,H,P),FO,LiftCollision(BAvk(MSc,H,P,PaperUFAdapter(A)))).main() @ &m : res].
+proof.
+byequiv => //; proc; inline LiftCollision(BAvk(MSc,H,P,PaperUFAdapter(A)),FO).find STMSc(MSc,H,P,FO).acheck.
+seq 3 4 : (={pp} /\ (a,vks,ws,vks',ws'){1}=(a0,ks0,ws0,ks'0,ws'0){2}).
++ sim (: ={glob FO,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,glob Budget,glob Public,glob Stop}); auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma paper_modular_security_iii &m :
+ islossless P(RS(MSc,H,FO),FO).verify =>
+  VC.perfectly_correct =>
+  Pr[PaperUF(STMSc(MSc, H, P), A).main() @ &m : res]
+  <=   Pr[PS.Extract(RS(MSc, H), P, X, FO, BPS(MSc, H, P, PaperUFAdapter(A))).main() @ &m : res]
+     + Pr[PaperAvkCR(STMSc(MSc, H, P), FO, LiftCollision(BAvk(MSc, H, P, PaperUFAdapter(A)))).main() @ &m : res]
+     + Pr[VC.Binding(BVC(MSc, H, P, X, PaperUFAdapter(A))).main() @ &m : res]
+     + 2%r * Pr[PaperBatch(MSc, BBatch(MSc, H, P, X, PaperUFAdapter(A))).main() @ &m : res]
+     + Pr[MP.PaperAggUF(MSc, FO, MP.GuardAggUF(BMS(MSc, H, P, X, PaperUFAdapter(A)))).main() @ &m : res]
+     + Pr[PaperUnGrind(MSc, H, GuardUG(Blot(MSc, H, P, X, PaperUFAdapter(A)))).main() @ &m : res].
+proof.
+move=> public_verify_ll hvc.
+rewrite -(uf_collision &m) -(lottery_target &m) -(agg_target &m) -(batch_target &m).
+have hterm : islossless STMSc(MSc,H,P,FO).aver.
++ proc; sp; if; last by auto.
+  by call public_verify_ll; auto.
+have hsrc := paper_unforgeability MSc H P A &m hterm.
+have hred := stms_modular_security_iii MSc H P X (PaperUFAdapter(A))
+ ver_det akey_det asig_det aver_det eval_det setup_plus_sim setup_tr gen_tr hgen_tr msig_tr
+ extract_ll verify_ll &m hvc.
+smt().
+qed.
+end section PaperUnforgeability.

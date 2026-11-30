@@ -234,15 +234,22 @@ op qchal : int.
 (* ==================================================================== *)
 (* [thm:schnorr-ms-security] (vi): projection uniqueness.               *)
 (* ==================================================================== *)
+(* Count only adversarial H2 calls in the real experiment, including repeats.
+   Signing and the two terminal verifications use the ordinary oracle. *)
+module ObserveUnique (A : MS.Adv_ProjUnique) (R : MS.Oracle) (O : MS.GOracles) = {
+  proc run(p : pp) : group * msg * sig * sig = {
+    var r;
+    Cnt.c <- 0;
+    r <@ A(Cnt(R),O).run(p);
+    return r;
+  }
+}.
+
 section ProjUniqueness.
 
 declare module A <: MS.Adv_ProjUnique {-SRO, -BadRO, -Cnt, -MS.MSO}.
 
 declare axiom ge0_qchal : 0 <= qchal.
-
-(* A makes at most Q_chal queries to H_2.                               *)
-declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
-  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
 
 (* G_1: the adversary and the final verifications query H through the   *)
 (* bad-checking, counting oracle; signing queries the oracle directly.  *)
@@ -308,16 +315,6 @@ case: (s0{hr}.`1 = ofR1 (oget mm2.[Q1 MS.MSO.pp{hr}.`1 m{hr}]) ^ loge vk{hr}) =>
 by apply hv1; apply hf0; rewrite /cpfalse /verT /= h0.
 qed.
 
-local lemma g1_cnt : hoare [G1.main : true ==> Cnt.c <= qchal + 2].
-proof.
-proc.
-seq 5 : (Cnt.c = 0); 1: by inline *; auto.
-seq 1 : (Cnt.c <= qchal); 1: by call (A_qchal BadRO (MS.MSO(Schnorr, SRO))).
-if; last by auto => />; smt(ge0_qchal).
-seq 1 : (Cnt.c <= qchal + 1).
-- by exlim Cnt.c => c1; call (ver_cnt c1); auto => /> /#.
-by wp; exlim Cnt.c => c2; call (ver_cnt c2); auto => /> /#.
-qed.
 local lemma g1_fel &m :
   Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c <= qchal + 2] <= (qchal + 2)%r * (1%r / order%r).
 proof.
@@ -332,6 +329,58 @@ move=> b c; proc; inline *; rcondf 1; 1: by auto.
 by sp; if; auto => />; smt(badq_Q1).
 qed.
 
+local lemma counted_ver k :
+ equiv [Schnorr(SRO).ver ~ Schnorr(Cnt(BadRO)).ver :
+ ={arg,SRO.m} /\ Cnt.c{2}=k ==> ={res,SRO.m} /\ Cnt.c{2}<=k+1].
+proof. by conseq ver_eq _ (ver_cnt k) => /> /#. qed.
+
+local lemma real_unique_g1 :
+ equiv [MS.ProjUnique(Schnorr,SRO,ObserveUnique(A)).main ~ G1.main :
+ ={glob A} ==> ={res} /\ Cnt.c{2}<=Cnt.c{1}+2].
+proof.
+proc; inline ObserveUnique(A,SRO,MS.MSO(Schnorr,SRO)).run.
+seq 5 5 : (={glob A,b,SRO.m,glob MS.MSO,Cnt.c} /\ p{1}=MS.MSO.pp{2}).
++ by inline *; auto.
+seq 1 1 : (={b,SRO.m,glob MS.MSO,Cnt.c} /\ r{1}=(vk,m,s0,s1){2}).
++ call (: ={SRO.m,glob MS.MSO,Cnt.c}); 1..3: by sim.
+  - proc; inline SRO.get BadRO.get; sim; auto => /> /#.
+  by auto => /> /#.
+sp; if => //; last by auto => /> /#.
+exlim Cnt.c{2} => k.
+seq 1 1 : (={b0,vk,m,s1,SRO.m,glob MS.MSO,s0} /\ Cnt.c{1}=k /\ Cnt.c{2}<=k+1).
++ call (counted_ver k); by auto => /> /#.
+exlim Cnt.c{2} => k1.
+wp; call (counted_ver k1); by auto => /> /#.
+qed.
+
+(* The failure-event bound already restricts the final counter. Thus a
+   real-run budget suffices without any hypothesis on replacement oracles. *)
+lemma schnorr_proj_unique_bounded_wins &m :
+  Pr[MS.ProjUnique(Schnorr,SRO,ObserveUnique(A)).main() @ &m : res /\ Cnt.c<=qchal]
+  <= (qchal+2)%r / order%r.
+proof.
+have h : Pr[MS.ProjUnique(Schnorr,SRO,ObserveUnique(A)).main() @ &m : res /\ Cnt.c<=qchal]
+ <= Pr[G1.main() @ &m : BadRO.bad /\ Cnt.c<=qchal+2].
++ byequiv (: ={glob A} ==> (res{1} /\ Cnt.c{1}<=qchal) =>
+     BadRO.bad{2} /\ Cnt.c{2}<=qchal+2) => //.
+  by conseq real_unique_g1 _ g1_bad => /> /#.
+have hf := g1_fel &m.
+by rewrite RField.mul1r in hf; smt().
+qed.
+(* A makes at most Q_chal queries to H_2.                               *)
+declare axiom A_qchal (O <: MS.Oracle {-A, -Cnt}) (Go <: MS.GOracles {-A, -Cnt}) :
+  hoare [A(Cnt(O), Go).run : Cnt.c = 0 ==> Cnt.c <= qchal].
+
+local lemma g1_cnt : hoare [G1.main : true ==> Cnt.c <= qchal + 2].
+proof.
+proc.
+seq 5 : (Cnt.c = 0); 1: by inline *; auto.
+seq 1 : (Cnt.c <= qchal); 1: by call (A_qchal BadRO (MS.MSO(Schnorr, SRO))).
+if; last by auto => />; smt(ge0_qchal).
+seq 1 : (Cnt.c <= qchal + 1).
+- by exlim Cnt.c => c1; call (ver_cnt c1); auto => /> /#.
+by wp; exlim Cnt.c => c2; call (ver_cnt c2); auto => /> /#.
+qed.
 local lemma g1_post : hoare [G1.main : true ==> (res => BadRO.bad) /\ Cnt.c <= qchal + 2].
 proof. by conseq g1_bad g1_cnt. qed.
 

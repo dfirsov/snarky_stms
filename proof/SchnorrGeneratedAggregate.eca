@@ -1,0 +1,260 @@
+(* A constituent is selected from the public output before verification.
+   Eager sampling on the paper's bounded input domain lets the aggregate
+   and individual verifiers read the same answers in any order. *)
+require import AllCore List FMap FSet Distr Finite.
+require PROM FinType SchnorrGeneratedSecurity.
+clone include SchnorrGeneratedSecurity.
+
+clone PROM.FullRO as HashRO with type in_t <- in_t, type out_t <- out_t,
+ op dout <- native_dout, type d_in_t <- unit, type d_out_t <- bool.
+clone FinType.FinType as PublicInputs with type t = in_t.
+clone HashRO.FinEager as Eager with theory FinFrom <- PublicInputs.
+
+module type Trial (R:MS.Oracle) = { proc play() : bool }.
+module Initialized (R:MS.Oracle) = {
+ proc init() = { }
+ proc get = R.get
+}.
+module LazyTrial (T:Trial) = {
+ proc main() = { var b; UniformRO.init(); b <@ T(UniformRO).play(); return b; }
+}.
+module Tester (T:Trial) (G:HashRO.RO) = {
+ proc distinguish(x:unit) = { var b; b <@ T(G).play(); return b; }
+}.
+module EagerTrial (T:Trial) = {
+ proc main() = { var b; Eager.FunRO.init(); b <@ T(Eager.FunRO).play(); return b; }
+}.
+lemma raw_get : equiv [UniformRO.get ~ HashRO.RO.get :
+ ={arg} /\ UniformRO.tab{1}=HashRO.RO.m{2} ==> ={res} /\ UniformRO.tab{1}=HashRO.RO.m{2}].
+proof.
+proc; if{1}.
++ by rcondt{2} 2; auto.
+by rcondf{2} 2; auto => />; smt(native_dout_ll).
+qed.
+lemma real_full (T <: Trial {-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO}) &m :
+ Pr[LazyTrial(T).main() @ &m : res]=Pr[EagerTrial(T).main() @ &m : res].
+proof.
+have -> : Pr[LazyTrial(T).main() @ &m : res]=Pr[HashRO.MainD(Tester(T),HashRO.RO).distinguish() @ &m : res].
++ byequiv (: ={glob T} ==> ={res}) => //; proc; inline Tester(T,HashRO.RO).distinguish; wp.
+  call (: UniformRO.tab{1}=HashRO.RO.m{2}); first by conseq raw_get.
+  by inline *; auto.
+rewrite (Eager.pr_RO_FinRO_D native_dout_ll (Tester(T)) &m tt (fun b=>b))
+ (Eager.pr_FinRO_FunRO_D native_dout_ll (Tester(T)) &m tt (fun b=>b)).
+byequiv (: ={glob T} ==> ={res}) => //; proc; inline Tester(T,Eager.FunRO).distinguish; wp.
+call (: ={glob Eager.FunRO}); first by sim. by inline *; auto.
+qed.
+module AggregateTrial (A:MS.Adv_AggUF) (R:MS.Oracle) = { proc play = MS.AggUF(Native,Initialized(R),A).main }.
+module IndividualTrial (A:MS.Adv_HMS) (R:MS.Oracle) = { proc play = MS.IndvUF(Native,Initialized(R),A).main }.
+lemma agg_trial (A <: MS.Adv_AggUF {-MS.MSO,-UniformRO}) &m :
+ Pr[MS.AggUF(Native,UniformRO,A).main() @ &m : res]=Pr[LazyTrial(AggregateTrial(A)).main() @ &m : res].
+proof. byequiv (: ={glob A} ==> ={res}) => //; proc; inline AggregateTrial(A,UniformRO).play Initialized(UniformRO).init.
+swap{2} 1 1; by sim (: ={glob MS.MSO,glob UniformRO}). qed.
+lemma uf_trial (A <: MS.Adv_HMS {-MS.MSO,-UniformRO}) &m :
+ Pr[MS.IndvUF(Native,UniformRO,A).main() @ &m : res]=Pr[LazyTrial(IndividualTrial(A)).main() @ &m : res].
+proof. byequiv (: ={glob A} ==> ={res}) => //; proc; inline IndividualTrial(A,UniformRO).play Initialized(UniformRO).init.
+swap{2} 1 1; by sim (: ={glob MS.MSO,glob UniformRO}). qed.
+
+op verifies (f:in_t->out_t) (p:pp) v m (s:sig) =
+ good p.`1 v /\ member p.`1 s.`1 /\
+ s.`2=ofR2 (f (Q2 p.`1 p.`3 (transcript p.`1 m (ofR1 (f (Q1 p.`1 p.`2 m))) v s.`1 s.`2 s.`3))).
+lemma eager_verify p v m s : phoare [Native(Initialized(Eager.FunRO)).ver :
+ arg=(p,v,m,s) ==> res=verifies Eager.FunRO.f p v m s]=1%r.
+proof. by proc; inline *; auto => />; rewrite /verifies; smt(). qed.
+lemma eager_aggregate p vs mx ss : phoare [Native(Initialized(Eager.FunRO)).aver :
+ arg=(p,vs,mx,ss) ==> res => size vs=size ss /\
+ forall j, 0<=j<size vs => verifies Eager.FunRO.f p (nth witness vs j) mx (nth witness ss j)]=1%r.
+proof.
+proc; sp; if; last by auto.
+wp; while (pp=p /\ avk=vs /\ t=ss /\ m=mx /\ size vs=size ss /\ 0<=i<=size vs /\
+ (b => forall j, 0<=j<i => verifies Eager.FunRO.f p (nth witness vs j) mx (nth witness ss j))) (size vs-i).
++ move=> n; wp; ecall (eager_verify pp (nth witness avk i) m (nth witness t i)); auto => />; smt().
+by auto => />; smt(size_ge0).
+qed.
+
+lemma selh_spec hon sgnd vk m vks :
+  (exists i, i \in hon /\ selp sgnd vk m vks i) =>
+  selh hon sgnd vk m vks \in hon /\ selp sgnd vk m vks (selh hon sgnd vk m vks).
+proof.
+move=> [i [hi hp]]; rewrite /selh.
+have hin : i \in filter (selp sgnd vk m vks) (elems hon) by rewrite mem_filter -memE.
+have : head witness (filter (selp sgnd vk m vks) (elems hon)) \in filter (selp sgnd vk m vks) (elems hon).
+- by move: hin; case: (filter (selp sgnd vk m vks) (elems hon)).
+by rewrite mem_filter -memE => -[].
+qed.
+
+module ER = Initialized(Eager.FunRO).
+module Keys = MS.MSO(Native,ER).
+
+lemma selected_verified hon sg vk mx vs ss f p :
+ (exists i, i \in hon /\ selp sg vk mx vs i) =>
+ (forall j, 0<=j<size vs => verifies f p (nth witness vs j) mx (nth witness ss j)) =>
+ let i=selh hon sg vk mx vs in
+ verifies f p (oget vk.[i]) mx (nth witness ss (index (oget vk.[i]) vs)).
+proof.
+move=> hex h; have [_ [_ [_ hin]]] := selh_spec _ _ _ _ _ hex.
+move: (h (index (oget vk.[selh hon sg vk mx vs]) vs)).
+by rewrite index_ge0 index_mem hin nth_index.
+qed.
+
+section Selection.
+declare module A <: MS.Adv_AggUF {-MS.MSO,-CAL,-Eager.FunRO,-HashRO.RO,-HashRO.FRO,-UniformRO}.
+lemma select_game : equiv [MS.AggUF(Native,ER,A).main ~ MS.IndvUF(Native,ER,CA(A)).main :
+ ={glob A,glob Eager.FunRO} ==> res{1} => res{2}].
+proof.
+proc; inline{2} CA(A,ER,Keys).run.
+seq 3 8 : (={glob A,glob Eager.FunRO,glob MS.MSO} /\ !b{1} /\ !b{2} /\ pp{2}=MS.MSO.pp{2}
+ /\ CAL.hon{2}=MS.MSO.hon{2} /\ CAL.cor{2}=MS.MSO.cor{2}
+ /\ CAL.sgnd{2}=MS.MSO.sgnd{2} /\ CAL.vk{2}=MS.MSO.vk{2}).
++ by inline *; auto.
+seq 1 1 : (={glob Eager.FunRO,glob MS.MSO} /\ !b{1} /\ !b{2} /\ m{1}=m0{2} /\ ={vks,t}
+ /\ CAL.hon{2}=MS.MSO.hon{2} /\ CAL.cor{2}=MS.MSO.cor{2}
+ /\ CAL.sgnd{2}=MS.MSO.sgnd{2} /\ CAL.vk{2}=MS.MSO.vk{2}).
++ call (: ={glob Eager.FunRO,glob MS.MSO} /\ CAL.hon{2}=MS.MSO.hon{2} /\ CAL.cor{2}=MS.MSO.cor{2}
+   /\ CAL.sgnd{2}=MS.MSO.sgnd{2} /\ CAL.vk{2}=MS.MSO.vk{2}).
+  - proc; inline{2} Keys.gen; sp; if => //.
+    * by inline *; auto => />; smt(get_set_sameE).
+    by auto => />.
+  - by proc; inline *; auto.
+  - proc; inline{2} Keys.sign; sp; if => //.
+    * wp; call (: ={arg,glob Eager.FunRO} ==> ={res,glob Eager.FunRO}); first by sim.
+      by auto.
+    by auto.
+  - by proc; auto.
+  by auto.
+sp; if{1}.
++ rcondt{2} 1; first by move=> &m; auto => />; smt(selh_spec).
+  inline{1} Native(ER).akey; sp; if{1}.
+  - ecall{1} (eager_aggregate MS.MSO.pp{1} (oget avk{1}) m{1} t{1}).
+    ecall{2} (eager_verify MS.MSO.pp{2} (oget MS.MSO.vk{2}.[i{2}]) m{2} s{2}).
+    auto => />; smt(selected_verified).
+  by ecall{2} (eager_verify MS.MSO.pp{2} (oget MS.MSO.vk{2}.[i{2}]) m{2} s{2}); auto.
+if{2}; last by auto.
+by ecall{2} (eager_verify MS.MSO.pp{2} (oget MS.MSO.vk{2}.[i{2}]) m{2} s{2}); auto.
+qed.
+
+lemma native_selection &m : Pr[MS.AggUF(Native,UniformRO,A).main() @ &m : res] <=
+ Pr[MS.IndvUF(Native,UniformRO,CA(A)).main() @ &m : res].
+proof.
+rewrite (agg_trial A &m) (uf_trial (CA(A)) &m) (real_full (AggregateTrial(A)) &m) (real_full (IndividualTrial(CA(A))) &m).
+byequiv (: ={glob A} ==> res{1} => res{2}) => //; proc.
+call select_game; by inline *; auto.
+qed.
+end section Selection.
+
+module Selected (A:MS.Adv_AggUF) = CA(AggUFBudget.Capped(A)).
+
+abstract theory AggregateAt.
+clone include GroupBudget.
+
+section Lift_uf.
+declare module A <: MS.Adv_AggUF {-AggUFBudget.Limit,-Fixed.Cnt,-Fixed.CntG,-HandlesN,-CAL,-UniformRO}.
+
+lemma selected_chal (R <: Fixed.MS.Oracle {-LiftUF(Selected(A)),-Fixed.Cnt}) (O <: Fixed.MS.GOracles {-LiftUF(Selected(A)),-Fixed.Cnt}) :
+ 0<=qchal => hoare [LiftUF(Selected(A),Fixed.Cnt(R),O).run : Fixed.Cnt.c=0 ==> Fixed.Cnt.c<=qchal].
+proof.
+move=> h; proc; inline CA(AggUFBudget.Capped(A),Route(Fixed.Cnt(R)),RouteKeys(O)).run AggUFBudget.Capped(A,Route(Fixed.Cnt(R)),CAO(RouteKeys(O))).run; wp;
+ call (: Fixed.Cnt.c<=AggUFBudget.Limit.c /\ AggUFBudget.Limit.c<=qchal).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline Route(Fixed.Cnt(R)).get; sp; if.
+  - inline Fixed.Cnt(R).get; wp; call (: true); auto => />; smt(challE parse_success).
+  by inline UniformRO.get; sp; if; auto => /> /#.
+by inline *; auto => /> /#.
+qed.
+
+lemma selected_sign (P <: Fixed.POr {-LiftUF(Selected(A)),-Fixed.CntG}) :
+ 0<=qsign => hoare [LiftUF(Selected(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run : Fixed.CntG.ns=0 ==> Fixed.CntG.ns<=qsign].
+proof.
+move=> h; proc; inline CA(AggUFBudget.Capped(A),Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run AggUFBudget.Capped(A,Route(Fixed.ROv(P)),CAO(RouteKeys(Fixed.CntG(Fixed.GOv(P))))).run; wp;
+ call (: Fixed.CntG.ns=AggUFBudget.Limit.ns /\ AggUFBudget.Limit.ns<=qsign).
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
++ proc; sp; if; last by auto => /> /#.
+  inline CAO(RouteKeys(Fixed.CntG(Fixed.GOv(P)))).sign RouteKeys(Fixed.CntG(Fixed.GOv(P))).sign Fixed.CntG(Fixed.GOv(P)).sign Fixed.GOv(P).sign.
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+
+lemma selected_gen (P <: Fixed.POr {-LiftUF(Selected(A)),-Fixed.CntG}) :
+ 0<=qgen => hoare [LiftUF(Selected(A),Fixed.ROv(P),Fixed.CntG(Fixed.GOv(P))).run :
+ Fixed.CntG.ng=0 /\ Fixed.CntG.seen=fset0 ==> Fixed.CntG.ng<=qgen].
+proof.
+move=> h; proc; inline CA(AggUFBudget.Capped(A),Route(Fixed.ROv(P)),RouteKeys(Fixed.CntG(Fixed.GOv(P)))).run AggUFBudget.Capped(A,Route(Fixed.ROv(P)),CAO(RouteKeys(Fixed.CntG(Fixed.GOv(P))))).run; wp;
+ call (: Fixed.CntG.ng=AggUFBudget.Limit.ng /\ AggUFBudget.Limit.ng<=qgen /\ Fixed.CntG.seen=AggUFBudget.Limit.seen).
++ proc; sp; if; last by auto => /> /#.
+  inline CAO(RouteKeys(Fixed.CntG(Fixed.GOv(P)))).gen RouteKeys(Fixed.CntG(Fixed.GOv(P))).gen Fixed.CntG(Fixed.GOv(P)).gen Fixed.GOv(P).gen.
+  wp; call (: true); by auto => /> /#.
++ proc; inline CAO(RouteKeys(Fixed.CntG(Fixed.GOv(P)))).corrupt RouteKeys(Fixed.CntG(Fixed.GOv(P))).corrupt Fixed.CntG(Fixed.GOv(P)).corrupt Fixed.GOv(P).corrupt;
+  wp; call (: true); by auto => /> /#.
++ by conseq (_: true ==> true).
++ by conseq (_: true ==> true).
+by inline *; auto => /> /#.
+qed.
+end section Lift_uf.
+lemma selected_ll (A <: MS.Adv_AggUF {-CAL,-AggUFBudget.Limit,-Count,-MeterKeys,-UniformRO,-MS.MSO}) :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Selected(A)}) (O <: MS.GOracles {-Selected(A)}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Selected(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; wp; call (AggUFBudget.capped_ll A ha R (CAO(O))) => //.
++ by proc; islossless.
++ by proc; islossless.
++ by proc; islossless.
+by auto.
+qed.
+lemma conditional_selected (A <: MS.Adv_AggUF {-Fixed.SRO,-Fixed.BadRO,-Fixed.Cnt,-Fixed.CntG,-Fixed.MS.MSO,-Fixed.RS,-Fixed.UF2,-Fixed.XRO.RO,-Fixed.XRO.FRO,-Fixed.UF1,-HandlesN,-UniformRO,-MS.MSO,-Given,-Reduction,-CAL,-AggUFBudget.Limit,-Count,-MeterKeys}) &m :
+ 0<=qchal => 0<=qsign => 1<=qgen => (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+   islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ Pr[ContinuingUF(Selected(A)).main(d) @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*((Pr[DH(NativeUF(Selected(A))).real(d) @ &m : res]-Pr[DH(NativeUF(Selected(A))).random(d) @ &m : res])+(qchal+2)%r/F.p%r).
+proof.
+move=> hq hs hg ha; rewrite -(same_indv_source (Selected(A)) &m) -(uf_real (Selected(A)) &m) -(uf_random (Selected(A)) &m) -orderE.
+apply (Fixed.schnorr_indv_uf_signed (LiftUF(Selected(A)))) => //.
++ move=> R O; exact (selected_chal A R O hq).
++ move=> P; exact (selected_sign A P hs).
++ move=> P; apply (selected_gen A P); smt().
+exact (ll_uf (Selected(A)) (selected_ll A ha)).
+qed.
+end AggregateAt.
+
+section Sample_aggregate.
+declare module A <: MS.Adv_AggUF {-UniformRO,-MS.MSO,-Stop,-Abort,-Given,-Reduction,-Count,-MeterKeys,-AggUFBudget.Limit,-CAL,-Eager.FunRO,-HashRO.RO,-HashRO.FRO}.
+declare axiom injective_encoding d u v : member d u => member d v => encode d u=encode d v => u=v.
+declare axiom terminate (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run.
+declare axiom qchal_ok : 0<=qchal.
+declare axiom qsign_ok : 0<=qsign.
+declare axiom qgen_ok : 1<=qgen.
+
+section AtDescription.
+declare op gd : desc.
+local clone AggregateAt as At with op d <- gd proof encoding by smt(injective_encoding).
+
+lemma per_description_selected &m :
+ Pr[ContinuingUF(Selected(AggUFBudget.Stopped(A))).main(gd) @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*((Pr[DH(NativeUF(Selected(AggUFBudget.Stopped(A)))).real(gd) @ &m : res]-Pr[DH(NativeUF(Selected(AggUFBudget.Stopped(A)))).random(gd) @ &m : res])+(qchal+2)%r/F.p%r).
+proof.
+apply (At.conditional_selected (AggUFBudget.Stopped(A)) &m qchal_ok qsign_ok qgen_ok).
+exact (AggUFBudget.stopped_ll A terminate).
+qed.
+end section AtDescription.
+
+lemma generated_agg_uf &m : is_finite (support grpgen) =>
+ hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*(`|Pr[Generated(RealDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]|+(qchal+2)%r/F.p%r).
+proof.
+move=> hf hb.
+have hn := paper_native_agg_uf_normalized A &m qchal_ok qsign_ok qgen_ok terminate hb.
+have hsel := native_selection (AggUFBudget.Capped(AggUFBudget.Stopped(A))) &m.
+rewrite (condition_ContinuingUF (Selected(AggUFBudget.Stopped(A))) &m) -(condition (ContinuingUF(Selected(AggUFBudget.Stopped(A)))) &m) in hsel.
+have h := generated_ddh_bound (ContinuingUF(Selected(AggUFBudget.Stopped(A)))) (NativeUF(Selected(AggUFBudget.Stopped(A))))
+ ((qchal+1+qsign*(qchal+qsign))%r/F.p%r + qgen%r*(qchal+2)%r/F.p%r) qgen%r &m hf _ _; first by smt(qgen_ok).
++ move=> g hg; have hp := per_description_selected g &m; smt().
+smt().
+qed.
+end section Sample_aggregate.

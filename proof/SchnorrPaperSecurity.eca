@@ -1,0 +1,92 @@
+(* Paper games on both sides of the direct projection-UF reduction. *)
+require import AllCore.
+require SchnorrROM.
+clone include SchnorrROM.
+
+lemma paper_schnorr_proj_uf
+ (A <: MS.Adv_HMS {-SRO,-MS.MSO,-CUL,-Handles,-Abort,-Stop}) &m :
+ Pr[PaperProjUF(Schnorr,SRO,A).main() @ &m : res] <=
+ Pr[PaperIndvUF(Schnorr,SRO,GuardIndvUF(ProjUFAdapter(A))).main() @ &m : res] +
+ Pr[PaperProjUnique(Schnorr,SRO,GuardProjUnique(CU(ProjUFAdapter(A)))).main() @ &m : res].
+proof.
+rewrite -(target_indvuf SRO Schnorr (ProjUFAdapter(A)) &m)
+        -(target_projunique SRO Schnorr (CU(ProjUFAdapter(A))) &m).
+have source := paper_projuf SRO Schnorr A &m ver_ll.
+have red := schnorr_proj_uf_red (ProjUFAdapter(A)) &m.
+smt().
+qed.
+
+(* Meter at the paper oracle, after the failed-check guard. A repeated H2
+   query counts again. Honest signing and the final checks use SRO directly. *)
+module PaperUniqueQueries (A : MS.Adv_ProjUnique) = {
+  proc main() : bool = {
+    var r,b;
+    b <- false; Abort.failed <- false; Cnt.c <- 0;
+    SRO.init(); MS.MSO(Schnorr,SRO).init();
+    r <@ A(PaperRO(Cnt(SRO)), PaperO(Schnorr,SRO)).run(MS.MSO.pp);
+    if (!Abort.failed) { b <@ ProjUniqueFinish(Schnorr,SRO).run(r); }
+    return b;
+  }
+}.
+section RealUniqueness.
+declare module A <: MS.Adv_ProjUnique {-MS.MSO,-SRO,-BadRO,-Cnt,-Stop,-Abort}.
+
+local lemma metered_paper :
+ equiv [PaperProjUnique(Schnorr,SRO,A).main ~ PaperUniqueQueries(A).main :
+ ={glob A} ==> ={res}].
+proof.
+proc.
+seq 5 6 : (={r,b,glob SRO,glob MS.MSO,Abort.failed}).
++ call (: ={glob SRO,glob MS.MSO,Abort.failed}); 1..3: by sim.
+  - proc; sp; if => //; inline Cnt(SRO).get; wp.
+    call (: ={glob SRO}); first by sim.
+    by auto => /> /#.
+  by inline *; auto.
+by sim.
+qed.
+
+local lemma metered_source :
+ equiv [MS.ProjUnique(Schnorr,SRO,ObserveUnique(ProjUniqueAdapter(A))).main ~
+        PaperUniqueQueries(A).main : ={glob A} ==> (res{2} => res{1}) /\ ={Cnt.c}].
+proof.
+proc; inline ObserveUnique(ProjUniqueAdapter(A),SRO,MS.MSO(Schnorr,SRO)).run
+ ProjUniqueAdapter(A,Cnt(SRO),MS.MSO(Schnorr,SRO)).run.
+seq 10 6 : ((vk,m,s0,s1){1}=r{2} /\ ={b,glob SRO,glob MS.MSO,Cnt.c} /\ !b{1}
+ /\ Stop.failed{1}=Abort.failed{2}).
++ wp; call (: ={glob SRO,glob MS.MSO,Cnt.c} /\ Stop.failed{1}=Abort.failed{2}).
+  - proc; sp; if => //; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => /> /#.
+  - proc; sp; if => //; call (: ={glob SRO,glob MS.MSO}); first by sim.
+    by auto => /> /#.
+  - conseq (sign_eq SRO Schnorr) => /> /#.
+  - proc; sp; if => //; call (: ={glob SRO,Cnt.c}); first by sim.
+    by auto => /> /#.
+  by inline *; auto => /> /#.
+inline ProjUniqueFinish(Schnorr,SRO).run.
+if{2}.
++ sp; if => //.
+  - wp; call (: ={glob SRO}); first by sim.
+    call (: ={glob SRO}); first by sim.
+    by auto => /> /#.
+  by auto => /> /#.
+if{1}; last by auto => /> /#.
+wp; call{1} ver_ll; call{1} ver_ll; by auto => /> /#.
+qed.
+
+lemma paper_schnorr_proj_unique_real_budget &m :
+ 0<=qchal =>
+ hoare [PaperUniqueQueries(A).main : true ==> Cnt.c<=qchal] =>
+ Pr[PaperProjUnique(Schnorr,SRO,A).main() @ &m : res] <= (qchal+2)%r/G.order%r.
+proof.
+move=> hq budget.
+have -> : Pr[PaperProjUnique(Schnorr,SRO,A).main() @ &m : res] =
+ Pr[PaperUniqueQueries(A).main() @ &m : res] by byequiv metered_paper.
+have hi : Pr[PaperUniqueQueries(A).main() @ &m : res] <=
+ Pr[MS.ProjUnique(Schnorr,SRO,ObserveUnique(ProjUniqueAdapter(A))).main()
+    @ &m : res /\ Cnt.c<=qchal].
++ byequiv (: ={glob A} ==> res{1} => res{2} /\ Cnt.c{2}<=qchal) => //.
+  symmetry; by conseq metered_source _ budget => /> /#.
+have hb := schnorr_proj_unique_bounded_wins (ProjUniqueAdapter(A)) hq &m.
+smt().
+qed.
+end section RealUniqueness.

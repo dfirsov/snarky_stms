@@ -1,0 +1,448 @@
+(* The same native distinguisher is used in both branches of generated DDH. *)
+require import AllCore List FSet FMap Distr DInterval.
+require SchnorrGroupGames.
+clone include SchnorrGroupGames.
+import F.
+abstract theory Reductions.
+clone include Games.
+
+pred masks_present (m:(Fixed.in_t,Fixed.out_t) fmap) (a:(Fixed.in_t,CommonGP.exp*CommonGP.exp) fmap) =
+ forall k, !Fixed.isQ2 k => k \in m => k \in a.
+lemma masks_add m a k r s : masks_present m a => masks_present m.[k<-r] a.[k<-s].
+proof. rewrite /masks_present; smt(mem_set). qed.
+lemma masks_chal m a k r : Fixed.isQ2 k => masks_present m a => masks_present m.[k<-r] a.
+proof. rewrite /masks_present; smt(mem_set). qed.
+
+lemma encoded_shape k0 : hoare [Fixed.EROB.get :
+ arg=k0 /\ wellformed Fixed.SRO.m /\ masks_present Fixed.SRO.m Fixed.RS.ab
+ ==> shape k0 res /\ wellformed Fixed.SRO.m /\ masks_present Fixed.SRO.m Fixed.RS.ab /\ k0 \in Fixed.SRO.m].
+proof.
+proc; case: (Fixed.isQ2 k0).
++ rcondt 1; first by auto => />.
+  sp; if.
+  * rcondt 1; first by auto.
+  auto => />; smt(get_set_sameE shape_supp shape_put masks_chal mem_set).
+  * auto => /> &hr hw hm hc hn _; have := hw x{hr} (oget Fixed.SRO.m{hr}.[x{hr}]) _; [smt(domE) | by rewrite /shape hc].
+rcondf 1; first by auto => />.
+sp; if.
++ rcondf 1; first by auto.
+  auto => />; smt(get_set_sameE shape_put masks_add mem_set).
+auto => /> &hr hw hm hc hn _; have := hw k0 (oget Fixed.SRO.m{hr}.[k0]) _; [smt(domE) | by rewrite /shape hc].
+qed.
+
+lemma ghost_query : equiv [Fixed.ERO.get ~ Fixed.EROB.get :
+ ={arg,Fixed.SRO.m,Fixed.RS.ab,Fixed.RS.yg} ==> ={res,Fixed.SRO.m,Fixed.RS.ab}].
+proof.
+proc; seq 1 1 : (={x,Fixed.SRO.m,Fixed.RS.ab,Fixed.RS.yg}); first by auto.
+if => //; if => //; by auto.
+qed.
+
+op [opaque] encoded (u:(in_t,out_t) fmap) (t:(Fixed.in_t,Fixed.out_t) fmap)
+ (m:(in_t,out_t) fmap) (a:(Fixed.in_t,CommonGP.exp*CommonGP.exp) fmap) (b:(in_t,scalar*scalar) fmap) =
+ agrees nresponse t m /\ agrees nab a b /\ outside u m /\ wellformed t /\ masks_present t a.
+lemma encoded_get k u : equiv [Fixed.EROB.get ~ Reduction.get :
+ arg{1}=k /\ arg{2}=nquery k /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> res{2}=nresponse res{1} /\ shape k res{1} /\ k \in Fixed.SRO.m{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof. by conseq (reduction_get k) (encoded_shape k) (reduction_preserve_outside k u) => />; rewrite /encoded; smt(). qed.
+lemma encoded_sign_get k u : equiv [Fixed.ERO.get ~ Reduction.get :
+ arg{1}=k /\ arg{2}=nquery k /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> res{2}=nresponse res{1} /\ shape k res{1} /\ k \in Fixed.SRO.m{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+transitivity Fixed.EROB.get
+ (={arg,Fixed.SRO.m,Fixed.RS.ab,Fixed.RS.yg} ==> ={res,Fixed.SRO.m,Fixed.RS.ab})
+ (arg{1}=k /\ arg{2}=nquery k /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> res{2}=nresponse res{1} /\ shape k res{1} /\ k \in Fixed.SRO.m{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}) => //.
++ move=> &1 &2 h; exists Fixed.RS.ab{1} Fixed.RS.yg{1} Fixed.SRO.m{1} arg{1}; smt().
++ exact ghost_query.
+exact (encoded_get k u).
+qed.
+lemma encoded_put_chal u t m a b q c : Fixed.isQ2 q => encoded u t m a b =>
+ encoded u t.[q<-Fixed.R2 c] m.[nquery q<-R2 (from_fixed c)] a b.
+proof.
+rewrite /encoded => hq [ht [hm [ho [hs ha]]]].
+split; first exact (agrees_set nresponse _ _ q (Fixed.R2 c) ht).
+split => //; split; first exact (outside_inside _ _ _ _ ho).
+split; last by apply masks_chal.
+by apply shape_put => //; rewrite /shape hq.
+qed.
+
+lemma sign_reduction extra : equiv [RouteKeys(Fixed.KOB).sign ~ Reduction.sign :
+ ={arg} /\ MS.MSO.pp{2}=native_pp Fixed.MS.MSO.pp{1} /\ Reduction.d{2}=d /\
+ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\ Reduction.x{2}=Point.val Fixed.RS.xg{1} /\ Reduction.z{2}=Point.val Fixed.RS.zg{1} /\
+ Fixed.RS.gi{1}=Reduction.targets{2} /\ Fixed.RS.jg{1}=Reduction.j{2} /\
+ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ Fixed.MS.MSO.sgnd{1}=MS.MSO.sgnd{2} /\
+ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\ keymaps Point.val Fixed.MS.MSO.vk{1} MS.MSO.vk{2} /\
+ has_sk Fixed.MS.MSO.hon{1} Fixed.MS.MSO.sk{1} /\ (forall i, i \in Fixed.MS.MSO.hon{1} => i \in Fixed.MS.MSO.vk{1}) /\
+ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> ={res} /\ Fixed.MS.MSO.sgnd{1}=MS.MSO.sgnd{2} /\ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+proc; inline Fixed.KOB.sign; sp; if => //; last by auto.
+inline Fixed.Schnorr(Fixed.ERO).h1.
+seq 6 3 : (i0{1}=i{2} /\ m0{1}=m{2} /\ MS.MSO.pp{2}=native_pp Fixed.MS.MSO.pp{1} /\ Reduction.d{2}=d /\
+ Fixed.MS.MSO.sgnd{1}=MS.MSO.sgnd{2} /\
+ Point.val (oget Fixed.MS.MSO.vk{1}.[i0{1}])=oget MS.MSO.vk{2}.[i{2}] /\
+ h{2}=Point.val h{1} /\ u{2}=Point.val u{1} /\
+ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}).
++ wp; ecall (encoded_sign_get (Fixed.Q1 Fixed.MS.MSO.pp{1}.`1 m{1}) extra).
+  auto => />; rewrite /encoded /shape /=; smt(agrees_read keymaps_read native_pow native_response).
+seq 3 3 : (i0{1}=i{2} /\ m0{1}=m{2} /\ MS.MSO.sgnd{2}=Fixed.MS.MSO.sgnd{1} /\
+ u{2}=Point.val u{1} /\ s{2}=from_fixed sg{1} /\ c{2}=from_fixed c{1} /\ k{2}=nquery (Fixed.Q2 Fixed.MS.MSO.pp{1}.`2 t{1}) /\
+ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}).
++ wp; rnd from_fixed to_fixed; rnd from_fixed to_fixed; auto => />.
+  move=> &1 &2 hv he; split; first by smt(fromK).
+  move=> _; split; first by smt(native_DT fromK).
+  move=> _ sg _; rewrite toK /= => c _; rewrite toK /= -hv.
+  have := native_transcript m{2} h{1} (oget Fixed.MS.MSO.vk{1}.[i{2}]) (u{1},c,sg); rewrite /Fixed.verT /nsig /=; smt().
+if{1}; if{2}.
++ by auto => />; rewrite /encoded; smt(agrees_mem).
++ by auto => />; rewrite /nsig /MS.signed_on /=; smt().
++ by auto => />; rewrite /nsig /MS.signed_on /=; smt(encoded_put_chal).
+by auto => />; rewrite /encoded; smt(agrees_mem).
+qed.
+lemma keygen_reduction : equiv [RouteKeys(Fixed.KOB).gen ~ Reduction.gen :
+ ={arg} /\ Reduction.d{2}=d /\ Reduction.x{2}=Point.val Fixed.RS.xg{1} /\
+ Fixed.RS.jg{1}=Reduction.j{2} /\ Fixed.RS.ng{1}=Reduction.n{2} /\ Fixed.RS.gi{1}=Reduction.targets{2} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\
+ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\ keymaps Point.val Fixed.MS.MSO.vk{1} MS.MSO.vk{2} /\
+ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}
+ ==> ={res} /\ Fixed.RS.ng{1}=Reduction.n{2} /\ Fixed.RS.gi{1}=Reduction.targets{2} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ keymaps Point.val Fixed.MS.MSO.vk{1} MS.MSO.vk{2}
+ /\ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}].
+proof.
+proc; inline Fixed.KOB.gen; sp; if => //.
+ + sp; if => //.
+   - wp; auto => />; smt(get_set_sameE in_fsetU in_fset1 keymaps_put book_new from0).
+   - wp; rnd from_fixed to_fixed; auto => />.
+     move=> &1 &2 hv hs hbook hh hc hj.
+     have e : MS.MSO.cor{2}=HandlesN.corrupted{1} by move: hbook; rewrite /bookkeeping; smt().
+     rewrite -e hc /=; split; first by smt(fromK).
+     move=> _; split; first by smt(native_DNZ fromK).
+     move=> _ a ha; have ha' : from_fixed a \in dZqs by smt(native_DNZ supportP).
+     rewrite ha' toK /= in_fsetU in_fset1 /= !get_set_sameE /= native_gen.
+     smt(keymaps_put book_new native_gen).
+auto => />; smt(keymaps_answer book_old in_fsetU).
+qed.
+lemma keycor_reduction : equiv [RouteKeys(Fixed.KOB).corrupt ~ Reduction.corrupt :
+ ={arg} /\ Fixed.RS.badc{1}=Reduction.corrupted{2} /\ Fixed.RS.gi{1}=Reduction.targets{2} /\ Fixed.RS.jg{1}=Reduction.j{2} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\
+ keymaps from_fixed Fixed.MS.MSO.sk{1} MS.MSO.sk{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}
+ ==> ={res} /\ Fixed.RS.badc{1}=Reduction.corrupted{2} /\ Fixed.MS.MSO.hon{1}=MS.MSO.hon{2} /\ Fixed.MS.MSO.cor{1}=MS.MSO.cor{2} /\
+ bookkeeping Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1} Fixed.MS.MSO.vk{1}].
+proof. proc; inline *; auto => />; smt(book_cor). qed.
+lemma erase_counts_pred (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO}) :
+ equiv [LiftPred(A,Fixed.Cnt(Fixed.EROB),Fixed.CntG(Fixed.KOB)).run ~ LiftPred(A,Fixed.EROB,Fixed.KOB).run :
+ ={arg,glob A,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO} ==> ={res,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}].
+proof.
+proc; wp; call (: ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}).
++ proc; inline Fixed.CntG(Fixed.KOB).gen; seq 2 0 : (={i} /\ i0{1}=i{2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; inline Fixed.CntG(Fixed.KOB).corrupt; seq 2 0 : (={i} /\ i0{1}=i{2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; inline Fixed.CntG(Fixed.KOB).sign; seq 2 0 : (={i,m} /\ (i0,m0){1}=(i,m){2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; sp; if => //; last by sim.
+  inline Fixed.Cnt(Fixed.EROB).get; wp; call (: ={arg,glob Fixed.RS,glob Fixed.SRO} ==> ={res,glob Fixed.RS,glob Fixed.SRO}); first by sim.
+  by auto => /> /#.
+by inline *; auto => />.
+qed.
+lemma erase_counts_uf (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO}) :
+ equiv [LiftUF(A,Fixed.Cnt(Fixed.EROB),Fixed.CntG(Fixed.KOB)).run ~ LiftUF(A,Fixed.EROB,Fixed.KOB).run :
+ ={arg,glob A,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO} ==> ={res,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}].
+proof.
+proc; wp; call (: ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}).
++ proc; inline Fixed.CntG(Fixed.KOB).gen; seq 2 0 : (={i} /\ i0{1}=i{2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; inline Fixed.CntG(Fixed.KOB).corrupt; seq 2 0 : (={i} /\ i0{1}=i{2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; inline Fixed.CntG(Fixed.KOB).sign; seq 2 0 : (={i,m} /\ (i0,m0){1}=(i,m){2} /\ ={glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO}); first by auto => /> /#.
+  by sim.
++ proc; sp; if => //; last by sim.
+  inline Fixed.Cnt(Fixed.EROB).get; wp; call (: ={arg,glob Fixed.RS,glob Fixed.SRO} ==> ={res,glob Fixed.RS,glob Fixed.SRO}); first by sim.
+  by auto => /> /#.
+by inline *; auto => />.
+qed.
+op [opaque] simulation (p:Fixed.pp) (pn:pp) (h c hn cn made cor:int fset) (fresh:int)
+ (ks:(int,CommonGP.exp) fmap) (kn:(int,scalar) fmap) (vs:(int,point) fmap) (vn:(int,elem) fmap)
+ (ss sn:(msg,int fset) fmap) (t:(Fixed.in_t,Fixed.out_t) fmap) (extra tn:(in_t,out_t) fmap)
+ (a:(Fixed.in_t,CommonGP.exp*CommonGP.exp) fmap) (an:(in_t,scalar*scalar) fmap)
+ (j n jn nn:int) (gi gn:(int,int) fmap) (bc bn:bool) (dn:desc) (x y z:point) (xn yn zn:elem) =
+ real_state p pn h c hn cn made cor fresh ks kn vs vn ss sn t extra tn /\
+ encoded extra t tn a an /\ j=jn /\ n=nn /\ gi=gn /\ bc=bn /\ dn=d /\
+ xn=Point.val x /\ yn=Point.val y /\ zn=Point.val z.
+
+lemma reduction_sk : hoare [RouteKeys(Fixed.KOB).gen : has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk
+ ==> has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk].
+proof. proc; inline *; sp; if; [if | ]; auto => />; smt(in_fsetU in_fset1 mem_set). qed.
+lemma reduction_cor_sk : hoare [RouteKeys(Fixed.KOB).corrupt : has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk
+ ==> has_sk Fixed.MS.MSO.hon Fixed.MS.MSO.sk].
+proof. proc; inline *; auto => />; smt(in_fsetD). qed.
+lemma routed_encoded : hoare [Route(Fixed.EROB).get :
+ wellformed Fixed.SRO.m /\ masks_present Fixed.SRO.m Fixed.RS.ab
+ ==> wellformed Fixed.SRO.m /\ masks_present Fixed.SRO.m Fixed.RS.ab].
+proof. proc; sp; if; last by conseq (_: true ==> true).
+wp; ecall (encoded_shape (oget k)); by auto => />.
+qed.
+lemma simulate_pred (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction}) :
+ equiv [LiftPred(A,Fixed.EROB,Fixed.KOB).run ~ A(Reduction,Reduction).run :
+ ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> ={res} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}].
+proof.
+proc*; inline LiftPred(A,Fixed.EROB,Fixed.KOB).run; wp; call (: simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}).
++ conseq keygen_reduction reduction_sk _ => />; rewrite /simulation /real_state; smt().
++ conseq keycor_reduction reduction_cor_sk _ => />; rewrite /simulation /real_state; smt().
++ exlim UniformRO.tab{1} => extra; conseq (sign_reduction extra) => />;
+  rewrite /simulation /real_state /encoded /real_tables /bookkeeping; smt().
++ conseq route_reduction routed_encoded _ => />; rewrite /simulation /real_state /encoded /real_tables; smt().
+by inline *; auto => />.
+qed.
+lemma simulate_uf (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction}) :
+ equiv [LiftUF(A,Fixed.EROB,Fixed.KOB).run ~ A(Reduction,Reduction).run :
+ ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> res{1}=(if member d res{2}.`3.`1 then res{2}.`1 else HandlesN.fresh{1},res{2}.`2,fsig res{2}.`3) /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}].
+proof.
+proc*; inline LiftUF(A,Fixed.EROB,Fixed.KOB).run; wp; call (: simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}).
++ conseq keygen_reduction reduction_sk _ => />; rewrite /simulation /real_state; smt().
++ conseq keycor_reduction reduction_cor_sk _ => />; rewrite /simulation /real_state; smt().
++ exlim UniformRO.tab{1} => extra; conseq (sign_reduction extra) => />;
+  rewrite /simulation /real_state /encoded /real_tables /bookkeeping; smt().
++ conseq route_reduction routed_encoded _ => />; rewrite /simulation /real_state /encoded /real_tables; smt().
+by inline *; auto => />.
+qed.
+lemma counted_pred (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction}) :
+ equiv [LiftPred(A,Fixed.Cnt(Fixed.EROB),Fixed.CntG(Fixed.KOB)).run ~ A(Reduction,Reduction).run :
+ ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> ={res} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}].
+proof.
+transitivity LiftPred(A,Fixed.EROB,Fixed.KOB).run
+ (={arg,glob A,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO}
+ ==> ={res,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO})
+ ( ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> ={res} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}) => //.
++ smt().
++ exact (erase_counts_pred A).
+exact (simulate_pred A).
+qed.
+lemma counted_uf (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction}) :
+ equiv [LiftUF(A,Fixed.Cnt(Fixed.EROB),Fixed.CntG(Fixed.KOB)).run ~ A(Reduction,Reduction).run :
+ ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> res{1}=(if member d res{2}.`3.`1 then res{2}.`1 else HandlesN.fresh{1},res{2}.`2,fsig res{2}.`3) /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}].
+proof.
+transitivity LiftUF(A,Fixed.EROB,Fixed.KOB).run
+ (={arg,glob A,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO}
+ ==> ={res,glob Fixed.RS,glob Fixed.MS.MSO,glob Fixed.SRO,glob HandlesN,glob UniformRO})
+ ( ={glob A} /\ arg{2}=native_pp arg{1} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} fset0 fset0 0
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} empty Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}
+ ==> res{1}=(if member d res{2}.`3.`1 then res{2}.`1 else HandlesN.fresh{1},res{2}.`2,fsig res{2}.`3) /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}) => //.
++ smt().
++ exact (erase_counts_uf A).
+exact (simulate_uf A).
+qed.
+lemma guess_pred (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.PP2}) :
+ equiv [Fixed.BP(LiftPred(A)).guess ~ NativePred(A).guess :
+ ={glob A} /\ d{2}=d /\ (x,y,z){2}=(Point.val gx{1},Point.val gy{1},Point.val gz{1}) ==> ={res}].
+proof.
+proc; inline Reduction.init.
+seq 22 24 : ((Fixed.PP2.fi,Fixed.PP2.fm,Fixed.PP2.fp){1}=(i,m,p){2} /\ !b{1} /\
+ (d,x,z){2}=(Reduction.d,Reduction.x,Reduction.z){2} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}).
++ call (counted_pred A); inline *; auto => />; rewrite /simulation /real_state /encoded /real_tables;
+  smt(agrees_empty outside_empty keymaps_empty bookkeeping_init shape_empty in_fset0 mem_empty).
+sp; if; first by auto => />; rewrite /simulation /real_state /MS.signed_on /Fixed.MS.signed_on; smt().
++ inline Fixed.Schnorr(Fixed.ERO).h1; wp; ecall (encoded_sign_get (Fixed.Q1 Fixed.MS.MSO.pp{1}.`1 Fixed.PP2.fm{1}) UniformRO.tab{1}).
+  auto => />; rewrite /simulation /real_state /encoded /=; smt(agrees_read native_response).
+by auto => />; rewrite /simulation; smt().
+qed.
+lemma h1_counted k m u : equiv [Fixed.Schnorr(Fixed.Cnt(Fixed.EROB)).h1 ~ Reduction.get :
+ arg{1}=(k,m) /\ arg{2}=Q1 d k m /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> ofR1 res{2}=Point.val res{1} /\ Fixed.Q1 k m \in Fixed.RS.ab{1} /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+proc*; inline Fixed.Schnorr(Fixed.Cnt(Fixed.EROB)).h1 Fixed.Cnt(Fixed.EROB).get.
+wp; call (encoded_get (Fixed.Q1 k m) u); auto => />; rewrite /encoded /shape /=; smt().
+qed.
+lemma h2_table k t a : hoare [Fixed.EROB.get : arg=Fixed.Q2 k t /\ Fixed.RS.ab=a ==> Fixed.RS.ab=a].
+proof. proc; rcondt 1; first by auto. sp; if; last by auto. rcondt 1; first by auto. by auto. qed.
+lemma h2_counted k t u a : equiv [Fixed.Schnorr(Fixed.Cnt(Fixed.EROB)).h2 ~ Reduction.get :
+ arg{1}=(k,t) /\ arg{2}=Q2 d k (ntrans t) /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\ Fixed.RS.ab{1}=a /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> ofR2 res{2}=from_fixed res{1} /\ Fixed.RS.ab{1}=a /\
+ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+proc*; inline Fixed.Schnorr(Fixed.Cnt(Fixed.EROB)).h2 Fixed.Cnt(Fixed.EROB).get; wp.
+call (: arg{1}=Fixed.Q2 k t /\ arg{2}=nquery (Fixed.Q2 k t) /\ Reduction.d{2}=d /\
+ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\ Fixed.RS.ab{1}=a /\ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> res{2}=nresponse res{1} /\ shape (Fixed.Q2 k t) res{1} /\ Fixed.RS.ab{1}=a /\ encoded u Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}).
++ by conseq (encoded_get (Fixed.Q2 k t) u) (h2_table k t a) _ => /> /#.
+by auto => />; rewrite /shape /=; smt().
+qed.
+lemma ver_reduction extra k m0 : equiv [Fixed.Schnorr(Fixed.Cnt(Fixed.EROB)).ver ~ Native(Reduction).ver :
+ pp{1}.`1=k /\ m{1}=m0 /\ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\ ={m}
+ /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+ ==> ={res} /\ (res{1} => Fixed.Q1 k m0 \in Fixed.RS.ab{1}) /\
+ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}].
+proof.
+proc; sp; if; first by auto => />; smt(native_good Point.valP).
++ seq 1 2 : (pp{1}.`1=k /\ m{1}=m0 /\ p{2}=native_pp pp{1} /\ v{2}=Point.val vk{1} /\ s{2}=nsig s{1} /\ ={m}
+  /\ Reduction.d{2}=d /\ Reduction.y{2}=Point.val Fixed.RS.yg{1} /\ encoded extra Fixed.SRO.m{1} Reduction.tab{2} Fixed.RS.ab{1} Reduction.masks{2}
+  /\ h{2}=Point.val h{1} /\ Fixed.Q1 k m0 \in Fixed.RS.ab{1}).
+  - wp; call (h1_counted k m0 extra); by auto => /> /#.
+  exlim Fixed.RS.ab{1} => a; wp; ecall (h2_counted pp{1}.`2 (Fixed.verT h{1} vk{1} m{1} s{1}) extra a).
+  auto => />; smt(native_transcript fromK toK).
+by auto.
+qed.
+lemma masked_accept k a b (s:sig) x z : member d s.`1 => agrees nab a b => k \in a =>
+ ((fsig s).`1=CG.( * ) (CommonGP.(^) z (oget a.[k]).`1) (CommonGP.(^) x (oget a.[k]).`2)) =
+ (s.`1=response d (Point.val x) (Point.val z) (oget b.[nquery k])).
+proof.
+move=> hs ha hk; rewrite (agrees_read nab a b k ha hk) /nab /fsig /= -native_response.
+have := Point.insubdK s.`1 hs; smt(Point.val_inj).
+qed.
+lemma guess_uf (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.UF2}) :
+ equiv [Fixed.B(LiftUF(A)).guess ~ NativeUF(A).guess :
+ ={glob A} /\ d{2}=d /\ (x,y,z){2}=(Point.val gx{1},Point.val gy{1},Point.val gz{1}) ==> ={res}].
+proof.
+proc; inline Reduction.init.
+seq 22 24 : ((Fixed.UF2.fi,Fixed.UF2.fm,Fixed.UF2.fs){1}=(if member d s{2}.`1 then i{2} else HandlesN.fresh{1},m{2},fsig s{2}) /\ !b{1} /\
+ (d,x,z){2}=(Reduction.d,Reduction.x,Reduction.z){2} /\ simulation Fixed.MS.MSO.pp{1} MS.MSO.pp{2} Fixed.MS.MSO.hon{1} Fixed.MS.MSO.cor{1}
+ MS.MSO.hon{2} MS.MSO.cor{2} HandlesN.generated{1} HandlesN.corrupted{1} HandlesN.fresh{1}
+ Fixed.MS.MSO.sk{1} MS.MSO.sk{2} Fixed.MS.MSO.vk{1} MS.MSO.vk{2} Fixed.MS.MSO.sgnd{1} MS.MSO.sgnd{2}
+ Fixed.SRO.m{1} UniformRO.tab{1} Reduction.tab{2}
+ Fixed.RS.ab{1} Reduction.masks{2} Fixed.RS.jg{1} Fixed.RS.ng{1} Reduction.j{2} Reduction.n{2}
+ Fixed.RS.gi{1} Reduction.targets{2} Fixed.RS.badc{1} Reduction.corrupted{2} Reduction.d{2}
+ Fixed.RS.xg{1} Fixed.RS.yg{1} Fixed.RS.zg{1} Reduction.x{2} Reduction.y{2} Reduction.z{2}).
++ call (counted_uf A); inline *; auto => />; rewrite /simulation /real_state /encoded /real_tables;
+  smt(agrees_empty outside_empty keymaps_empty bookkeeping_init shape_empty in_fset0 mem_empty).
+sp; case: (member d s{2}.`1).
++ if; first by auto => />; rewrite /simulation /real_state /MS.signed_on /Fixed.MS.signed_on; smt().
+  - wp; ecall (ver_reduction UniformRO.tab{1} Fixed.MS.MSO.pp{1}.`1 Fixed.UF2.fm{1}).
+    auto => />; rewrite /simulation /real_state /encoded; smt(fsigK keymaps_read masked_accept).
+  by auto => />.
+rcondf{1} 1; first by auto => />; rewrite /simulation /real_state; smt(bookkeeping_fresh).
+if{2}; last by auto => /> /#.
+inline Native(Reduction).ver; sp; rcondf{2} 1; first by auto => />; rewrite /simulation /real_state; smt().
+by auto => /> /#.
+qed.
+lemma pred_real (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.PP2}) &m :
+ Pr[Fixed.DDH1(Fixed.BP(LiftPred(A))).main() @ &m : res]=Pr[DH(NativePred(A)).real(d) @ &m : res].
+proof.
+byequiv (: ={glob A} /\ arg{2}=d ==> ={res}) => //.
+proc; wp; call (guess_pred A); rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(native_DT native_DNZ native_gen fromK toK fromM).
+qed.
+lemma pred_random (A <: MS.Adv_HMP {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.PP2}) &m :
+ Pr[Fixed.DDH0(Fixed.BP(LiftPred(A))).main() @ &m : res]=Pr[DH(NativePred(A)).random(d) @ &m : res].
+proof.
+byequiv (: ={glob A} /\ arg{2}=d ==> ={res}) => //.
+proc; wp; call (guess_pred A); rnd from_fixed to_fixed; rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(native_DT native_DNZ native_gen fromK toK fromM).
+qed.
+lemma uf_real (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.UF2}) &m :
+ Pr[Fixed.DDH1(Fixed.B(LiftUF(A))).main() @ &m : res]=Pr[DH(NativeUF(A)).real(d) @ &m : res].
+proof.
+byequiv (: ={glob A} /\ arg{2}=d ==> ={res}) => //.
+proc; wp; call (guess_uf A); rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(native_DT native_DNZ native_gen fromK toK fromM).
+qed.
+lemma uf_random (A <: MS.Adv_HMS {-Fixed.Cnt,-Fixed.CntG,-Fixed.RS,-Fixed.MS.MSO,-Fixed.SRO,-HandlesN,-UniformRO,-MS.MSO,-Reduction,-Fixed.UF2}) &m :
+ Pr[Fixed.DDH0(Fixed.B(LiftUF(A))).main() @ &m : res]=Pr[DH(NativeUF(A)).random(d) @ &m : res].
+proof.
+byequiv (: ={glob A} /\ arg{2}=d ==> ={res}) => //.
+proc; wp; call (guess_uf A); rnd from_fixed to_fixed; rnd from_fixed to_fixed; rnd from_fixed to_fixed.
+auto => />; smt(native_DT native_DNZ native_gen fromK toK fromM).
+qed.
+end Reductions.

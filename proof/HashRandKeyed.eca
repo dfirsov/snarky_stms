@@ -1,0 +1,2480 @@
+(* Random-oracle hashing of unpredictable projections for a key-dependent
+   inner encoding and an arbitrary range. KeyedHash includes both the
+   simulated-run proof and its real-game query-budget corollary. *)
+require import AllCore List FSet FMap Distr DBool DInterval DProd DMap FinType.
+require import StdOrder StdBigop.
+import RealOrder.
+require PROM.
+require STMSPaperGames.
+
+(* -------------------------------------------------------------------- *)
+(* The split oracle                                                     *)
+(* -------------------------------------------------------------------- *)
+type hin.            (* domain of the lottery oracle H (finite)          *)
+type oin, oout.      (* domain and range of the auxiliary oracles Omega  *)
+
+(* The same lossless sampler supplies a fresh H cell and an ideal
+   challenge. Uniform sampling on any finite range is a special case. *)
+type value.
+op [lossless] dvalue : value distr.
+op fallback : value.
+
+type rin  = [ HQ of hin | OQ of oin ].
+type rout = [ HR of value | OR of oout ].
+
+(* The imported STMS construction has its own integer lottery range. *)
+op M : int.
+axiom construction_range_pos : 1 <= M.
+
+clone FinType as HinFin with type t = hin.
+
+op isHQ (x : rin) : bool =
+  with x = HQ _ => true
+  with x = OQ _ => false.
+
+op ofHQ (x : rin) : hin =
+  with x = HQ a => a
+  with x = OQ _ => witness.
+
+op ofHR (y : rout) : value =
+  with y = HR r => r
+  with y = OR _ => fallback.
+
+(* The value of H at a, inside the combined function.                   *)
+op hval (h : rin -> rout) (a : hin) : value = ofHR (h (HQ a)).
+
+(* Two combined functions with the same Omega part.                     *)
+op omeq (h1 h2 : rin -> rout) = forall b, h1 (OQ b) = h2 (OQ b).
+
+op combine (f : hin -> value) (g : oin -> oout) (x : rin) : rout =
+  with x = HQ a => HR (f a)
+  with x = OQ b => OR (g b).
+
+op ofOR (y : rout) : oout =
+  with y = HR _ => witness
+  with y = OR o => o.
+
+op splitf (h : rin -> rout) =
+  ((fun a => ofHR (h (HQ a))), (fun b => ofOR (h (OQ b)))).
+
+lemma isHQ_ofHQ x : isHQ x => x = HQ (ofHQ x).
+proof. by case: x. qed.
+
+lemma splitf_combine (p : (hin -> value) * (oin -> oout)) :
+  splitf (combine p.`1 p.`2) = p.
+proof. case: p => f g; rewrite /splitf /=.
+by split; apply fun_ext. qed.
+
+lemma combine_inj (p q : (hin -> value) * (oin -> oout)) :
+  combine p.`1 p.`2 = combine q.`1 q.`2 => p = q.
+proof. by move=> h; rewrite -(splitf_combine p) -(splitf_combine q) h. qed.
+
+clone DProd.ProdSampling as PSa with
+  type t1 <- hin -> value,
+  type t2 <- oin -> oout.
+
+(* Lazy and eager presentations of the same random function. *)
+op dHout (_ : hin) = dvalue.
+
+clone PROM.FullRO as HRO with
+  type in_t    <- hin,
+  type out_t   <- value,
+  op   dout    <- dHout,
+  type d_in_t  <- bool,
+  type d_out_t <- bool.
+
+clone HRO.FinEager as HFE with
+  theory FinFrom <- HinFin.
+
+op dH = HFE.MUniFinFun.dfun dHout.
+
+(* The auxiliary oracles Omega: an arbitrary lossless distribution.      *)
+op [lossless] dO : (oin -> oout) distr.
+
+(* The component oracle is the pair (H, Omega), sampled independently.  *)
+op dh = dmap (dH `*` dO) (fun (p : (hin -> value) * (oin -> oout)) => combine p.`1 p.`2).
+
+lemma dh_split :
+  dh = dmap (dH `*` dO) (fun (p : (hin -> value) * (oin -> oout)) => combine p.`1 p.`2).
+proof. by []. qed.
+
+lemma dh_lossless : is_lossless dh.
+proof.
+apply dmap_ll; apply dprod_ll; split; 2: exact dO_ll.
+by apply HFE.MUniFinFun.dfun_ll => x; apply dvalue_ll.
+qed.
+
+(* Reuse the same construction/game state for the paper transfers. *)
+clone include STMSPaperGames with
+  type in_t  <- rin,
+  type out_t <- rout,
+  op   M     <- M,
+  op   dh    <- dh
+proof ge1_M by exact: construction_range_pos,
+      dh_ll by exact: dh_lossless.
+
+(* -------------------------------------------------------------------- *)
+(* Encodings                                                            *)
+(* -------------------------------------------------------------------- *)
+
+(* Outer encoding <hk, z> of hash inputs into the domain of H, with its *)
+(* parser (hypothesis hpar_hq in the section).                          *)
+op hq   : hk -> lin -> hin.
+op hpar : hin -> (hk * lin) option.
+
+(* Decoder of the lottery encoding (hypothesis dec_enc).                *)
+op dec : lin -> sproj option.
+
+(* Messages on which honest projections encode (hypothesis enc_pub).    *)
+(* For the lottery encoding of [app:stms-construction-conventions] this *)
+(* is tmsp: admissible encoded topics.                                  *)
+op encp : ms_pp -> ms_msg -> bool.
+
+(* Q_lot: bound on the distinct queries of the adversary to H.         *)
+op qlot : int.
+
+(* The primitive theorem permits the encoding and its public applicability
+   test to depend on the verification key returned by the challenger. *)
+module type RangeHash (R : MS.Oracle) = {
+  proc gen() : hk
+  proc eval(k : hk, x : lin) : value
+}.
+module type RangeOracles = {
+  proc reveal(m : ms_msg) : sig option
+  proc challenge(m : ms_msg, j : int) : value option
+}.
+module type RangeAdv (R : MS.Oracle) (O : RangeOracles) = {
+  proc guess(k : hk, p : ms_pp, v : vk) : bool
+}.
+
+abstract theory KeyedHash.
+op inner : vk -> ms_msg -> int -> sproj -> lin option.
+op accepts : ms_pp -> vk -> ms_msg -> bool.
+axiom inner_distinct v x j j' z : inner v x j z <> None =>
+ inner v x j z = inner v x j' z => j=j'.
+
+module KeyedO (MSc:MS.Scheme) (H:RangeHash) (RO:MS.Oracle) = {
+  proc reveal(m : ms_msg) : sig option = {
+    var s, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m) {
+        REO.q <- REO.q `|` fset1 m;
+        s <@ MSc(RO).sig(REO.pms, REO.sk, m);
+        r <- Some s;
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var s, l, v, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m /\ 1 <= j <= n /\ ! (j \in REO.jj)) {
+        if (REO.mstar = None) {
+          REO.mstar <- Some m;
+          s     <@ MSc(RO).sig(REO.pms, REO.sk, m);
+          REO.zstar <- MS.proj REO.pms s;
+        }
+        if (REO.mstar = Some m) {
+          REO.jj <- REO.jj `|` fset1 j;
+          l  <- if REO.zstar = None then None else inner REO.vk m j (oget REO.zstar);
+          if (l <> None) {
+            v <@ H(RO).eval(REO.hk, oget l);
+            if (REO.b) {
+              v <$ dvalue;
+            }
+            r <- Some v;
+          } else {
+            REO.fl <- true;
+          }
+        } else {
+          REO.fl <- true;
+        }
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+(* Hidden inputs y_j = <hk, enc(vk, m^, j, sf^)> at the indices        *)
+(* j in [1..n] where the encoding is defined.                           *)
+op ys (k : hk) (v : vk) (x : ms_msg) (z : sproj) : hin list =
+  pmap (fun j => omap (hq k) (inner v x j z)) (range 1 (n + 1)).
+
+(* -------------------------------------------------------------------- *)
+(* Query counting for the adversary's queries to H.                     *)
+(* -------------------------------------------------------------------- *)
+module QH (RO : MS.Oracle) : MS.Oracle = {
+  var qs : rin fset
+
+  proc get(x : rin) : rout = {
+    var r;
+
+    if (isHQ x) {
+      qs <- qs `|` fset1 x;
+    }
+    r <@ RO.get(x);
+    return r;
+  }
+}.
+
+(* -------------------------------------------------------------------- *)
+(* Hash randomness with the public algorithms as oracles.               *)
+(*                                                                      *)
+(* In the paper the adversary may run the public algorithms of MS and   *)
+(* Hash itself; their oracle queries are then queries of the adversary  *)
+(* ("Q_lot counts distinct queries to H in the complete game").  Here   *)
+(* the adversary receives them as oracles MA (the procedures of MS) and *)
+(* HA (those of Hash), which the game implements with the scheme under  *)
+(* attack.  This is what allows a reduction such as B_rand of part (ii),*)
+(* which runs MS.Gen, MS.Sig, Hash.Eval and the proof system itself, to *)
+(* be an adversary of this game: it is a functor of MA and HA and does  *)
+(* not use the modules MSc and H directly.                              *)
+module type MSAlg = {
+  proc setup() : ms_pp
+  proc gen(pp : ms_pp) : sk * vk
+  proc check(pp : ms_pp, vk : vk) : bool
+  proc sig(pp : ms_pp, sk : sk, m : ms_msg) : sig
+  proc ver(pp : ms_pp, vk : vk, m : ms_msg, s : sig) : bool
+  proc akey(pp : ms_pp, vks : vk list) : ms_apk option
+  proc asig(pp : ms_pp, l : (vk * sig) list) : ms_asig option
+  proc aver(pp : ms_pp, avk : ms_apk, m : ms_msg, t : ms_asig) : bool
+}.
+
+module type HAlg = {
+  proc gen() : hk
+  proc eval(k : hk, x : lin) : value
+}.
+
+module type HGen = {
+  proc gen() : hk
+}.
+
+module type Adv_RandExtA (RO : MS.Oracle) (O : RangeOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess(k : hk, pms : ms_pp, v : vk) : bool
+}.
+
+module RandExtA (MSc : MS.Scheme) (H : RangeHash) (RO : MS.Oracle_i) (A : Adv_RandExtA) = {
+  proc main() : bool = {
+    var k, b';
+
+    REO.b     <$ {0,1};
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    RO.init();
+    REO.hk    <@ H(RO).gen();
+    REO.pms   <@ MSc(RO).setup();
+    k         <@ MSc(RO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(RO, KeyedO(MSc, H, RO), MSc(RO), H(RO)).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl \/ (REO.mstar <> None /\ oget REO.mstar \in REO.q)
+           then !REO.b else b' = REO.b;
+  }
+}.
+
+(* Hash with Eval(hk, z) = H(<hk, z>) through the oracle RO.  Used to   *)
+(* count the queries to H made through Hash.Eval (hypothesis Q_lot).    *)
+module HAo (HG : HGen) (RO : MS.Oracle) : HAlg = {
+  proc gen = HG.gen
+
+  proc eval(k : hk, x : lin) : value = {
+    var y;
+
+    y <@ RO.get(HQ (hq k x));
+    return ofHR y;
+  }
+}.
+
+(* An adversary of the original game RandExt, which does not use MA and *)
+(* HA.                                                                   *)
+module Ign (A : RangeAdv) (RO : MS.Oracle) (O : RangeOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess = A(RO, O).guess
+}.
+
+
+
+(* -------------------------------------------------------------------- *)
+(* The reduction B against PROJ-PRED (proof of                          *)
+(* [thm:ro-hash-unpredictable-outputs]).                                *)
+(* -------------------------------------------------------------------- *)
+op h0 = 0.   (* the handle B generates *)
+
+module BV = {
+  var pms   : ms_pp
+  var hk    : hk
+  var vk    : vk
+  var q     : ms_msg fset
+  var jj    : int fset
+  var mstar : ms_msg option
+  var encodable : bool  (* set once, together with mstar *)
+  var fl    : bool
+  var hm    : (hin, value) fmap
+  var log   : hin list
+  var k     : int
+}.
+
+(* H by lazy sampling; records the distinct queries to H made before   *)
+(* the run ends.  Omega is forwarded to the prediction game.            *)
+module BH (RO : MS.Oracle) : MS.Oracle = {
+  proc get(x : rin) : rout = {
+    var r, y;
+
+    if (isHQ x) {
+      if (! BV.fl /\ ! (ofHQ x \in BV.log)) {
+        BV.log <- BV.log ++ [ofHQ x];
+      }
+      r <$ dvalue;
+      if (ofHQ x \notin BV.hm) {
+        BV.hm.[ofHQ x] <- r;
+      }
+      y <- HR (oget BV.hm.[ofHQ x]);
+    } else {
+      y <@ RO.get(x);
+    }
+    return y;
+  }
+}.
+
+(* REVEAL and CHALLENGE, checked locally; reveals are forwarded to SIGN *)
+(* under h0, challenges answered with uniform values.  A failed check,  *)
+(* a reveal of the target, or a first challenge on a revealed message   *)
+(* ends the run (flag fl).                                              *)
+module BR (O : MS.GOracles) : RangeOracles = {
+  proc reveal(m : ms_msg) : sig option = {
+    var r;
+
+    r <- None;
+    if (! BV.fl) {
+      if (MS.msp BV.pms m /\ BV.mstar <> Some m) {
+        BV.q <- BV.q `|` fset1 m;
+        r <@ O.sign(h0, m);
+      } else {
+        BV.fl <- true;
+      }
+    }
+    return r;
+  }
+
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var v, r;
+
+    r <- None;
+    if (! BV.fl) {
+      if (MS.msp BV.pms m /\ 1 <= j <= n /\ ! (j \in BV.jj)) {
+        if (BV.mstar = None) {
+          if (m \in BV.q) {
+            BV.fl <- true;
+          } else {
+            BV.mstar <- Some m;
+            BV.encodable <- accepts BV.pms BV.vk m;
+          }
+        }
+        if (! BV.fl) {
+          if (BV.mstar = Some m /\ BV.encodable) {
+            BV.jj <- BV.jj `|` fset1 j;
+            v <$ dvalue;
+            r <- Some v;
+          } else {
+            BV.fl <- true;
+          }
+        }
+      } else {
+        BV.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+module B (H : RangeHash) (A : RangeAdv) (RO : MS.Oracle) (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : int * ms_msg * sproj = {
+    var b', a, kl, decoded, ok;
+
+    BV.pms   <- pp;
+    BV.vk    <@ O.gen(h0);
+    BV.hk    <@ H(RO).gen();
+    BV.q     <- fset0;
+    BV.jj    <- fset0;
+    BV.mstar <- None;
+    BV.encodable <- false;
+    BV.fl    <- false;
+    BV.hm    <- empty;
+    BV.log   <- [];
+    b' <@ A(BH(RO), BR(O)).guess(BV.hk, BV.pms, BV.vk);
+    BV.k <$ [0 .. max 0 (size BV.log - 1)];
+    a  <- nth witness BV.log BV.k;
+    kl <- hpar a;
+    decoded <- dec (oget kl).`2;
+    ok <- BV.mstar <> None /\ BV.encodable /\ BV.log <> []
+          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ decoded <> None;
+    (* Bottom (no target, no recorded query, failed parse or decoding) is *)
+    (* the handle h0 + 1, which B never generates: the finalizer rejects. *)
+    return (if ok then h0 else h0 + 1, odflt witness BV.mstar,
+            odflt witness decoded);
+  }
+}.
+
+(* B for adversaries with algorithm oracles: it runs the MS algorithms  *)
+(* of A on the oracle of the prediction game (they do not query H), and *)
+(* Hash.Gen and Hash.Eval as B does (Eval through its simulation of H).  *)
+module BA (MSc : MS.Scheme) (H : RangeHash) (A : Adv_RandExtA) (RO : MS.Oracle)
+          (O : MS.GOracles) = {
+  proc run(pp : ms_pp) : int * ms_msg * sproj = {
+    var b', a, kl, decoded, ok;
+
+    BV.pms   <- pp;
+    BV.vk    <@ O.gen(h0);
+    BV.hk    <@ H(RO).gen();
+    BV.q     <- fset0;
+    BV.jj    <- fset0;
+    BV.mstar <- None;
+    BV.encodable <- false;
+    BV.fl    <- false;
+    BV.hm    <- empty;
+    BV.log   <- [];
+    b' <@ A(BH(RO), BR(O), MSc(RO), HAo(H(RO), BH(RO))).guess(BV.hk, BV.pms, BV.vk);
+    BV.k <$ [0 .. max 0 (size BV.log - 1)];
+    a  <- nth witness BV.log BV.k;
+    kl <- hpar a;
+    decoded <- dec (oget kl).`2;
+    ok <- BV.mstar <> None /\ BV.encodable /\ BV.log <> []
+          /\ kl <> None /\ (oget kl).`1 = BV.hk /\ decoded <> None;
+    return (if ok then h0 else h0 + 1, odflt witness BV.mstar,
+            odflt witness decoded);
+  }
+}.
+
+(* ==================================================================== *)
+(* Analysis                                                             *)
+(* ==================================================================== *)
+section HashRand.
+
+declare module MSc <: MS.Scheme
+  {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV}.
+declare module H <: RangeHash
+  {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc}.
+declare module A <: Adv_RandExtA
+  {-FO, -REO, -MS.MSO, -HRO.RO, -HRO.FRO, -HFE.FunRO, -QH, -BV, -MSc, -H}.
+
+(* -------------------------------------------------------------------- *)
+(* Hypotheses                                                           *)
+
+(* The outer encoding <.,.> is parsed back (hence injective).           *)
+declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
+
+(* The decoder inverts the lottery encoding.                            *)
+declare axiom dec_enc v x j z l : inner v x j z = Some l => dec l = Some z.
+
+(* Hash.Eval(hk, z) = H(<hk, z>), deterministic, state unchanged.       *)
+declare axiom eval_ro k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = hval FO.h (hq k x) /\ (glob H) = g] = 1%r.
+
+(* Hash.Gen, MS.Setup, MS.Gen and MS.Sig do not query H: their         *)
+(* behaviour depends on the Omega part of the oracle only.              *)
+declare axiom hgen_noH :
+  equiv [H(FO).gen ~ H(FO).gen : ={arg, glob H} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob H}].
+declare axiom setup_noH :
+  equiv [MSc(FO).setup ~ MSc(FO).setup : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom gen_noH :
+  equiv [MSc(FO).gen ~ MSc(FO).gen : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom sig_noH :
+  equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+
+(* Honest parameters and keys.                                          *)
+declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom mgen_ok pms :
+  hoare [MSc(FO).gen : arg = pms /\ pp_ok FO.h pms ==> kp_valid FO.h pms res.`1 res.`2].
+
+(* Common projection: for a valid key pair and an admissible message,   *)
+(* every honest signature has the projection projf, and signing leaves  *)
+(* the scheme state unchanged (MS algorithms are stateless).            *)
+declare axiom sig_proj pms s v x (g : glob MSc) :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          /\ (glob MSc) = g
+          ==> MS.proj pms res = projf FO.h pms s x /\ (glob MSc) = g] = 1%r.
+
+(* Honest projections encode at every index in [1..n] exactly on the    *)
+(* messages accepted by the public predicate encp.                      *)
+declare axiom enc_pub h pms s v x j :
+  kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
+  (projf h pms s x <> None /\ inner v x j (oget (projf h pms s x)) <> None)
+  <=> accepts pms v x.
+
+(* PPT: the algorithms terminate.                                       *)
+declare axiom msig_ll   : islossless MSc(FO).sig.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+declare axiom mgen_ll   : islossless MSc(FO).gen.
+declare axiom hgen_ll   : islossless H(FO).gen.
+declare axiom mcheck_ll : islossless MSc(FO).check.
+declare axiom mver_ll   : islossless MSc(FO).ver.
+declare axiom makey_ll  : islossless MSc(FO).akey.
+declare axiom masig_ll  : islossless MSc(FO).asig.
+declare axiom maver_ll  : islossless MSc(FO).aver.
+
+declare axiom A_ll (RO <: MS.Oracle {-A}) (O <: RangeOracles {-A}) (MA <: MSAlg {-A})
+                   (HA <: HAlg {-A}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless A(RO, O, MA, HA).guess.
+
+(* The adversary makes at most Q_lot >= 0 distinct queries to H in the  *)
+(* complete game, including those of the algorithms it runs: Hash.Eval  *)
+(* queries H at <hk, z>, the MS algorithms and Hash.Gen query only      *)
+(* Omega.                                                                *)
+declare axiom ge0_qlot : 0 <= qlot.
+
+declare axiom A_qlot (RO <: MS.Oracle {-A, -QH}) (O <: RangeOracles {-A, -QH}) :
+  hoare [A(QH(RO), O, MSc(FO), HAo(H(FO), QH(RO))).guess
+         : QH.qs = fset0 ==> card QH.qs <= qlot].
+
+(* -------------------------------------------------------------------- *)
+(* G0 with the hidden bit fixed.  A reveal of the target and a first    *)
+(* challenge on a revealed message end the run (the finalizer check     *)
+(* m* \notin Q fails whatever the adversary does afterwards).  The game *)
+(* returns the effective output of the adversary, which is 0 when the   *)
+(* run ended.                                                           *)
+local module RE2 = {
+  proc reveal(m : ms_msg) : sig option = {
+    var s, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m /\ REO.mstar <> Some m) {
+        REO.q <- REO.q `|` fset1 m;
+        s <@ MSc(FO).sig(REO.pms, REO.sk, m);
+        r <- Some s;
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var s, l, v, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m /\ 1 <= j <= n /\ ! (j \in REO.jj)) {
+        if (REO.mstar = None) {
+          if (m \in REO.q) {
+            REO.fl <- true;
+          } else {
+            REO.mstar <- Some m;
+            s         <@ MSc(FO).sig(REO.pms, REO.sk, m);
+            REO.zstar <- MS.proj REO.pms s;
+          }
+        }
+        if (! REO.fl) {
+          if (REO.mstar = Some m) {
+            l <- if REO.zstar = None then None
+                 else inner REO.vk m j (oget REO.zstar);
+            if (l <> None) {
+              REO.jj <- REO.jj `|` fset1 j;
+              v <@ H(FO).eval(REO.hk, oget l);
+              if (REO.b) {
+                v <$ dvalue;
+              }
+              r <- Some v;
+            } else {
+              REO.fl <- true;
+            }
+          } else {
+            REO.fl <- true;
+          }
+        }
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+local module GE = {
+  proc main(b0 : bool) : bool = {
+    var k, b';
+
+    REO.b     <- b0;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    FO.init();
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ MSc(FO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(FO, RE2, MSc(FO), H(FO)).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl then false else b';
+  }
+}.
+
+local module MB0 = {
+  proc main(u : unit, b : bool) : bool = {
+    var r;
+
+    r <@ GE.main(b);
+    return r = b;
+  }
+}.
+
+(* Not doomed: the target, once fixed, is not revealed.                 *)
+local op nd (ms : ms_msg option) (q : ms_msg fset) = ms <> None => ! (oget ms \in q).
+
+local lemma dM_ll : is_lossless dvalue.
+proof. exact dvalue_ll. qed.
+
+local lemma eval_ll : islossless H(FO).eval.
+proof.
+proc*; exlim k, x, (glob H) => k0 x0 g0.
+by call (eval_ro k0 x0 g0); auto.
+qed.
+
+local lemma REO_rev_ll : islossless KeyedO(MSc, H, FO).reveal.
+proof. by proc; sp; if => //; if; [wp; call msig_ll | ]; auto. qed.
+
+local lemma REO_ch_ll : islossless KeyedO(MSc, H, FO).challenge.
+proof.
+proc; sp; if => //; if; 2: by auto.
+- seq 1 : true => //.
+  + by if; [wp; call msig_ll | ]; auto.
+  if; 2: by auto.
+  sp; if; 2: by auto.
+  seq 1 : true => //; 1: by call eval_ll.
+  by if; auto; smt(dM_ll).
+qed.
+
+local lemma RandExt_GE &m :
+  Pr[RandExtA(MSc, H, FO, A).main() @ &m : res]
+  = Pr[GE.main(true) @ &m : res] / 2%r + Pr[GE.main(false) @ &m : !res] / 2%r.
+proof.
+have -> : Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] = Pr[TB.Rand(MB0).f(dbool, ()) @ &m : res].
+- byequiv => //; proc; inline TB.Rand(MB0).f MB0.main GE.main.
+  wp.
+  call (: REO.fl,
+          ={REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar, REO.zstar,
+            glob MSc, glob H, FO.h} /\ ! REO.fl{1} /\ nd REO.mstar{1} REO.q{1},
+          REO.fl{1} \/ ! nd REO.mstar{1} REO.q{1}).
+  + by move=> RO O MA HA hg he hs hgn hc hsg hv hak has hav hr hch hget;
+    exact (A_ll RO O MA HA hget hr hch hs hgn hc hsg hv hak has hav hg he).
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call hgen_ll; auto.
+  + by move=> &1; proc*; call hgen_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call eval_ll; auto.
+  + by move=> &1; proc*; call eval_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call msetup_ll; auto.
+  + by move=> &1; proc*; call msetup_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mgen_ll; auto.
+  + by move=> &1; proc*; call mgen_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mcheck_ll; auto.
+  + by move=> &1; proc*; call mcheck_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call msig_ll; auto.
+  + by move=> &1; proc*; call msig_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call mver_ll; auto.
+  + by move=> &1; proc*; call mver_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call makey_ll; auto.
+  + by move=> &1; proc*; call makey_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call masig_ll; auto.
+  + by move=> &1; proc*; call masig_ll; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by move=> &2 _; proc*; call maver_ll; auto.
+  + by move=> &1; proc*; call maver_ll; auto.
+  + proc; sp 1 1; rcondt{1} 1; 1: by auto. rcondt{2} 1; 1: by auto.
+    if{2}.
+    * rcondt{1} 1; 1: by auto.
+      wp; call (: ={FO.h}); [sim | auto => />; smt(in_fsetU in_fset1)].
+    if{1}; 2: by auto => />.
+    by wp; call{1} msig_ll; auto => />; smt(in_fsetU in_fset1).
+  + move=> &2 _; conseq REO_rev_ll (: REO.fl \/ ! nd REO.mstar REO.q ==> _) => //.
+    proc; sp; if => //; if => //; [wp; call (: true) | ]; auto => />; smt(in_fsetU in_fset1).
+  + by move=> &1; proc; sp; rcondf 1; auto.
+  + proc; sp 1 1; rcondt{1} 1; 1: by auto. rcondt{2} 1; 1: by auto.
+    if; 1, 3: by auto.
+    case (REO.mstar{1} = None /\ m{1} \in REO.q{1}).
+    * rcondt{1} 1; 1: by auto. rcondt{2} 1; 1: by auto.
+      rcondt{2} 1; 1: by auto. rcondf{2} 2; 1: by auto.
+      rcondt{1} 4; 1: by auto; call (: true); auto.
+      seq 3 1 : (REO.fl{2} /\ REO.mstar{1} = Some m{1} /\ m{1} \in REO.q{1}).
+      - by wp; call{1} msig_ll; auto.
+      sp; if{1}; 2: by auto => />; smt(in_fsetU in_fset1).
+      seq 1 0 : (REO.fl{2} /\ REO.mstar{1} = Some m{1} /\ m{1} \in REO.q{1}).
+      - by call{1} eval_ll; auto.
+      by if{1}; auto; smt(dM_ll).
+    seq 1 1 : (#pre /\ ! REO.fl{2} /\ REO.mstar{1} <> None /\
+               (REO.mstar{1} = Some m{1} => ! (m{1} \in REO.q{1}))).
+    * if; 1: by auto.
+      - rcondf{2} 1; 1: by auto => /#.
+        by wp; call (: ={FO.h}); [sim | auto => />; smt(in_fsetU in_fset1)].
+      by auto => />; smt(in_fsetU in_fset1).
+    rcondt{2} 1; 1: by auto.
+    if; 1, 3: by auto => />; smt(in_fsetU in_fset1).
+    swap{1} 1 1; sp 1 1.
+    if{2}.
+    * rcondt{1} 2; 1: by auto.
+      wp; seq 2 2 : (={v, m, j, REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+                       REO.mstar, REO.zstar, glob MSc, glob H, FO.h}
+                     /\ ! REO.fl{1} /\ ! REO.fl{2} /\ nd REO.mstar{1} REO.q{1}).
+      - by wp; call (: ={FO.h}); [sim | auto].
+      by if; [ | auto | auto => />; smt(in_fsetU in_fset1)]; auto => />; smt(in_fsetU in_fset1).
+    by rcondf{1} 2; auto => />; smt(in_fsetU in_fset1).
+  + move=> &2 _; conseq REO_ch_ll (: REO.fl \/ ! nd REO.mstar REO.q ==> _) => //.
+    proc; sp; if => //; if => //; 2: by auto.
+    seq 1 : (REO.fl \/ ! nd REO.mstar REO.q).
+    * by if => //; wp; call (: true); auto => />; smt(in_fsetU in_fset1).
+    if => //; 2: by auto.
+    sp; if => //; 2: by auto.
+    by seq 1 : (REO.fl \/ ! nd REO.mstar REO.q); [call (: true) | if; auto].
+  + by move=> &1; proc; sp; rcondf 1; auto.
+  + by proc; auto.
+  + by move=> &2 _; proc; auto.
+  + by move=> &1; proc; auto.
+  inline FO.init.
+  wp; call (: ={FO.h}); 1: by sim.
+  call (: ={FO.h}); 1: by sim.
+  call (: ={FO.h}); 1: by sim.
+  by wp; rnd; wp; rnd; auto => />; smt(in_fsetU in_fset1).
+rewrite (TB.total_prob_bool MB0 () &m).
+have -> : Pr[MB0.main((), true) @ &m : res] = Pr[GE.main(true) @ &m : res].
+- byequiv (: ={glob A, glob MSc, glob H} /\ arg{1} = ((), true) /\ arg{2} = true
+             ==> res{1} = res{2}) => //.
+  proc*; inline MB0.main; wp.
+  by call (: ={glob A, glob MSc, glob H, arg} ==> ={res}); [sim | auto => /> /#].
+have -> : Pr[MB0.main((), false) @ &m : res] = Pr[GE.main(false) @ &m : !res].
+- byequiv (: ={glob A, glob MSc, glob H} /\ arg{1} = ((), false) /\ arg{2} = false
+             ==> res{1} = !res{2}) => //.
+  proc*; inline MB0.main; wp.
+  by call (: ={glob A, glob MSc, glob H, arg} ==> ={res}); [sim | auto => /> /#].
+smt().
+qed.
+
+
+(* -------------------------------------------------------------------- *)
+(* Splitting the oracle into its H and Omega parts.                     *)
+local module FI1 = {
+  proc init() : unit = {
+    var p;
+
+    p <@ PSa.S.sample(dH, dO);
+    FO.h <- combine p.`1 p.`2;
+  }
+}.
+
+local module FI2 = {
+  proc init() : unit = {
+    var p;
+
+    p <@ PSa.S.sample2(dH, dO);
+    FO.h <- combine p.`1 p.`2;
+  }
+}.
+
+local lemma fo_split : equiv [FO.init ~ FI2.init : true ==> ={FO.h}].
+proof.
+transitivity FI1.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
+- proc; inline PSa.S.sample; wp.
+  rnd splitf (fun (p : (hin -> value) * (oin -> oout)) => combine p.`1 p.`2).
+  auto => />; split.
+  + by move=> p _; rewrite splitf_combine.
+  move=> _; split.
+  + move=> p _; rewrite dh_split dmap1E /(\o) /pred1; apply mu_eq => q /=.
+    by apply eq_iff; split => [-> // | /combine_inj ->].
+  move=> _ h; rewrite dh_split => /supp_dmap [p [hp ->>]].
+  by rewrite splitf_combine.
+by proc; wp; call PSa.sample_sample2; auto.
+qed.
+
+(* GE with the split initialization.                                    *)
+local module GE' = {
+  proc main(b0 : bool) : bool = {
+    var k, b';
+
+    REO.b     <- b0;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    FI2.init();
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ MSc(FO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(FO, RE2, MSc(FO), H(FO)).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl then false else b';
+  }
+}.
+
+local lemma GE_GE' : equiv [GE.main ~ GE'.main : ={arg, glob A, glob MSc, glob H} ==> ={res}].
+proof.
+proc; call (: ={glob MSc, glob H, glob REO, FO.h}); 1..13: by sim.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+by call fo_split; auto.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The game as a distinguisher of the lottery oracle H.  The component *)
+(* oracle FO keeps an independent "phantom" H part, which MS.Setup,     *)
+(* MS.Gen, MS.Sig and Hash.Gen never read; the adversary and the        *)
+(* challenges access H through G.                                       *)
+local module type HOr = {
+  proc get(a : hin) : value
+}.
+
+local module AOx (G : HOr) : MS.Oracle = {
+  proc get(x : rin) : rout = {
+    var r, y;
+
+    if (isHQ x) {
+      r <@ G.get(ofHQ x);
+      y <- HR r;
+    } else {
+      y <@ FO.get(x);
+    }
+    return y;
+  }
+}.
+
+local module type CVal = {
+  proc cv(a : hin) : value
+}.
+
+(* The challenge value at the hidden input a: real (b = 0) or uniform.  *)
+local module CVb (G : HRO.RO) : CVal = {
+  proc cv(a : hin) : value = {
+    var v;
+
+    if (REO.b) {
+      G.sample(a);
+      v <$ dvalue;
+    } else {
+      v <@ G.get(a);
+    }
+    return v;
+  }
+}.
+
+local module RO2 (CV : CVal) = {
+  proc reveal = RE2.reveal
+
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var s, l, v, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m /\ 1 <= j <= n /\ ! (j \in REO.jj)) {
+        if (REO.mstar = None) {
+          if (m \in REO.q) {
+            REO.fl <- true;
+          } else {
+            REO.mstar <- Some m;
+            s         <@ MSc(FO).sig(REO.pms, REO.sk, m);
+            REO.zstar <- MS.proj REO.pms s;
+          }
+        }
+        if (! REO.fl) {
+          if (REO.mstar = Some m) {
+            l <- if REO.zstar = None then None
+                 else inner REO.vk m j (oget REO.zstar);
+            if (l <> None) {
+              REO.jj <- REO.jj `|` fset1 j;
+              v <@ CV.cv(hq REO.hk (oget l));
+              r <- Some v;
+            } else {
+              REO.fl <- true;
+            }
+          } else {
+            REO.fl <- true;
+          }
+        }
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+local module D (G : HRO.RO) = {
+  proc distinguish(b0 : bool) : bool = {
+    var k, b', ph, g;
+
+    REO.b     <- b0;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    ph        <$ dH;
+    g         <$ dO;
+    FO.h      <- combine ph g;
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ MSc(FO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(AOx(G), RO2(CVb(G)), MSc(FO), HAo(H(FO), AOx(G))).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl then false else b';
+  }
+}.
+
+local lemma dHout_ll x : is_lossless (dHout x).
+proof. by rewrite /dHout dM_ll. qed.
+
+local lemma dH_ll : is_lossless dH.
+proof. by apply HFE.MUniFinFun.dfun_ll => x; apply dHout_ll. qed.
+
+local lemma notHQ x : ! isHQ x => exists b, x = OQ b.
+proof. by case: x => // b; exists b. qed.
+
+local lemma GE'_D :
+  equiv [GE'.main ~ HRO.MainD(D, HFE.FunRO).distinguish :
+         ={arg, glob A, glob MSc, glob H} ==> ={res}].
+proof.
+proc; inline D(HFE.FunRO).distinguish FI2.init PSa.S.sample2 HFE.FunRO.init.
+wp.
+call (: ={glob MSc, glob H, REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+          REO.mstar, REO.zstar, REO.fl}
+        /\ omeq FO.h{1} FO.h{2} /\ (forall a, FO.h{1} (HQ a) = HR (HFE.FunRO.f{2} a))).
+(* Hash.Gen, Hash.Eval and the MS algorithms *)
+- by proc*; call hgen_noH; auto.
+- proc*; inline{2} HAo(H(FO), AOx(HFE.FunRO)).eval AOx(HFE.FunRO).get.
+  rcondt{2} ^if; 1: by auto.
+  inline{2} HFE.FunRO.get; wp.
+  exlim (glob H){1}, k{1}, x{1} => gh kk xx.
+  call{1} (eval_ro kk xx gh); auto => /> &1 &2.
+  by move=> _ hf; rewrite /hval hf.
+- by proc*; call setup_noH; auto.
+- by proc*; call gen_noH; auto.
+- by proc*; call check_noH; auto.
+- by proc*; call sig_noH; auto.
+- by proc*; call ver_noH; auto.
+- by proc*; call akey_noH; auto.
+- by proc*; call asig_noH; auto.
+- by proc*; call aver_noH; auto.
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  by wp; call sig_noH; auto.
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  seq 1 1 : (={m, j, r, glob MSc, glob H, REO.b, REO.hk, REO.pms, REO.sk, REO.vk, REO.q,
+               REO.jj, REO.mstar, REO.zstar, REO.fl}
+             /\ omeq FO.h{1} FO.h{2} /\ (forall a, FO.h{1} (HQ a) = HR (HFE.FunRO.f{2} a))).
+  + if; 1, 3: by auto.
+    if; 1, 2: by auto.
+    by wp; call sig_noH; auto.
+  if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  sp; if; 1, 3: by auto.
+  inline CVb(HFE.FunRO).cv; wp; sp.
+  seq 1 0 : (#pre /\ v{1} = HFE.FunRO.f{2} (hq REO.hk{1} (oget l{1}))).
+  + exlim (glob H){1}, REO.hk{1}, l{1} => gh hk0 l0.
+    call{1} (eval_ro hk0 (oget l0) gh).
+    by auto => /> &1 &2 *; smt().
+  if{2}.
+  + rcondt{1} 1; 1: by auto.
+    by inline *; auto => />.
+  rcondf{1} 1; 1: by auto.
+  by inline *; auto => />.
+- proc; inline *; if{2}.
+  + by auto => /> &1 &2 _ hf hx; rewrite {1}(isHQ_ofHQ x{2} hx) hf.
+  by auto => /> &1 &2 ho _ hx; case: (notHQ x{2} hx) => b ->; rewrite ho.
+wp; call gen_noH; call setup_noH; call hgen_noH; wp.
+rnd; rnd{2}; wp; rnd; auto => />.
+by move=> _ *; apply dH_ll.
+qed.
+
+local lemma GE_LRO (b : bool) (p : bool -> bool) &m :
+  Pr[GE.main(b) @ &m : p res] = Pr[HRO.MainD(D, HRO.LRO).distinguish(b) @ &m : p res].
+proof.
+have -> : Pr[GE.main(b) @ &m : p res] = Pr[GE'.main(b) @ &m : p res].
+- by byequiv GE_GE'.
+have -> : Pr[GE'.main(b) @ &m : p res]
+          = Pr[HRO.MainD(D, HFE.FunRO).distinguish(b) @ &m : p res].
+- by byequiv GE'_D.
+rewrite -(HFE.pr_FinRO_FunRO_D dHout_ll D &m b p).
+rewrite -(HFE.pr_RO_FinRO_D dHout_ll D &m b p).
+by byequiv (HFE.RO_LRO D dHout_ll).
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* G1: the challenges use an independent lazily sampled oracle H' (map  *)
+(* Glog.hp).  The distinct queries of A to H made before the run ends   *)
+(* are recorded in Glog.log.                                            *)
+local module Glog = {
+  var log : hin list
+  var hp  : (hin, value) fmap
+}.
+
+local module ALog : HOr = {
+  proc get(a : hin) : value = {
+    var r;
+
+    if (! REO.fl /\ ! (a \in Glog.log)) {
+      Glog.log <- Glog.log ++ [a];
+    }
+    r <@ HRO.RO.get(a);
+    return r;
+  }
+}.
+
+local module CVp : CVal = {
+  proc cv(a : hin) : value = {
+    var r;
+
+    r <$ dvalue;
+    if (a \notin Glog.hp) {
+      Glog.hp.[a] <- r;
+    }
+    return oget Glog.hp.[a];
+  }
+}.
+
+local module CVu : CVal = {
+  proc cv(a : hin) : value = {
+    var v;
+
+    v <$ dvalue;
+    return v;
+  }
+}.
+
+local module GL (CV : CVal) = {
+  proc main() : bool = {
+    var k, b', ph, g;
+
+    HRO.RO.m  <- empty;
+    Glog.log  <- [];
+    Glog.hp   <- empty;
+    REO.b     <- false;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    ph        <$ dH;
+    g         <$ dO;
+    FO.h      <- combine ph g;
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ MSc(FO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(AOx(ALog), RO2(CV), MSc(FO), HAo(H(FO), AOx(ALog))).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl then false else b';
+  }
+}.
+
+(* The bad event: the run continued past the first challenge and A     *)
+(* queried H at a hidden input y_j before the run ended.                *)
+local op badp (ms : ms_msg option) (zs : sproj option) (k : hk) (v : vk) (lg : hin list) =
+  ms <> None /\ zs <> None /\ has (fun a => a \in ys k v (oget ms) (oget zs)) lg.
+
+(* The hidden inputs already evaluated by H'.                           *)
+local op hp_inv (hp : (hin, value) fmap) (ms : ms_msg option) (zs : sproj option)
+                (k : hk) (v : vk) (jj : int fset) =
+  forall a, a \in hp => ms <> None /\ zs <> None /\
+    exists j l, j \in jj /\ 1 <= j <= n /\ inner v (oget ms) j (oget zs) = Some l
+                /\ a = hq k l.
+
+local lemma hq_inj k1 z1 k2 z2 : hq k1 z1 = hq k2 z2 => k1 = k2 /\ z1 = z2.
+proof. by move=> h; have := hpar_hq k1 z1; rewrite h hpar_hq. qed.
+
+local lemma mem_ys k v x z j l :
+  1 <= j <= n => inner v x j z = Some l => hq k l \in ys k v x z.
+proof.
+move=> hj he; rewrite /ys pmapP; exists j.
+by rewrite /= he /=; smt(mem_range).
+qed.
+
+(* A fresh hidden input is not yet in H'.                               *)
+local lemma hp_fresh hp ms zs k v jj j l :
+  hp_inv hp ms zs k v jj => ! (j \in jj) => ms <> None => zs <> None =>
+  inner v (oget ms) j (oget zs) = Some l => ! (hq k l \in hp).
+proof.
+move=> hi hj _ _ he; apply/negP => /hi [_ [_ [j' l' [hj' [_ [he' /hq_inj [_ ->>]]]]]]].
+have := inner_distinct v (oget ms) j j' (oget zs).
+by rewrite he he' /=; smt().
+qed.
+
+(* Losslessness and monotonicity of the oracles.                        *)
+local lemma LRO_get_ll : islossless HRO.RO.get.
+proof. by proc; auto => />; rewrite /dHout dM_ll. qed.
+
+local lemma AOx_LRO_ll : islossless AOx(HRO.LRO).get.
+proof.
+proc; if; 2: by call (: true); auto.
+by wp; call LRO_get_ll.
+qed.
+
+local lemma AOx_ALog_ll : islossless AOx(ALog).get.
+proof.
+proc; if; 2: by call (: true); auto.
+by inline ALog.get; wp; call LRO_get_ll; auto.
+qed.
+
+local lemma RE2_rev_ll : islossless RE2.reveal.
+proof. by proc; sp; if => //; if; [wp; call msig_ll | ]; auto. qed.
+
+local lemma RO2_ch_ll (CV <: CVal) :
+  islossless CV.cv => islossless RO2(CV).challenge.
+proof.
+move=> cv_ll; proc; sp; if => //; if; 2: by auto.
+seq 1 : true => //.
+- by if => //; if; [auto | wp; call msig_ll; auto].
+if => //; if; 2: by auto.
+sp; if; 2: by auto.
+by wp; call cv_ll; auto.
+qed.
+
+local lemma CVb_ll : islossless CVb(HRO.LRO).cv.
+proof.
+proc; if.
+- by inline *; auto => />; rewrite dM_ll.
+by call LRO_get_ll.
+qed.
+
+local lemma CVp_ll : islossless CVp.cv.
+proof. by proc; auto => />; apply dM_ll. qed.
+
+local lemma CVu_ll : islossless CVu.cv.
+proof. by proc; auto => />; apply dM_ll. qed.
+
+local lemma RE2_rev_fl : hoare [RE2.reveal : REO.fl ==> REO.fl].
+proof. by proc; sp; rcondf 1; auto. qed.
+
+local lemma RO2_ch_fl (CV <: CVal) : hoare [RO2(CV).challenge : REO.fl ==> REO.fl].
+proof. by proc; sp; rcondf 1; auto. qed.
+
+local lemma AOx_fl (G <: HOr {-REO}) : hoare [AOx(G).get : REO.fl ==> REO.fl].
+proof. by proc; if; [wp; call (: true) | call (: true)]; auto. qed.
+
+local lemma ALog_fl : hoare [AOx(ALog).get : REO.fl ==> REO.fl].
+proof. by proc; inline *; if; auto. qed.
+
+local lemma ALog_badp :
+  hoare [AOx(ALog).get : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log
+         ==> badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+proof.
+proc; if; 2: by call (: true); auto.
+inline ALog.get; wp; call (: true); auto => />.
+by move=> &hr _ _ hh *; rewrite has_cat hh.
+qed.
+
+local lemma RE2_badp :
+  hoare [RE2.reveal : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log
+         ==> badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+proof. by proc; sp; if => //; if; [wp; call (: true) | ]; auto. qed.
+
+local lemma RO2_badp :
+  hoare [RO2(CVp).challenge : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log
+         ==> badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+proof.
+proc; sp; if => //; if; 2: by auto.
+rcondf 1; 1: by auto => /> /#.
+if => //; if; 2: by auto.
+sp; if; 2: by auto.
+by inline CVp.cv; auto.
+qed.
+
+local lemma RE2_J (c : bool) :
+  hoare [RE2.reveal :
+         (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))
+     ==> (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))].
+proof.
+proc*; case (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log).
+- by call RE2_badp; auto => /#.
+by call RE2_rev_fl; auto => /#.
+qed.
+
+local lemma RO2p_J (c : bool) :
+  hoare [RO2(CVp).challenge :
+         (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))
+     ==> (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))].
+proof.
+proc*; case (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log).
+- by call RO2_badp; auto => /#.
+by call (RO2_ch_fl CVp); auto => /#.
+qed.
+
+local lemma ALog_J (c : bool) :
+  hoare [AOx(ALog).get :
+         (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))
+     ==> (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))].
+proof.
+proc*; case (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log).
+- by call ALog_badp; auto => /#.
+by call ALog_fl; auto => /#.
+qed.
+
+local lemma hp_notin hp ms zs k v jj lg a :
+  hp_inv hp ms zs k v jj => ! badp ms zs k v lg => a \in lg => ! (a \in hp).
+proof.
+move=> hi hb ha; apply/negP => /hi [hms [hzs [j l [_ [hj [he ->>]]]]]].
+apply hb; rewrite /badp hms hzs /=; apply/List.hasP; exists (hq k l).
+by rewrite ha /=; apply (mem_ys k v (oget ms) (oget zs) j l).
+qed.
+
+local lemma join_get (m h : (hin, value) fmap) a : ! (a \in h) => (m + h).[a] = m.[a].
+proof. by move=> ha; rewrite joinE ha. qed.
+
+local lemma join_set (m h : (hin, value) fmap) a r :
+  ! (a \in h) => (m + h).[a <- r] = m.[a <- r] + h.
+proof.
+move=> ha; apply fmap_eqP => z; rewrite !(joinE, get_setE).
+by case: (z = a) => [->> | //]; rewrite ha.
+qed.
+
+local lemma fresh_ch (m2 hp : (hin, value) fmap) lg ms zs k v jj j l :
+  (forall a, a \in m2 <=> a \in lg) =>
+  hp_inv hp ms zs k v jj =>
+  ! badp ms zs k v lg =>
+  ms <> None => zs <> None => 1 <= j <= n => ! (j \in jj) =>
+  inner v (oget ms) j (oget zs) = Some l =>
+  ! (hq k l \in m2 + hp).
+proof.
+move=> hlog hhp hb hms hzs hj hjj he; rewrite mem_join negb_or; split.
+- rewrite hlog; apply/negP => hin; apply hb; rewrite /badp hms hzs /=.
+  by apply/List.hasP; exists (hq k l); rewrite hin /=; apply (mem_ys k v _ _ j l).
+by apply (hp_fresh hp ms zs k v jj j l).
+qed.
+
+local lemma join_set_r (m h : (hin, value) fmap) a r : (m + h).[a <- r] = m + h.[a <- r].
+proof.
+apply fmap_eqP => z; rewrite !(joinE, get_setE, mem_set).
+by case: (z = a).
+qed.
+
+local lemma hp_inv_add hp ms zs k v jj j l r :
+  hp_inv hp ms zs k v jj => ms <> None => zs <> None => 1 <= j <= n =>
+  inner v (oget ms) j (oget zs) = Some l =>
+  hp_inv hp.[hq k l <- r] ms zs k v (jj `|` fset1 j).
+proof.
+move=> hhp hms hzs hj he a; rewrite mem_set => -[/hhp [_ [_ [j' l' [hj' hr]]]] | ->>].
+- by rewrite hms hzs /=; exists j' l'; rewrite in_fsetU hj'.
+by rewrite hms hzs /=; exists j l; rewrite in_fsetU in_fset1 he.
+qed.
+
+(* The adversary's queries in the up-to-bad step D_G1.                  *)
+local lemma AOx_D_G1 :
+  equiv [AOx(HRO.LRO).get ~ AOx(ALog).get :
+         ! (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2} \/ REO.fl{2})
+         /\ ={x} /\ ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+            REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+          /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+          /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+          /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}
+         ==> if badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2} \/ REO.fl{2}
+             then badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}
+                  \/ (REO.fl{1} /\ REO.fl{2})
+             else ={res} /\ ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+            REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+          /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+          /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+          /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}].
+proof.
+proc; if; 1: by auto.
++ inline *; sp 1 1.
+  if{2}.
+  * case (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} (Glog.log{2} ++ [a{2}])).
+    - by wp; rnd; wp; skip => /> /#.
+    wp; rnd; wp; skip => /> &1 &2 _ _ hlog hhp _ _ hnl hnb r _.
+    have hna : ! (ofHQ x{2} \in Glog.hp{2}).
+    - by apply (hp_notin _ _ _ _ _ _ _ _ hhp hnb); rewrite mem_cat.
+    have hnm : ! (ofHQ x{2} \in HRO.RO.m{2}) by rewrite hlog.
+    rewrite hnm mem_join hnm hna /= join_set //= joinE hna /=.
+    by move=> a0; rewrite mem_set mem_cat /= hlog.
+  wp; rnd; wp; skip => /> &1 &2 hnb _ hlog hhp _ hl r _.
+  have ha : ofHQ x{2} \in Glog.log{2} by smt().
+  have hna : ! (ofHQ x{2} \in Glog.hp{2}).
+  - by apply (hp_notin _ _ _ _ _ _ _ _ hhp _ ha); smt().
+  have hm : ofHQ x{2} \in HRO.RO.m{2} by rewrite hlog.
+  by rewrite hm /= mem_join hm /= join_get.
+by inline *; auto => /> /#.
+qed.
+
+local lemma HAo_LRO_ll : islossless HAo(H(FO), AOx(HRO.LRO)).eval.
+proof. by proc; call AOx_LRO_ll. qed.
+
+local lemma HAo_ALog_ll : islossless HAo(H(FO), AOx(ALog)).eval.
+proof. by proc; call AOx_ALog_ll. qed.
+
+local lemma HAo_fl (G <: HOr {-REO}) : hoare [HAo(H(FO), AOx(G)).eval : REO.fl ==> REO.fl].
+proof. by proc; call (AOx_fl G). qed.
+
+local lemma HAo_ALog_J (c : bool) :
+  hoare [HAo(H(FO), AOx(ALog)).eval :
+         (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))
+     ==> (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl)
+         /\ (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ (c /\ REO.fl))].
+proof. by proc; call (ALog_J c). qed.
+
+local lemma D_G1 :
+  equiv [HRO.MainD(D, HRO.LRO).distinguish ~ GL(CVp).main :
+         arg{1} = false /\ ={glob A, glob MSc, glob H}
+         ==> ! badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2} => ={res}].
+proof.
+proc; inline D(HRO.LRO).distinguish HRO.LRO.init HRO.RO.init.
+wp.
+call (: badp REO.mstar REO.zstar REO.hk REO.vk Glog.log \/ REO.fl,
+        ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+          REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+        /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+        /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+        /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2},
+        badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}
+        \/ (REO.fl{1} /\ REO.fl{2})).
+- by move=> RO O MA HA hg he hs hgn hc hsg hv hak has hav hr hch hget;
+  exact (A_ll RO O MA HA hget hr hch hs hgn hc hsg hv hak has hav hg he).
+(* Hash.Gen, Hash.Eval, MS *)
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call hgen_ll; auto.
+- by move=> &1; proc*; call hgen_ll; auto.
+- by proc; wp; call AOx_D_G1; auto => /> /#.
+- move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
+  + by conseq HAo_LRO_ll => /#.
+  by conseq HAo_LRO_ll (HAo_fl HRO.LRO) => /#.
+- by move=> &1; conseq HAo_ALog_ll (HAo_ALog_J REO.fl{1}) => /#.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call msetup_ll; auto.
+- by move=> &1; proc*; call msetup_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mgen_ll; auto.
+- by move=> &1; proc*; call mgen_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mcheck_ll; auto.
+- by move=> &1; proc*; call mcheck_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call msig_ll; auto.
+- by move=> &1; proc*; call msig_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call mver_ll; auto.
+- by move=> &1; proc*; call mver_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call makey_ll; auto.
+- by move=> &1; proc*; call makey_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call masig_ll; auto.
+- by move=> &1; proc*; call masig_ll; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by move=> &2 _; proc*; call maver_ll; auto.
+- by move=> &1; proc*; call maver_ll; auto.
+(* REVEAL *)
+- proc; sp; if; 1: by auto.
+  + if; 1: by auto.
+    * by wp; call (: ={FO.h}); [sim | auto => /> /#].
+    by auto => /> /#.
+  by auto => /> /#.
+- move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
+  + by conseq RE2_rev_ll => /#.
+  by conseq RE2_rev_ll RE2_rev_fl => /#.
+- by move=> &1; conseq RE2_rev_ll (RE2_J REO.fl{1}) => /#.
+(* CHALLENGE *)
+- proc; sp; if; 1: by auto.
+  + if; 1: by auto.
+    * seq 1 1 : (={m, j, r, glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+                  REO.mstar, REO.zstar, REO.fl, FO.h} /\ ! REO.b{1}
+                 /\ HRO.RO.m{1} = HRO.RO.m{2} + Glog.hp{2}
+                 /\ (forall a, a \in HRO.RO.m{2} <=> a \in Glog.log{2})
+                 /\ hp_inv Glog.hp{2} REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}
+                 /\ 1 <= j{1} <= n /\ ! (j{1} \in REO.jj{1})).
+      - if; 1: by auto.
+        + if; 1: by auto.
+          * by auto => /> /#.
+          wp; call (: ={FO.h}); 1: by sim.
+          by auto => /> &1 &2 *; smt().
+        by auto => /> /#.
+      if; 1: by auto.
+      + if; 1: by auto.
+        * sp; if; 1: by auto.
+          - case (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}).
+            + inline CVb(HRO.LRO).cv CVp.cv; rcondf{1} 3; 1: by auto.
+              by inline HRO.LRO.get; wp; rnd; wp; skip => /> /#.
+            seq 0 0 : (#pre /\ REO.zstar{2} <> None
+                       /\ inner REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = l{2}
+                       /\ ! (hq REO.hk{2} (oget l{2}) \in HRO.RO.m{1})).
+            + skip => /> &1 &2 _ hlog hhp hj1 hj2 hjj _ hl hb.
+              have hz : REO.zstar{2} <> None by move: hl; case: (REO.zstar{2}).
+              rewrite hz /=.
+              have [l0 hl0] : exists l0, inner REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
+              - by move: hl; rewrite hz /=; case: (inner _ _ _ _) => // l0 _; exists l0.
+              rewrite hl0 /=.
+              by apply (fresh_ch HRO.RO.m{2} Glog.hp{2} Glog.log{2} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2} j{2}).
+            inline CVb(HRO.LRO).cv CVp.cv; rcondf{1} 3; 1: by auto.
+            inline HRO.LRO.get; wp; rnd; wp; skip => /> &1 &2.
+            move=> _ _ hhp hj1 hj2 _ _ hl _ hz hfr _ r _ _.
+            have [l0 hl0] : exists l0, inner REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
+            - by move: hl; rewrite hz /=; case: (inner _ _ _ _) => // l0 _; exists l0.
+            move: hfr; rewrite hl0 /= mem_join negb_or => -[_ hnp].
+            rewrite hnp /= join_set_r joinE mem_set /=.
+            by apply (hp_inv_add Glog.hp{2} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2}
+                                 REO.jj{2} j{2} l0 r).
+          by auto => /> /#.
+        by auto => /> /#.
+      by auto => /> /#.
+    by auto => /> /#.
+  by auto => /> /#.
+- move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
+  + by conseq (RO2_ch_ll (CVb(HRO.LRO)) CVb_ll) => /#.
+  by conseq (RO2_ch_ll (CVb(HRO.LRO)) CVb_ll) (RO2_ch_fl (CVb(HRO.LRO))) => /#.
+- by move=> &1; conseq (RO2_ch_ll CVp CVp_ll) (RO2p_J REO.fl{1}) => /#.
+(* H and Omega *)
+- by conseq AOx_D_G1.
+- move=> &2 _; case: (badp REO.mstar{2} REO.zstar{2} REO.hk{2} REO.vk{2} Glog.log{2}) => hb.
+  + by conseq AOx_LRO_ll => /#.
+  by conseq AOx_LRO_ll (AOx_fl HRO.LRO) => /#.
+- by move=> &1; conseq AOx_ALog_ll (ALog_J REO.fl{1}) => /#.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+wp; rnd; rnd; auto => /> *.
+split.
+- split; 1: by apply fmap_eqP => z; rewrite joinE.
+  split; 1: by move=> a; rewrite mem_empty.
+  by move=> a; rewrite mem_empty.
+by move=> *; smt().
+qed.
+
+(* In G1 the challenge values are fresh values of H' at distinct inputs, *)
+(* hence uniform.                                                       *)
+local lemma G1_GU :
+  equiv [GL(CVp).main ~ GL(CVu).main : ={glob A, glob MSc, glob H}
+         ==> ={res, REO.mstar, REO.zstar, REO.hk, REO.vk, Glog.log}].
+proof.
+proc.
+call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+          REO.zstar, REO.fl, REO.b, FO.h, HRO.RO.m, Glog.log}
+        /\ hp_inv Glog.hp{1} REO.mstar{1} REO.zstar{1} REO.hk{1} REO.vk{1} REO.jj{1}).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc; inline *; sp; if; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  by wp; call (: ={FO.h}); [sim | auto].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  seq 1 1 : (={m, j, r, glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+               REO.mstar, REO.zstar, REO.fl, REO.b, FO.h, HRO.RO.m, Glog.log}
+             /\ hp_inv Glog.hp{1} REO.mstar{1} REO.zstar{1} REO.hk{1} REO.vk{1} REO.jj{1}
+             /\ 1 <= j{1} <= n /\ ! (j{1} \in REO.jj{1})).
+  + if; 1, 3: by auto.
+    if; 1, 2: by auto.
+    wp; call (: ={FO.h}); 1: by sim.
+    by auto => /> &1 &2 *; smt().
+  if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  sp; if; 1, 3: by auto.
+  inline CVp.cv CVu.cv; wp; rnd; wp; skip => /> &1 &2 hhp hj1 hj2 hjj _ hl r _.
+  have hz : REO.zstar{2} <> None by move: hl; case: (REO.zstar{2}).
+  have [l0 hl0] : exists l0, inner REO.vk{2} m{2} j{2} (oget REO.zstar{2}) = Some l0.
+  - by move: hl; rewrite hz /=; case: (inner _ _ _ _) => // l0 _; exists l0.
+  rewrite hz /= hl0 /=.
+  have hnp := hp_fresh Glog.hp{1} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2} REO.jj{2}
+                j{2} l0 hhp hjj _ hz _ => //.
+  rewrite hnp /= get_set_sameE /=.
+  by apply (hp_inv_add Glog.hp{1} (Some m{2}) REO.zstar{2} REO.hk{2} REO.vk{2}
+                       REO.jj{2} j{2} l0 r).
+- by proc; inline *; sp; if; auto.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+wp; rnd; rnd; auto => />.
+by move=> *; smt(mem_empty).
+qed.
+
+(* With b = 1 the lazy game is the uniform-challenge game.              *)
+local lemma D1_GU :
+  equiv [HRO.MainD(D, HRO.LRO).distinguish ~ GL(CVu).main :
+         arg{1} = true /\ ={glob A, glob MSc, glob H} ==> ={res}].
+proof.
+proc; inline D(HRO.LRO).distinguish HRO.LRO.init HRO.RO.init.
+wp.
+call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+          REO.zstar, REO.fl, FO.h, HRO.RO.m} /\ REO.b{1}).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc; inline *; sp; if; auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  by wp; call (: ={FO.h}); [sim | auto].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  seq 1 1 : (={m, j, r, glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+               REO.mstar, REO.zstar, REO.fl, FO.h, HRO.RO.m} /\ REO.b{1}).
+  + if; 1, 3: by auto.
+    if; 1, 2: by auto.
+    by wp; call (: ={FO.h}); [sim | auto].
+  if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  sp; if; 1, 3: by auto.
+  inline CVb(HRO.LRO).cv CVu.cv; rcondt{1} 3; 1: by auto.
+  by inline HRO.LRO.sample; wp; rnd; auto.
+- by proc; inline *; sp; if; auto.
+wp; call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+call (: ={FO.h}); 1: by sim.
+by wp; rnd; rnd; auto.
+qed.
+
+(* Collecting: the RandExt advantage |2 Pr[win] - 1| of                 *)
+(* [def:hash-projection-extraction] is at most Pr[GU : bad].            *)
+local lemma adv_GU &m :
+  `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
+  <= Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+proof.
+have hll : islossless GE.main.
+- proc; call (A_ll FO RE2 (MSc(FO)) (H(FO)) _ RE2_rev_ll _ msetup_ll mgen_ll mcheck_ll
+                msig_ll mver_ll makey_ll masig_ll maver_ll hgen_ll eval_ll).
+  + by proc; auto.
+  + proc; sp; if => //; if; 2: by auto.
+    seq 1 : true => //.
+    * by if => //; if; [auto | wp; call msig_ll; auto].
+    if => //; if; 2: by auto.
+    sp; if; 2: by auto.
+    by wp; seq 2 : true => //; [wp; call eval_ll; auto | if; auto; smt(dM_ll)].
+  wp; call mgen_ll; call msetup_ll; call hgen_ll.
+  by inline FO.init; auto => />; smt(dh_ll).
+have h1 : Pr[GE.main(true) @ &m : res] = 1%r - Pr[GE.main(true) @ &m : !res].
+- rewrite Pr[mu_not].
+  have -> : Pr[GE.main(true) @ &m : true] = 1%r by byphoare hll.
+  by ring.
+have h2 : Pr[GE.main(false) @ &m : !res]
+          <= Pr[GL(CVu).main() @ &m : !res]
+           + Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+- rewrite (GE_LRO false (fun r => !r) &m) /=.
+  have <- : Pr[GL(CVp).main() @ &m : !res] = Pr[GL(CVu).main() @ &m : !res].
+  + by byequiv G1_GU => //; smt().
+  have <- : Pr[GL(CVp).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+            = Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+  + by byequiv G1_GU => //; smt().
+  apply (ler_trans Pr[GL(CVp).main() @ &m :
+                     !res \/ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]).
+  + by byequiv D_G1 => // /#.
+  by rewrite Pr[mu_or]; smt(mu_bounded).
+(* The other direction: G1 differs from G0 (b = 0) only after bad.     *)
+have h2' : Pr[GL(CVu).main() @ &m : !res]
+           <= Pr[GE.main(false) @ &m : !res]
+            + Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+- rewrite (GE_LRO false (fun r => !r) &m) /=.
+  have <- : Pr[GL(CVp).main() @ &m : !res] = Pr[GL(CVu).main() @ &m : !res].
+  + by byequiv G1_GU => //; smt().
+  have <- : Pr[GL(CVp).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+            = Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+  + by byequiv G1_GU => //; smt().
+  have : Pr[GL(CVp).main() @ &m : !res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+         <= Pr[HRO.MainD(D, HRO.LRO).distinguish(false) @ &m : !res].
+  + byequiv (_ : ={glob A, glob MSc, glob H} /\ arg{2} = false
+                 ==> (!res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log){1} => !res{2}) => //.
+    by symmetry; conseq D_G1 => /#.
+  move=> hle.
+  have -> : Pr[GL(CVp).main() @ &m : !res]
+            = Pr[GL(CVp).main() @ &m : !res /\ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+            + Pr[GL(CVp).main() @ &m : !res /\ ! badp REO.mstar REO.zstar REO.hk REO.vk Glog.log].
+  + by rewrite Pr[mu_split (badp REO.mstar REO.zstar REO.hk REO.vk Glog.log)].
+  have : Pr[GL(CVp).main() @ &m : !res /\ badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+         <= Pr[GL(CVp).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log] by rewrite Pr[mu_sub].
+  smt().
+have h3 : Pr[GE.main(true) @ &m : !res] = Pr[GL(CVu).main() @ &m : !res].
+- rewrite (GE_LRO true (fun r => !r) &m) /=.
+  by byequiv D1_GU.
+rewrite (RandExt_GE &m) h1 h3; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* G2: the target is no longer signed at the first challenge.  By the   *)
+(* common-projection hypothesis its projection is projf of the key and  *)
+(* message, and by enc_pub the encoding check is the public test encp.  *)
+(* The adversary's queries to H are also counted (QH).                  *)
+local module RO3 = {
+  proc reveal = RE2.reveal
+
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var v, r;
+
+    r <- None;
+    if (! REO.fl) {
+      if (MS.msp REO.pms m /\ 1 <= j <= n /\ ! (j \in REO.jj)) {
+        if (REO.mstar = None) {
+          if (m \in REO.q) {
+            REO.fl <- true;
+          } else {
+            REO.mstar <- Some m;
+          }
+        }
+        if (! REO.fl) {
+          if (REO.mstar = Some m /\ accepts REO.pms REO.vk m) {
+            REO.jj <- REO.jj `|` fset1 j;
+            v <$ dvalue;
+            r <- Some v;
+          } else {
+            REO.fl <- true;
+          }
+        }
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+local module FI3 = {
+  proc init() : unit = {
+    var ph, g;
+
+    ph   <$ dH;
+    g    <$ dO;
+    FO.h <- combine ph g;
+  }
+}.
+
+local lemma fo_split3 : equiv [FI3.init ~ FO.init : true ==> ={FO.h}].
+proof.
+symmetry; transitivity FI2.init (true ==> ={FO.h}) (true ==> ={FO.h}) => //.
+- by conseq fo_split.
+by proc; inline *; auto.
+qed.
+
+local module G2 = {
+  proc main() : bool = {
+    var k, b';
+
+    HRO.RO.m  <- empty;
+    Glog.log  <- [];
+    QH.qs     <- fset0;
+    REO.b     <- false;
+    REO.q     <- fset0;
+    REO.jj    <- fset0;
+    REO.mstar <- None;
+    REO.zstar <- None;
+    REO.fl    <- false;
+    FI3.init();
+    REO.hk    <@ H(FO).gen();
+    REO.pms   <@ MSc(FO).setup();
+    k         <@ MSc(FO).gen(REO.pms);
+    (REO.sk, REO.vk) <- k;
+    b' <@ A(QH(AOx(ALog)), RO3, MSc(FO), HAo(H(FO), QH(AOx(ALog)))).guess(REO.hk, REO.pms, REO.vk);
+    return if REO.fl then false else b';
+  }
+}.
+
+local op badp2 h (ms : ms_msg option) pms k v s (lg : hin list) =
+  ms <> None /\ accepts pms v (oget ms)
+  /\ has (fun a => a \in ys k v (oget ms) (oget (projf h pms s (oget ms)))) lg.
+
+local lemma ge1_n : 1 <= n.
+proof. smt(ge1_t t_le_n). qed.
+
+(* bad in GU is bad2 in G2.                                             *)
+local lemma badp_badp2 h pms s v (ms : ms_msg option) k lg :
+  kp_valid h pms s v => ms <> None => MS.msp pms (oget ms) =>
+  badp ms (projf h pms s (oget ms)) k v lg <=> badp2 h ms pms k v s lg.
+proof.
+move=> hkp hms hm; rewrite /badp /badp2 hms /=.
+case: (accepts pms v (oget ms)) => he.
+- have := (enc_pub h pms s v (oget ms) 1 hkp hm _); 1: smt(ge1_n).
+  by rewrite he /= => -[-> _].
+have [hz | [z hz]] : projf h pms s (oget ms) = None
+                     \/ exists z, projf h pms s (oget ms) = Some z.
+- by case: (projf h pms s (oget ms)) => /#.
+- by rewrite hz.
+rewrite hz /=.
+have -> : ys k v (oget ms) z = [].
+- rewrite /ys; apply/mem_eq0 => a; rewrite pmapP; apply/negP => -[j [hj]].
+  have := enc_pub h pms s v (oget ms) j hkp hm _; 1: smt(mem_range).
+  by rewrite he hz /=; case: (inner v (oget ms) j z).
+by apply/negP => /List.hasP [x [_]]; rewrite in_nil.
+qed.
+
+local lemma msetup_eqv :
+  equiv [MSc(FO).setup ~ MSc(FO).setup :
+         ={glob MSc, FO.h} ==> ={res, glob MSc, FO.h} /\ pp_ok FO.h{2} res{2}].
+proof.
+conseq (: ={glob MSc, FO.h} ==> ={res, glob MSc, FO.h}) _ msetup_ok => //.
+by sim.
+qed.
+
+local lemma mgen_eqv pms0 :
+  equiv [MSc(FO).gen ~ MSc(FO).gen :
+         ={arg, glob MSc, FO.h} /\ arg{2} = pms0 /\ pp_ok FO.h{2} pms0
+         ==> ={res, glob MSc, FO.h} /\ kp_valid FO.h{2} pms0 res{2}.`1 res{2}.`2].
+proof.
+conseq (: ={arg, glob MSc, FO.h} ==> ={res, glob MSc, FO.h}) _ (mgen_ok pms0) => //.
+by sim.
+qed.
+
+local lemma enc_iff h pms s v m j zs :
+  kp_valid h pms s v => MS.msp pms m => 1 <= j <= n => zs = projf h pms s m =>
+  ((if zs = None then None else inner v m j (oget zs)) <> None <=> accepts pms v m).
+proof.
+move=> hkp hm hj ->; rewrite -(enc_pub h pms s v m j hkp hm hj).
+by case: (projf h pms s m).
+qed.
+
+local lemma GU_G2 :
+  equiv [GL(CVu).main ~ G2.main : ={glob A, glob MSc, glob H}
+         ==> badp REO.mstar{1} REO.zstar{1} REO.hk{1} REO.vk{1} Glog.log{1}
+             <=> badp2 FO.h{2} REO.mstar{2} REO.pms{2} REO.hk{2} REO.vk{2} REO.sk{2}
+                       Glog.log{2}].
+proof.
+proc; inline{2} FI3.init.
+seq 16 16 : (={glob A, glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+               REO.mstar, REO.fl, FO.h, HRO.RO.m, Glog.log}
+             /\ REO.mstar{2} = None
+             /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}).
+- wp; ecall (mgen_eqv REO.pms{1}); call msetup_eqv.
+  call (: ={FO.h}); 1: by sim.
+  by auto.
+call (: ={glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj, REO.mstar,
+          REO.fl, FO.h, HRO.RO.m, Glog.log}
+        /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}
+        /\ (REO.mstar{2} <> None =>
+              MS.msp REO.pms{2} (oget REO.mstar{2})
+           /\ REO.zstar{1} = projf FO.h{2} REO.pms{2} REO.sk{2} (oget REO.mstar{2}))).
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- proc; inline{2} QH(AOx(ALog)).get; wp.
+  call (: ={arg, REO.fl, HRO.RO.m, Glog.log, FO.h} ==> ={res, HRO.RO.m, Glog.log}).
+  + by sim.
+  by auto.
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- by proc*; call (: ={FO.h}); [sim | auto => />].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  by wp; call (: ={FO.h}); [sim | auto].
+- proc; sp; if; 1, 3: by auto.
+  if; 1, 3: by auto.
+  seq 1 1 : (={m, j, r, glob MSc, glob H, REO.hk, REO.pms, REO.sk, REO.vk, REO.q, REO.jj,
+               REO.mstar, REO.fl, FO.h, HRO.RO.m, Glog.log}
+             /\ kp_valid FO.h{2} REO.pms{2} REO.sk{2} REO.vk{2}
+             /\ (REO.mstar{2} <> None =>
+                   MS.msp REO.pms{2} (oget REO.mstar{2})
+                /\ REO.zstar{1} = projf FO.h{2} REO.pms{2} REO.sk{2} (oget REO.mstar{2}))
+             /\ MS.msp REO.pms{1} m{1} /\ 1 <= j{1} <= n).
+  + if; 1, 3: by auto.
+    if; 1, 2: by auto.
+    wp; exlim (glob MSc){1}, REO.pms{1}, REO.sk{1}, REO.vk{1}, m{1} => g p0 s0 v0 m0.
+    call{1} (sig_proj p0 s0 v0 m0 g).
+    by auto => />.
+  if; 1, 3: by auto.
+  if{1}.
+  + sp 1 0; if{1}.
+    * rcondt{2} 1; 1: by auto => /> &1; smt(enc_iff).
+      by inline CVu.cv; wp; rnd; auto => />.
+    rcondf{2} 1.
+    - move=> &1; skip => /> hkp [_ hz] hm hj1 hj2 _ hl.
+      by have := enc_iff _ _ _ _ _ j{1} _ hkp hm _ hz; rewrite ?hl //; smt().
+    by auto => />.
+  rcondf{2} 1; 1: by auto => /> /#.
+  by auto => />.
+- proc*; inline{2} QH(AOx(ALog)).get; wp.
+  call (: ={arg, REO.fl, HRO.RO.m, Glog.log, FO.h} ==> ={res, HRO.RO.m, Glog.log}).
+  + by sim.
+  by auto.
+auto => /> &1 hkp zL ms lg hinv.
+case: (ms = None) => [-> // | hms].
+have [hm hz] := hinv hms.
+have := badp_badp2 FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1} ms REO.hk{1} lg hkp hms hm.
+by rewrite /badp /badp2 -hz hms /=; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* The recorded queries are distinct queries of A to H, so at most      *)
+(* Q_lot of them.                                                       *)
+local lemma QH_inv :
+  hoare [QH(AOx(ALog)).get :
+         (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log
+     ==> (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log].
+proof.
+proc; inline *; sp; if; 2: by auto => /> /#.
+wp; rnd; wp; skip => /> &hr [[qs [-> [_ [hsub hu]]]] | /#] hx.
+have hxe := isHQ_ofHQ x{hr} hx.
+split.
+- move=> _ hn r _; split; 2: by rewrite cat_uniq hu /= hn.
+  move=> a; rewrite mem_cat /= => -[/hsub ha | ->>]; rewrite in_fsetU in_fset1 ?ha //.
+  by rewrite -hxe.
+by move=> _ r _; split => // a /hsub ha; rewrite in_fsetU ha.
+qed.
+
+local lemma A_inv :
+  hoare [A(QH(AOx(ALog)), RO3, MSc(FO), HAo(H(FO), QH(AOx(ALog)))).guess
+         : QH.qs = fset0 /\ Glog.log = []
+         ==> card QH.qs <= qlot /\ (forall a, a \in Glog.log => HQ a \in QH.qs)
+             /\ uniq Glog.log].
+proof.
+conseq (A_qlot (AOx(ALog)) RO3)
+       (: (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log
+          ==> (forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
+proc ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log) => //.
+- by proc*; call (: true); auto.
+- by proc; call QH_inv; auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc*; call (: true); auto.
+- by proc; sp; if => //; if; [wp; call (: true) | ]; auto.
+- proc; sp; if => //; if; 2: by auto.
+  seq 1 : ((forall a, a \in Glog.log => HQ a \in QH.qs) /\ uniq Glog.log).
+  + by if; auto.
+  by if => //; if; auto.
+by conseq QH_inv.
+qed.
+
+local lemma G2_size : hoare [G2.main : true ==> size Glog.log <= qlot].
+proof.
+proc.
+seq 14 : (Glog.log = [] /\ QH.qs = fset0).
+- wp; call (: true); 1: by proc.
+  call (: true); 1: by proc.
+  call (: true); 1: by proc.
+  by inline *; auto.
+wp; call A_inv; skip => /> lg qs hc hsub hu.
+apply (lez_trans (card qs)) => //.
+have -> : size lg = card (oflist (map HQ lg)).
+- rewrite uniq_card_oflist ?size_map //.
+  by rewrite map_inj_in_uniq // => x y _ _ [].
+apply subset_leq_fcard => x; rewrite mem_oflist => /mapP [a [ha ->]].
+by apply hsub.
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* Guessing one recorded query.                                         *)
+local module G3 = {
+  var k : int
+
+  proc main() : bool = {
+    var r;
+
+    r <@ G2.main();
+    k <$ [0 .. max 0 (size Glog.log - 1)];
+    return r;
+  }
+}.
+
+local op hit h (ms : ms_msg option) pms kh v s (lg : hin list) i =
+  ms <> None /\ accepts pms v (oget ms) /\ lg <> []
+  /\ nth witness lg i \in ys kh v (oget ms) (oget (projf h pms s (oget ms))).
+
+local lemma guess &m :
+  Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log]
+  <= qlot%r * Pr[G3.main() @ &m : hit FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk
+                                      Glog.log G3.k].
+proof.
+case (qlot = 0) => hq.
+- have -> : Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log]
+            = 0%r.
+  + byphoare => //; hoare; conseq G2_size => &hr _ h kh ms pms s v lg; rewrite hq => hs.
+    have -> : lg = [] by smt(size_ge0 size_eq0).
+    by rewrite /badp2 has_nil.
+  by rewrite hq.
+have hq1 : 1 <= qlot by smt(ge0_qlot).
+have : Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log]
+       * (1%r / qlot%r)
+       <= Pr[G3.main() @ &m : hit FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log G3.k].
+- byphoare (_: (glob A) = (glob A){m} /\ (glob MSc) = (glob MSc){m} /\ (glob H) = (glob H){m}
+               ==> _) => //.
+  proc.
+  seq 1 : (badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log
+           /\ size Glog.log <= qlot)
+          (Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log])
+          (1%r / qlot%r) _ 0%r => //.
+  + call (: (glob A) = (glob A){m} /\ (glob MSc) = (glob MSc){m} /\ (glob H) = (glob H){m}
+            ==> badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log
+                /\ size Glog.log <= qlot) => //.
+    bypr => &m' [hA [hM hH]].
+    have -> : Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log]
+              = Pr[G2.main() @ &m' : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log].
+    * byequiv (_: ={glob A, glob MSc, glob H}
+                  ==> ={FO.h, REO.mstar, REO.pms, REO.hk, REO.vk, REO.sk, Glog.log}) => //.
+      - by sim.
+      by rewrite hA hM hH.
+    rewrite Pr[mu_split (size Glog.log <= qlot)].
+    have -> : Pr[G2.main() @ &m' : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log
+                                   /\ ! size Glog.log <= qlot] = 0%r.
+    * by byphoare => //; hoare; conseq G2_size => /#.
+    by rewrite /=.
+  + rnd; skip => /> &hr hms he /List.hasP [a [ha hay]] hs.
+    have hi : 0 <= index a Glog.log{hr} < size Glog.log{hr} by smt(index_ge0 index_mem).
+    apply (ler_trans (mu1 [0 .. max 0 (size Glog.log{hr} - 1)] (index a Glog.log{hr}))).
+    * rewrite dinter1E; have -> /= : 0 <= index a Glog.log{hr} <= max 0 (size Glog.log{hr} - 1)
+        by smt().
+      have -> : max 0 (size Glog.log{hr} - 1) - 0 + 1 = size Glog.log{hr} by smt().
+      by apply lef_pinv; smt().
+    apply mu_sub => k /= ->>; rewrite /hit hms he /=.
+    rewrite nth_index //= hay /=.
+    by apply/negP => hl; move: ha; rewrite hl.
+move=> h; have hq0 : 0%r < qlot%r by smt().
+have e : Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log]
+         = qlot%r * (Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk
+                                         Glog.log] * (1%r / qlot%r)).
+- by field; smt().
+by rewrite e; apply ler_wpmul2l; smt().
+qed.
+
+(* -------------------------------------------------------------------- *)
+(* B simulates G3, and a hit gives a correct prediction.                *)
+local lemma hit_sf h pms s v m kh lg i :
+  kp_valid h pms s v => MS.msp pms m =>
+  hit h (Some m) pms kh v s lg i =>
+     hpar (nth witness lg i) <> None /\ (oget (hpar (nth witness lg i))).`1 = kh
+  /\ projf h pms s m <> None
+  /\ dec (oget (hpar (nth witness lg i))).`2 = projf h pms s m.
+proof.
+move=> hkp hm; rewrite /hit /= => -[he [_]].
+have [z hz] : exists z, projf h pms s m = Some z.
+- have := enc_pub h pms s v m 1 hkp hm _; 1: smt(ge1_n).
+  by rewrite he /=; case: (projf h pms s m) => // z _; exists z.
+rewrite hz /= /ys pmapP => -[j [_ hj]].
+have [l [hl ha]] : exists l, inner v m j z = Some l /\ nth witness lg i = hq kh l.
+- by move: hj => /=; case: (inner v m j z) => //= l hl; exists l.
+by rewrite ha hpar_hq /= (dec_enc v m j z l hl).
+qed.
+
+(* The adversary's queries in G3 and in B.                             *)
+local lemma QH_BH :
+  equiv [QH(AOx(ALog)).get ~ BH(FO).get :
+         ={x, FO.h} /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2} /\ Glog.log{1} = BV.log{2}
+         ==> ={res, FO.h} /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2}
+             /\ Glog.log{1} = BV.log{2}].
+proof.
+proc; inline *; if{2}.
+- rcondt{1} 3; 1: by auto.
+  by wp; rnd; wp; skip => />.
+rcondf{1} 3; 1: by auto.
+by auto => />.
+qed.
+
+local lemma G3_PP :
+  equiv [G3.main ~ MS.ProjPred(MSc, FO, BA(MSc, H, A)).main :
+         ={glob A, glob MSc, glob H}
+         ==> hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1}
+                 G3.k{1} => res{2}].
+proof.
+proc; inline G2.main MS.MSO(MSc, FO).init BA(MSc, H, A, FO, MS.MSO(MSc, FO)).run.
+inline MS.MSO(MSc, FO).gen.
+rcondt{2} 13.
+- move=> &1; wp; call (: true); 1: by proc.
+  by inline *; auto => />; rewrite in_fset0.
+swap{1} 11 3.
+seq 15 26 : (={glob MSc, glob H, FO.h}
+             /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
+             /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
+             /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
+             /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2} /\ Glog.log{1} = BV.log{2}
+             /\ MS.MSO.sk{2}.[h0] = Some REO.sk{1} /\ MS.MSO.vk{2}.[h0] = Some REO.vk{1}
+             /\ h0 \in MS.MSO.hon{2}
+             /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
+             /\ (REO.mstar{1} <> None =>
+                   ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+             /\ (BV.mstar{2} <> None => BV.encodable{2} = accepts BV.pms{2} BV.vk{2} (oget BV.mstar{2}))
+             /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
+- call (: ={glob MSc, glob H, FO.h}
+          /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
+          /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
+          /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
+          /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2} /\ Glog.log{1} = BV.log{2}
+          /\ MS.MSO.sk{2}.[h0] = Some REO.sk{1} /\ MS.MSO.vk{2}.[h0] = Some REO.vk{1}
+          /\ h0 \in MS.MSO.hon{2}
+          /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
+          /\ (REO.mstar{1} <> None =>
+                ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+          /\ (BV.mstar{2} <> None => BV.encodable{2} = accepts BV.pms{2} BV.vk{2} (oget BV.mstar{2}))
+          /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc; wp; call QH_BH; auto.
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + by proc*; call (: ={FO.h}); [sim | auto => />].
+  + proc; inline MS.MSO(MSc, FO).sign; sp; if; 1, 3: by auto.
+    if; 1, 3: by auto.
+    rcondt{2} 5; 1: by auto => /> /#.
+    wp; call (: ={FO.h}); 1: by sim.
+    auto => /> &1 &2 hsk _ _ hsg hms _ _ _ _ hne; rewrite hsk /=; split.
+    * move=> x; rewrite /signed_on get_setE in_fsetU in_fset1.
+      by case: (x = m{2}) => [-> // | hx /= /hsg ->].
+    move=> hn; have [hq ->] := hms hn; rewrite in_fsetU in_fset1 hq /=.
+    by move: hne hn; case: (BV.mstar{2}).
+  + proc; sp; if; 1, 3: by auto.
+    if; 1, 3: by auto.
+    seq 1 1 : (={m, j, r, glob MSc, glob H, FO.h}
+               /\ REO.pms{1} = BV.pms{2} /\ REO.pms{1} = MS.MSO.pp{2}
+               /\ REO.hk{1} = BV.hk{2} /\ REO.vk{1} = BV.vk{2}
+               /\ REO.q{1} = BV.q{2} /\ REO.jj{1} = BV.jj{2} /\ REO.mstar{1} = BV.mstar{2}
+               /\ REO.fl{1} = BV.fl{2} /\ HRO.RO.m{1} = BV.hm{2} /\ Glog.log{1} = BV.log{2}
+               /\ MS.MSO.sk{2}.[h0] = Some REO.sk{1} /\ MS.MSO.vk{2}.[h0] = Some REO.vk{1}
+               /\ h0 \in MS.MSO.hon{2}
+               /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
+               /\ (REO.mstar{1} <> None =>
+                     ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+               /\ (BV.mstar{2} <> None => BV.encodable{2} = accepts BV.pms{2} BV.vk{2} (oget BV.mstar{2}))
+               /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}).
+    * if; 1, 3: by auto.
+      if; 1: by auto.
+      - by auto.
+      by auto => />.
+    if; 1, 3: by auto.
+    if; 1: by auto => /> /#.
+    - by wp; rnd; auto => />.
+    by auto => />.
+  + by proc*; call QH_BH; auto.
+  wp; call (: ={FO.h}); 1: by sim.
+  wp; ecall (mgen_eqv MS.MSO.pp{2}).
+  wp; call msetup_eqv.
+  wp; call fo_split3.
+  auto => /> h pp _ k _.
+  rewrite !get_set_sameE /= in_fsetU in_fset1 /= => x.
+  by rewrite /MS.signed_on emptyE /= in_fset0.
+seq 2 6 : (={FO.h} /\ REO.pms{1} = MS.MSO.pp{2} /\ REO.pms{1} = BV.pms{2}
+           /\ REO.hk{1} = BV.hk{2}
+           /\ REO.vk{1} = BV.vk{2} /\ REO.q{1} = BV.q{2} /\ REO.mstar{1} = BV.mstar{2}
+           /\ Glog.log{1} = BV.log{2}
+           /\ MS.MSO.sk{2}.[h0] = Some REO.sk{1} /\ h0 \in MS.MSO.hon{2}
+           /\ (forall x, h0 \in MS.signed_on MS.MSO.sgnd{2} x => x \in REO.q{1})
+           /\ (REO.mstar{1} <> None =>
+                 ! (oget REO.mstar{1} \in REO.q{1}) /\ MS.msp REO.pms{1} (oget REO.mstar{1}))
+           /\ kp_valid FO.h{1} REO.pms{1} REO.sk{1} REO.vk{1}
+           /\ G3.k{1} = BV.k{2} /\ m{2} = odflt witness BV.mstar{2}
+           /\ sf{2} = odflt witness (dec (oget (hpar (nth witness BV.log{2} BV.k{2}))).`2)
+           /\ (hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1}
+                  G3.k{1} => i{2} = h0)).
+- wp; rnd; wp; skip => /> &1 &2 _ _ _ _ hms hcache hkp k _ hns he hl hy.
+  have [_ hm] := hms hns.
+  have hh' : hit FO.h{2} (Some (oget BV.mstar{2})) MS.MSO.pp{2} BV.hk{2} BV.vk{2} REO.sk{1}
+               BV.log{2} k by rewrite /hit /= he hl hy.
+  have [h1 [h2 [h3 h4]]] := hit_sf _ _ _ _ _ _ _ _ hkp hm hh'.
+  by rewrite (hcache hns) he h1 h2 h4 h3.
+case (hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1} Glog.log{1} G3.k{1}).
+- rcondt{2} 1.
+  + move=> &1; skip => /> &hr hsk hon hsg hms hkp hi hns he hl hy.
+    have hh : hit FO.h{1} REO.mstar{1} REO.pms{1} REO.hk{1} REO.vk{1} REO.sk{1}
+                Glog.log{1} G3.k{1} by rewrite /hit hns he hl hy.
+    have [hq hm] := hms hns.
+    have ho : odflt witness REO.mstar{1} = oget REO.mstar{1} by case: (REO.mstar{1}) hns.
+    rewrite (hi hh) hon ho hm /=.
+    by apply/negP => /hsg.
+  exlim (glob MSc){2}, MS.MSO.pp{2}, REO.sk{1}, REO.vk{1}, m{2} => g p0 s0 v0 m0.
+  wp; call{2} (sig_proj p0 s0 v0 m0 g).
+  skip => /> &1 hsk hon hsg hms hkp hi hns he hl hy.
+  have hh : hit FO.h{1} BV.mstar{1} p0 BV.hk{1} v0 s0 BV.log{1} BV.k{1}
+    by rewrite /hit hns he hl hy.
+  have [_ hm] := hms hns.
+  have ho : odflt witness BV.mstar{1} = oget BV.mstar{1} by case: (BV.mstar{1}) hns.
+  rewrite (hi hh) hsk ho hm /= => rs hp.
+  have hh' : hit FO.h{1} (Some (oget BV.mstar{1})) p0 BV.hk{1} v0 s0 BV.log{1} BV.k{1}
+    by rewrite -(some_oget _ hns).
+  have [_ [_ [h3 h4]]] := hit_sf _ _ _ _ _ _ _ _ hkp hm hh'.
+  by rewrite hp h4; move: h3; rewrite -h4; case: (dec _).
+if{2}; 2: by auto => /> /#.
+by wp; call{2} msig_ll; auto => /> /#.
+qed.
+
+(* [thm:ro-hash-unpredictable-outputs]                                  *)
+lemma ro_hash_unpredictable_outputs &m :
+  `|2%r * Pr[RandExtA(MSc, H, FO, A).main() @ &m : res] - 1%r|
+  <= qlot%r * Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
+proof.
+have h1 := adv_GU &m.
+have h2 : Pr[GL(CVu).main() @ &m : badp REO.mstar REO.zstar REO.hk REO.vk Glog.log]
+          = Pr[G2.main() @ &m : badp2 FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log].
+- by byequiv GU_G2.
+have h3 := guess &m.
+have h4 : Pr[G3.main() @ &m : hit FO.h REO.mstar REO.pms REO.hk REO.vk REO.sk Glog.log G3.k]
+          <= Pr[MS.ProjPred(MSc, FO, BA(MSc, H, A)).main() @ &m : res].
+- by byequiv G3_PP.
+have hq : 0%r <= qlot%r by smt(ge0_qlot).
+smt().
+qed.
+
+end section HashRand.
+
+module Seen = { var qs : rin fset }.
+module Log = { var qs : rin fset }.
+
+module CapRO (R : MS.Oracle) = {
+  proc get(x : rin) : rout = {
+    var r;
+    r <- HR fallback;
+    if (!isHQ x \/ x \in Seen.qs \/ card Seen.qs < qlot) {
+      if (isHQ x) { Seen.qs <- Seen.qs `|` fset1 x; }
+      r <@ R.get(x);
+    }
+    return r;
+  }
+}.
+
+module LogRO (R : MS.Oracle) = {
+  proc get(x : rin) : rout = {
+    var r;
+    if (!REO.fl /\ isHQ x) { Log.qs <- Log.qs `|` fset1 x; }
+    r <@ R.get(x);
+    return r;
+  }
+}.
+
+module CapA (A : Adv_RandExtA) (R : MS.Oracle) (O : RangeOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess(k : hk, p : ms_pp, v : vk) : bool = {
+    var b;
+    Seen.qs <- fset0;
+    b <@ A(CapRO(R), O, MA, HAo(HA,CapRO(R))).guess(k,p,v);
+    return b;
+  }
+}.
+
+module LogA (A : Adv_RandExtA) (R : MS.Oracle) (O : RangeOracles) (MA : MSAlg) (HA : HAlg) = {
+  proc guess(k : hk, p : ms_pp, v : vk) : bool = {
+    var b;
+    Log.qs <- fset0;
+    b <@ A(LogRO(R), O, MA, HAo(HA,LogRO(R))).guess(k,p,v);
+    return b;
+  }
+}.
+
+section Normalize.
+declare module MSc <: MS.Scheme {-FO,-REO,-MS.MSO,-HRO.RO,-HRO.FRO,-HFE.FunRO,-BV,-QH,-Seen,-Log}.
+declare module H <: RangeHash {-FO,-REO,-MS.MSO,-HRO.RO,-HRO.FRO,-HFE.FunRO,-BV,-QH,-Seen,-Log,-MSc}.
+declare module A <: Adv_RandExtA {-FO,-REO,-MS.MSO,-HRO.RO,-HRO.FRO,-HFE.FunRO,-BV,-QH,-Seen,-Log,-MSc,-H}.
+
+lemma cap_qlot (R <: MS.Oracle {-CapA(A),-QH})
+               (O <: RangeOracles {-CapA(A),-QH}) :
+  0 <= qlot =>
+  hoare [CapA(A,QH(R),O,MSc(FO),HAo(H(FO),QH(R))).guess :
+         QH.qs=fset0 ==> card QH.qs<=qlot].
+proof.
+move=> hq; proc.
+call (: QH.qs=Seen.qs /\ card Seen.qs<=qlot);
+  1,3..12: by conseq (_ : true ==> true); auto.
++ proc; inline CapRO(QH(R)).get QH(R).get; sp; if; last by auto.
+  wp; call (_ : true ==> true); first by auto.
+  by auto => />; smt(fcardU1).
++ proc; inline QH(R).get; sp; if; last by auto.
+  wp; call (_ : true ==> true); first by auto.
+  by auto => />; smt(fcardU1).
+by auto => />; rewrite fcards0.
+qed.
+
+lemma log_game &m :
+ (forall k x (g : glob H), phoare [H(FO).eval :
+    arg=(k,x) /\ (glob H)=g ==> res=hval FO.h (hq k x) /\ (glob H)=g] = 1%r) =>
+ Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res] =
+ Pr[RandExtA(MSc,H,FO,A).main() @ &m : res].
+proof.
+move=> he; byequiv (: ={glob A,glob H,glob MSc} ==> ={res}) => //.
+proc; inline LogA(A,FO,KeyedO(MSc,H,FO),MSc(FO),H(FO)).guess; wp.
+call (: ={glob H,glob MSc,glob FO,glob REO}); try by sim.
++ proc*; inline HAo(H(FO),LogRO(FO)).eval LogRO(FO).get FO.get.
+  exlim k{2},x{2},(glob H){2} => k0 x0 g0.
+  by call{2} (he k0 x0 g0); auto => /> /#.
++ by proc; inline FO.get; auto => /> /#.
+wp; call (: ={glob FO}); first by sim.
+call (: ={glob FO}); first by sim.
+call (: ={glob FO}); first by sim.
+by inline FO.init; auto.
+qed.
+(* The outer encoding <.,.> is parsed back (hence injective).           *)
+declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
+
+(* The decoder inverts the lottery encoding.                            *)
+declare axiom dec_enc v x j z l : inner v x j z = Some l => dec l = Some z.
+
+(* Hash.Eval(hk, z) = H(<hk, z>), deterministic, state unchanged.       *)
+declare axiom eval_ro k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = hval FO.h (hq k x) /\ (glob H) = g] = 1%r.
+
+(* Hash.Gen, MS.Setup, MS.Gen and MS.Sig do not query H: their         *)
+(* behaviour depends on the Omega part of the oracle only.              *)
+declare axiom hgen_noH :
+  equiv [H(FO).gen ~ H(FO).gen : ={arg, glob H} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob H}].
+declare axiom setup_noH :
+  equiv [MSc(FO).setup ~ MSc(FO).setup : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom gen_noH :
+  equiv [MSc(FO).gen ~ MSc(FO).gen : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom sig_noH :
+  equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2}
+         ==> ={res, glob MSc}].
+
+(* Honest parameters and keys.                                          *)
+declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom mgen_ok pms :
+  hoare [MSc(FO).gen : arg = pms /\ pp_ok FO.h pms ==> kp_valid FO.h pms res.`1 res.`2].
+
+(* Common projection: for a valid key pair and an admissible message,   *)
+(* every honest signature has the projection projf, and signing leaves  *)
+(* the scheme state unchanged (MS algorithms are stateless).            *)
+declare axiom sig_proj pms s v x (g : glob MSc) :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          /\ (glob MSc) = g
+          ==> MS.proj pms res = projf FO.h pms s x /\ (glob MSc) = g] = 1%r.
+
+(* Honest projections encode at every index in [1..n] exactly on the    *)
+(* messages accepted by the public predicate encp.                      *)
+declare axiom enc_pub h pms s v x j :
+  kp_valid h pms s v => MS.msp pms x => 1 <= j <= n =>
+  (projf h pms s x <> None /\ inner v x j (oget (projf h pms s x)) <> None)
+  <=> accepts pms v x.
+
+(* PPT: the algorithms terminate.                                       *)
+declare axiom msig_ll   : islossless MSc(FO).sig.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+declare axiom mgen_ll   : islossless MSc(FO).gen.
+declare axiom hgen_ll   : islossless H(FO).gen.
+declare axiom mcheck_ll : islossless MSc(FO).check.
+declare axiom mver_ll   : islossless MSc(FO).ver.
+declare axiom makey_ll  : islossless MSc(FO).akey.
+declare axiom masig_ll  : islossless MSc(FO).asig.
+declare axiom maver_ll  : islossless MSc(FO).aver.
+
+declare axiom A_ll (RO <: MS.Oracle {-A}) (O <: RangeOracles {-A}) (MA <: MSAlg {-A})
+                   (HA <: HAlg {-A}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless A(RO, O, MA, HA).guess.
+
+(* The adversary makes at most Q_lot >= 0 distinct queries to H in the  *)
+(* complete game, including those of the algorithms it runs: Hash.Eval  *)
+(* queries H at <hk, z>, the MS algorithms and Hash.Gen query only      *)
+(* Omega.                                                                *)
+declare axiom ge0_qlot : 0 <= qlot.
+
+local lemma dM_ll : is_lossless dvalue.
+proof. exact dvalue_ll. qed.
+
+local lemma eval_ll : islossless H(FO).eval.
+proof.
+proc*; exlim k, x, (glob H) => k0 x0 g0.
+by call (eval_ro k0 x0 g0); auto.
+qed.
+
+local lemma REO_rev_ll : islossless KeyedO(MSc, H, FO).reveal.
+proof. by proc; sp; if => //; if; [wp; call msig_ll | ]; auto. qed.
+
+local lemma REO_ch_ll : islossless KeyedO(MSc, H, FO).challenge.
+proof.
+proc; sp; if => //; if; 2: by auto.
+- seq 1 : true => //.
+  + by if; [wp; call msig_ll | ]; auto.
+  if; 2: by auto.
+  sp; if; 2: by auto.
+  seq 1 : true => //; 1: by call eval_ll.
+  by if; auto; smt(dM_ll).
+qed.
+
+local lemma cap_ll (R <: MS.Oracle {-CapA(A)}) (O <: RangeOracles {-CapA(A)})
+                   (MA <: MSAlg {-CapA(A)}) (HA <: HAlg {-CapA(A)}) :
+  islossless R.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval => islossless CapA(A,R,O,MA,HA).guess.
+proof.
+move=> hr hv hc hs hg hck hsig hver hak has hav hh _; proc.
+have hcap : islossless CapRO(R).get by proc; islossless.
+have he : islossless HAo(HA,CapRO(R)).eval by proc; call hcap; auto.
+by call (A_ll (CapRO(R)) O MA (HAo(HA,CapRO(R))) hcap hv hc hs hg hck hsig hver hak has hav hh he); auto.
+qed.
+
+(* Before an overrun or failed check the two games agree. Once a check
+   fails in both games, their final scores depend only on the shared bit,
+   even if the adversary continues to query. *)
+local lemma cap_game_upto :
+ equiv [RandExtA(MSc,H,FO,CapA(A)).main ~ RandExtA(MSc,H,FO,LogA(A)).main :
+   ={glob A,glob MSc,glob H} ==> card Log.qs{2} <= qlot => ={res}].
+proof.
+proc; inline CapA(A,FO,KeyedO(MSc,H,FO),MSc(FO),H(FO)).guess
+             LogA(A,FO,KeyedO(MSc,H,FO),MSc(FO),H(FO)).guess; wp.
+call (_ : REO.fl \/ qlot < card Log.qs,
+   ={glob H,glob MSc,glob FO,glob REO} /\ Seen.qs{1}=Log.qs{2},
+   qlot < card Log.qs{2} \/ (REO.fl{1} /\ REO.fl{2} /\ ={REO.b})).
++ by move=> RO O MA HA hg he hs hgn hc hsg hv hak has hav hr hch hget;
+  exact (A_ll RO O MA HA hget hr hch hs hgn hc hsg hv hak has hav hg he).
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call hgen_ll; auto => /> /#.
++ by move=> &1; proc*; call hgen_ll; auto => /> /#.
++ proc; inline CapRO(FO).get LogRO(FO).get FO.get.
+  by auto => />; smt(fcardU1).
++ by move=> &2 _; proc; inline *; auto => /> /#.
++ by move=> &1; proc; inline *; auto => />; smt(fcardU1).
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call msetup_ll; auto => /> /#.
++ by move=> &1; proc*; call msetup_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call mgen_ll; auto => /> /#.
++ by move=> &1; proc*; call mgen_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call mcheck_ll; auto => /> /#.
++ by move=> &1; proc*; call mcheck_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call msig_ll; auto => /> /#.
++ by move=> &1; proc*; call msig_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call mver_ll; auto => /> /#.
++ by move=> &1; proc*; call mver_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call makey_ll; auto => /> /#.
++ by move=> &1; proc*; call makey_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call masig_ll; auto => /> /#.
++ by move=> &1; proc*; call masig_ll; auto => /> /#.
++ by proc*; call (: ={FO.h}); [sim | auto => /> /#].
++ by move=> &2 _; proc*; call maver_ll; auto => /> /#.
++ by move=> &1; proc*; call maver_ll; auto => /> /#.
++ by proc*; call (_ : ={arg,glob H,glob MSc,glob FO,glob REO} ==> ={res,glob H,glob MSc,glob FO,glob REO}); [sim | auto => /> /#].
++ move=> &2 _; proc*; case (qlot < card Log.qs{2}).
+  - by call REO_rev_ll; auto => /> /#.
+  by inline KeyedO(MSc,H,FO).reveal; sp; rcondf 1; auto => /> /#.
++ move=> &1; proc*; case (qlot < card Log.qs).
+  - by call REO_rev_ll; auto => /> /#.
+  by inline KeyedO(MSc,H,FO).reveal; sp; rcondf 1; auto => /> /#.
++ by proc*; call (_ : ={arg,glob H,glob MSc,glob FO,glob REO} ==> ={res,glob H,glob MSc,glob FO,glob REO}); [sim | auto => /> /#].
++ move=> &2 _; proc*; case (qlot < card Log.qs{2}).
+  - by call REO_ch_ll; auto => /> /#.
+  by inline KeyedO(MSc,H,FO).challenge; sp; rcondf 1; auto => /> /#.
++ move=> &1; proc*; case (qlot < card Log.qs).
+  - by call REO_ch_ll; auto => /> /#.
+  by inline KeyedO(MSc,H,FO).challenge; sp; rcondf 1; auto => /> /#.
++ proc; inline FO.get.
+  by auto => />; smt(fcardU1).
++ by move=> &2 _; proc; inline *; auto => /> /#.
++ by move=> &1; proc; inline *; auto => />; smt(fcardU1).
+wp; call (: ={glob FO}); first by sim.
+call (: ={glob FO}); first by sim.
+call (: ={glob FO}); first by sim.
+by inline FO.init; auto => />; smt(ge0_qlot fcards0).
+qed.
+
+(* The premise counts distinct adversarial H inputs only while the source
+   game is live. Repeated calls, auxiliary-oracle queries, and the challenge
+   procedure's own hash evaluations consume no additional budget. *)
+lemma ro_hash_unpredictable_outputs_real_budget &m :
+  Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : qlot < card Log.qs] = 0%r =>
+  `|2%r * Pr[RandExtA(MSc,H,FO,A).main() @ &m : res] - 1%r|
+  <= qlot%r * Pr[MS.ProjPred(MSc,FO,BA(MSc,H,CapA(A))).main() @ &m : res].
+proof.
+move=> hb.
+have eqcap : Pr[RandExtA(MSc,H,FO,CapA(A)).main() @ &m : res]
+           = Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res].
++ have upper : Pr[RandExtA(MSc,H,FO,CapA(A)).main() @ &m : res] <=
+               Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res \/ qlot < card Log.qs].
+  - byequiv (: ={glob A,glob MSc,glob H} ==> res{1} => res{2} \/ qlot < card Log.qs{2}) => //.
+    by conseq cap_game_upto => /> /#.
+  have lower : Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res /\ !(qlot < card Log.qs)] <=
+               Pr[RandExtA(MSc,H,FO,CapA(A)).main() @ &m : res].
+  - byequiv (: ={glob A,glob MSc,glob H} ==> res{1} /\ !(qlot < card Log.qs{1}) => res{2}) => //.
+    symmetry; by conseq cap_game_upto => /> /#.
+  have hzero : Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res /\ qlot < card Log.qs] = 0%r.
+  - have hle : Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res /\ qlot < card Log.qs] <=
+               Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : qlot < card Log.qs] by rewrite Pr[mu_sub].
+    smt(mu_bounded).
+  move: upper; rewrite Pr[mu_or] hb hzero => upper.
+  have hs : Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res] =
+            Pr[RandExtA(MSc,H,FO,LogA(A)).main() @ &m : res /\ !(qlot < card Log.qs)]
+    by rewrite Pr[mu_split (qlot < card Log.qs)] hzero.
+  smt().
+rewrite -(log_game &m eval_ro) -eqcap.
+apply (ro_hash_unpredictable_outputs MSc H (CapA(A)) hpar_hq dec_enc eval_ro
+       hgen_noH setup_noH gen_noH sig_noH check_noH ver_noH akey_noH asig_noH
+       aver_noH msetup_ok mgen_ok sig_proj enc_pub msig_ll msetup_ll mgen_ll
+       hgen_ll mcheck_ll mver_ll makey_ll masig_ll maver_ll cap_ll ge0_qlot).
+by move=> R O; apply (cap_qlot R O ge0_qlot).
+qed.
+end section Normalize.
+
+end KeyedHash.
