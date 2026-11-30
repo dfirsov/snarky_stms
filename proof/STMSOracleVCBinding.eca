@@ -60,23 +60,6 @@ declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
 declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
  ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
 
-local lemma key_certificate h (rp:rpp) :
- setup_ok h rp.`3 =>
- hoare [B(FO).run : p=rp /\ FO.h=h ==>
- res<>None => keyval h rp.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2].
-proof.
-move=> hs; proc; seq 12 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
-+ inline STMS.STMSO(S,FO).setw; wp; call (: true); first by hoare.
-  by auto.
-if; last by auto.
-seq 1 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
-+ call (_ : true ==> true); first by hoare.
-  by auto.
-sp; if; last by auto.
-inline S(FO).acheck; exlim ks,a,STMS.STMSO.ws => ks0 a0 ws0.
-wp; call (make_value_h V h rp.`3 ks0 ws0 (commitment h)).
-by auto => /> /#.
-qed.
 local lemma traced_certificate h (rp:rpp) :
  setup_ok h rp.`3 =>
  hoare [B(Log).run : p=rp /\ FO.h=h ==>
@@ -86,7 +69,7 @@ move=> hs.
 have eqv : equiv [B(Log).run ~ B(FO).run :
  ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,glob STMS.STMSO} ==> ={res,STMS.STMSO.ws}]
  by proc; sim (: ={FO.h}); proc; inline *; auto.
-conseq eqv (key_certificate h rp hs) => //.
+conseq eqv (forge_key_certificate V J MSc H P A h rp (commitment h) hs) => //.
 move=> &1 [hp hh].
 by exists (glob A){1} (glob H){1} (glob J){1} (glob MSc){1} (glob P){1} (glob V){1}
  FO.h{1} STMS.STMSO.cor{1} STMS.STMSO.hon{1} STMS.STMSO.nn{1} STMS.STMSO.pp{1}

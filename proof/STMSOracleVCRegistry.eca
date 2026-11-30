@@ -1,0 +1,257 @@
+(* An adversary can find registration collisions by evaluating the public
+   commitment on the registries actually sent to the signing oracle. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCBinding.
+clone include STMSOracleVCBinding.
+
+op logged (sg : (topic * vk option list,int fset) fmap) = map snd (elems (fdom sg)).
+op matches h pv ws a ks (other:vk option list) =
+ other<>ks /\ keyval h pv other ws=Some a.
+op registry_clash h pv ws sg (c:candidate) =
+ has (matches h pv ws c.`2 c.`1) (logged sg).
+
+lemma no_registry_clash h pv ws sg (c:candidate) :
+ !registry_clash h pv ws sg c =>
+ forall tp ks, (tp,ks) \in sg => keyval h pv ks ws=Some c.`2 => ks=c.`1.
+proof.
+rewrite /registry_clash /logged => /hasPn hn tp ks ht hk.
+have hm := map_f snd (elems (fdom sg)) (tp,ks); rewrite -memE mem_fdom /= in hm.
+have := hn ks (hm ht); rewrite /matches /#.
+qed.
+lemma has_next (testp:'a->bool) l : l<>[] =>
+ has testp l = (testp (head witness l) \/ has testp (behead l)).
+proof. by case: l. qed.
+
+module OtherRegistry (V:OracleVC) (O:MS.Oracle) = {
+ proc find(pv:vc_pp,ws:int list,a:avk,ks:vk option list,regs:vk option list list) : vk option list option = {
+   var r,y,k;
+   r <- None;
+   while (r=None /\ regs<>[]) {
+     y <- head witness regs; regs <- behead regs;
+     k <@ Keys(V,O).make(pv,y,ws);
+     if (y<>ks /\ k=Some a) { r <- Some y; }
+   }
+   return r;
+ }
+}.
+section Search.
+declare module V <: OracleVC {-FO}.
+lemma search_value h pv0 ws0 a0 ks0 regs0 :
+ setup_ok h pv0 =>
+ (forall p y, phoare [V(FO).commit : arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r) =>
+ phoare [OtherRegistry(V,FO).find : arg=(pv0,ws0,a0,ks0,regs0) /\ FO.h=h ==>
+ (res<>None <=> has (matches h pv0 ws0 a0 ks0) regs0) /\
+ (res<>None => matches h pv0 ws0 a0 ks0 (oget res))]=1%r.
+proof.
+move=> hs hc; proc.
+while (pv=pv0 /\ ws=ws0 /\ a=a0 /\ ks=ks0 /\ FO.h=h /\
+ ((r<>None \/ has (matches h pv0 ws0 a0 ks0) regs) <=> has (matches h pv0 ws0 a0 ks0) regs0) /\
+ (r<>None => matches h pv0 ws0 a0 ks0 (oget r))) (size regs).
++ move=> n0; exlim regs => ls.
+  wp; call (make_value V h pv0 (head witness ls) ws0 hc); wp; skip => />.
+  have := has_next (matches h pv0 ws0 a0 ks0) ls.
+  case: ls => //= y ys; rewrite /matches /=; smt(size_ge0).
+auto => />; smt(size_ge0).
+qed.
+end section Search.
+
+module CollisionSearch (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_UF) (O:MS.Oracle) = {
+ proc find(pp:rpp*ps_pp) : avk option * vk option list * int list * vk option list * int list = {
+   var r,c,y,out;
+   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,O).run(pp.`1,pp.`2);
+   out <- (None,[],[],[],[]);
+   if (r<>None) {
+     c <- oget r;
+     y <@ OtherRegistry(V,O).find(pp.`1.`3,STMS.STMSO.ws,c.`2,c.`1,logged STMS.STMSO.sgnd);
+     if (y<>None) { out <- (Some c.`2,c.`1,STMS.STMSO.ws,oget y,STMS.STMSO.ws); }
+   }
+   return out;
+ }
+}.
+module RegistryTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_UF) = {
+ proc main() : bool = {
+   var pp,r;
+   FO.init(); pp <@ OracleSTMS(V,J,MSc,H,P,FO).setup();
+   r <@ ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,FO).run(pp.`1,pp.`2);
+   return r<>None /\ registry_clash FO.h pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget r);
+ }
+}.
+
+section Collision.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module B = ForgePrefix(S,A).
+local module R = OracleRS(V,J,MSc,H).
+local module Log = PS.Traced(FO).
+local module Scan = OtherRegistry(V,FO).
+local module Coll = CollisionSearch(V,J,MSc,H,P,A).
+local module Source = RegistryTrial(V,J,MSc,H,P,A).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+
+local lemma honest_setup : hoare [S(FO).setup : true ==> setup_ok FO.h res.`1.`3].
+proof.
+proc; wp; call (_ : true ==> true); first by hoare.
+call setup_valid; by auto.
+qed.
+local lemma check_value h (pp:rpp*ps_pp) ks ws a :
+ setup_ok h pp.`1.`3 =>
+ phoare [S(FO).acheck : arg=(pp,ks,ws,a) /\ FO.h=h ==>
+ res=(keyval h pp.`1.`3 ks ws=Some a)]=1%r.
+proof.
+move=> hs; proc; wp; call (make_value V h pp.`1.`3 ks ws (commitment h)); by auto => />.
+qed.
+lemma registry_collision &m :
+ Pr[RegistryTrial(V,J,MSc,H,P,A).main() @ &m : res] <=
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,A)).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1} => res{2}) => //; proc.
+inline{2} Coll(FO).find.
+seq 2 3 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h,pp} /\ pp0{2}=pp{2} /\ setup_ok FO.h{1} pp{1}.`1.`3).
++ wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h} /\ setup_ok FO.h{1} res{1}.`1.`3).
+  - conseq (_ : ={glob V,glob J,glob MSc,glob H,glob P,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h}) honest_setup _ => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},pp{1} => h0 par.
+seq 1 1 : (={FO.h,STMS.STMSO.ws,STMS.STMSO.sgnd,r,pp} /\ pp0{2}=par /\ pp{2}=par /\ FO.h{2}=h0 /\ setup_ok h0 par.`1.`3 /\
+ (r{1}<>None => keyval h0 par.`1.`3 (oget r{1}).`1 STMS.STMSO.ws{1}=Some (oget r{1}).`2)).
++ have [hs|hs] : setup_ok h0 par.`1.`3 \/ !setup_ok h0 par.`1.`3 by smt().
+  - call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO} /\ p{1}=par.`1 /\ FO.h{1}=h0 ==>
+     ={res,STMS.STMSO.ws,STMS.STMSO.sgnd} /\ (res{1}<>None => keyval h0 par.`1.`3 (oget res{1}).`1 STMS.STMSO.ws{1}=Some (oget res{1}).`2)).
+    * conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO} ==> ={res,STMS.STMSO.ws,STMS.STMSO.sgnd}) (forge_key_certificate V J MSc H P A h0 par.`1 (commitment h0) hs) _ => //; by sim.
+    by auto => /> /#.
+  by exfalso => &1 &2 /> /#.
+sp; if{2}.
+sp; exlim c{2},STMS.STMSO.ws{2},STMS.STMSO.sgnd{2} => cand ws0 sg0.
+have [hs|hs] : setup_ok h0 par.`1.`3 \/ !setup_ok h0 par.`1.`3 by smt().
+seq 0 1 : (FO.h{2}=h0 /\ pp{2}=par /\ setup_ok h0 par.`1.`3 /\ STMS.STMSO.ws{2}=ws0 /\
+  c{2}=cand /\ out{2}=(None,[],[],[],[]) /\
+  (r{1}<>None /\ registry_clash FO.h{1} pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.sgnd{1} (oget r{1}) =>
+   y{2}<>None /\ keyval h0 par.`1.`3 cand.`1 ws0=Some cand.`2 /\ matches h0 par.`1.`3 ws0 cand.`2 cand.`1 (oget y{2}))).
++ call{2} (search_value V h0 par.`1.`3 ws0 cand.`2 cand.`1 (logged sg0) hs (commitment h0)).
+  by auto => />; rewrite /registry_clash /#.
+if{2}.
++ sp; rcondt{2} 1; first by auto => />.
+  exlim y{2} => yy.
+  seq 0 1 : (FO.h{2}=h0 /\ pp{2}=par /\ a{2}=Some cand.`2 /\ ks{2}=cand.`1 /\
+   ks'{2}=oget yy /\ ws{2}=ws0 /\ ws'{2}=ws0 /\
+   (r{1}<>None /\ registry_clash FO.h{1} pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.sgnd{1} (oget r{1}) =>
+    ok{2} /\ matches h0 par.`1.`3 ws0 cand.`2 cand.`1 (oget yy))).
+  - call{2} (check_value h0 par cand.`1 ws0 cand.`2 hs); by auto => /> /#.
+  if{2}; last by auto => /> /#.
+  wp; call{2} (check_value h0 par (oget yy) ws0 cand.`2 hs); by auto => />; rewrite /matches /#.
++ sp; rcondf{2} 1; by auto => /> /#.
++ by exfalso => &1 &2 /> /#.
+sp; rcondf{2} 1; by auto => /> /#.
+qed.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+
+local lemma prefix_parameters (par:rpp*ps_pp) : hoare [B(Log).run : arg=par ==> STMS.STMSO.pp=par].
+proof.
+proc; seq 9 : (STMS.STMSO.pp=par); first by auto.
+conseq (_ : true ==> true); by hoare.
+qed.
+local lemma real_registry &m :
+ Pr[Trial.main() @ &m : res.`2<>None /\ registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1] <=
+ Pr[Source.main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==>
+ res{1}.`2<>None /\ registry_clash FO.h{1} STMS.STMSO.pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.sgnd{1} (oget res{1}.`2).`1 => res{2}) => //.
+proc; inline{1} R(Log).setup; inline{2} S(FO).setup Components(V,J,MSc,H,P,FO).complete.
+
+swap{2} 4 -2.
+seq 7 8 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h} /\ (p{1},q{1})=pp{2}).
++ wp; symmetry; call augmented_setup; symmetry.
+  wp; call (: ={FO.h}); first by proc; inline FO.get; auto.
+  wp; call (: ={FO.h}); first by proc; inline FO.get; auto.
+  call (: ={FO.h}); first by proc; inline FO.get; auto.
+  by inline FO.init Log.init; auto.
+exlim pp{2} => par.
+seq 1 1 : (={r,STMS.STMSO.ws,STMS.STMSO.sgnd,FO.h} /\ STMS.STMSO.pp{1}=pp{2}).
++ call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h} /\ arg{1}=par ==>
+   ={res,STMS.STMSO.ws,STMS.STMSO.sgnd,FO.h} /\ STMS.STMSO.pp{1}=par).
+  - conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h} ==> ={res,STMS.STMSO.ws,STMS.STMSO.sgnd,FO.h}) (prefix_parameters par) _ => //.
+    by proc; sim (: ={FO.h}); proc; inline *; auto.
+  by auto => /> /#.
+sp; seq 1 0 : (={r,STMS.STMSO.ws,STMS.STMSO.sgnd,FO.h} /\ STMS.STMSO.pp{1}=pp{2}); first by call{1} verify_ll; auto.
+sp; if{1}; last by auto.
+seq 1 0 : (#pre); first by call{1} extract_ll; auto.
+if{1}; last by auto.
+wp; call{1} relation_ll; by auto => /> /#.
+qed.
+lemma real_registry_collision &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : res.`2<>None /\ registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1] <=
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,A)).main() @ &m : res].
+proof. have := real_registry &m; have := registry_collision &m; smt(). qed.
+end section Collision.
+
+section PaperRegistries.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+
+local module T = ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).
+
+lemma paper_uf_consistent_registries &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m :
+    (res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2) /\
+    !registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1].
+proof.
+have hu := paper_uf_consistent_openings V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace &m.
+have hc := real_registry_collision V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment augmented_setup verify_ll extract_ll relation_ll &m.
+have hs : Pr[T.main() @ &m : res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2] =
+ Pr[T.main() @ &m : (res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2) /\ registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1] +
+ Pr[T.main() @ &m : (res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2) /\ !registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1]
+ by rewrite Pr[mu_split registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1].
+have hb : Pr[T.main() @ &m : (res.`2<>None /\ cons_open (oget res.`2).`1.`1 STMS.STMSO.ws (oget res.`2).`2) /\ registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1] <=
+ Pr[T.main() @ &m : res.`2<>None /\ registry_clash FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd (oget res.`2).`1] by rewrite Pr[mu_sub] /#.
+smt().
+qed.
+end section PaperRegistries.

@@ -73,6 +73,36 @@ module OracleTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Schem
 module ExtractTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
  (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = OracleTrial(V,J,MSc,H,P,X,A,FO,FO).
 
+section Certificate.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+lemma forge_key_certificate h (rp:rpp) :
+ (forall p y, phoare [V(FO).commit : arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+  res<>None /\ (oget res).`1=cv h p y]=1%r) =>
+ setup_ok h rp.`3 =>
+ hoare [ForgePrefix(OracleSTMS(V,J,MSc,H,P),A,FO).run : p=rp /\ FO.h=h ==>
+ res<>None => keyval h rp.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2].
+proof.
+move=> hc hs; proc; seq 12 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
++ inline STMS.STMSO(S,FO).setw; wp; call (: true); first by hoare.
+  by auto.
+if; last by auto.
+seq 1 : (r=None /\ STMS.STMSO.pp=(rp,q) /\ FO.h=h).
++ call (_ : true ==> true); first by hoare.
+  by auto.
+sp; if; last by auto.
+inline S(FO).acheck; exlim ks,a,STMS.STMSO.ws => ks0 a0 ws0.
+wp; call (make_value_h V h rp.`3 ks0 ws0 hc).
+by auto => /> /#.
+qed.
+
+end section Certificate.
+
 section Extract.
 declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO}.
 declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-V}.
