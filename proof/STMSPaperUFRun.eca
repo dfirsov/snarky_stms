@@ -1,0 +1,203 @@
+(* Couple the adapted and compiled adversaries from the first weight-setting
+   query through the final UF test, preserving the original step budget. *)
+require import AllCore FMap FSet List Distr.
+require STMSPaperGames.
+clone include STMSPaperGames.
+
+module DrawKernel = {
+ proc compiled(d:(astate*AM.command) distr) : astate*AM.command = {var v; v <$ d; return v;}
+ proc raw(d:(raw_state*RawAM.command) distr) : raw_state*RawAM.command = {var v; v <$ d; return v;}
+}.
+
+lemma draw_kernel (f:raw_state*RawAM.command -> astate*AM.command) d0 :
+ equiv [DrawKernel.compiled ~ DrawKernel.raw : arg{1}=dmap d0 f /\ arg{2}=d0 ==> res{1}=f res{2}].
+proof.
+bypr (res{1}) (f res{2}) => // &1 &2 x [h1 h2].
+have -> : Pr[DrawKernel.compiled(d{1}) @ &1 : res=x]=mu1 (dmap d0 f) x.
++ byphoare (: arg=dmap d0 f ==> res=x) => //; by proc; rnd; skip.
+rewrite dmap1E.
+byphoare (: arg=d0 ==> f res=x) => //; by proc; rnd; skip.
+qed.
+
+op view phase z bound h c k = if phase then book z bound h c k else initial.
+op guard phase z (h c:int fset) (k:(int,vk) fmap) =
+ phase \/ (!z /\ h=fset0 /\ c=fset0 /\ k=empty).
+
+module type DriverOracle (O:STMS.Oracle) (G:STMS.GOracles) = {
+ proc get(q:aq) : ar
+}.
+module WeightRequests (O:STMS.Oracle) (G:STMS.GOracles) = ASetWOracle(O).
+
+section Driver.
+declare op save : saved -> astate.
+declare op load : astate -> saved.
+declare axiom load_save s : load (save s)=s.
+declare op phase : bool.
+declare module S <: STMS.Scheme {-STMS.STMSO,-FO,-Stop,-Public}.
+declare module L <: DriverOracle {-S,-FO,-STMS.STMSO,-Stop,-Public}.
+declare module R <: DriverOracle {-S,-FO,-STMS.STMSO,-Stop,-Public,-L}.
+declare axiom start_law x :
+ AM.start x = start_compiled save AM.Ask AM.Done
+  (public_call (fun s => (load s).`public) x) (raw_call (fun s => (load s).`raw) x).
+declare axiom step_law s a : AM.step s a = step_compiled save AM.Ask AM.Done (load s) a.
+declare axiom request q p :
+ equiv [L(FO,STMS.STMSO(S,FO)).get ~ R(StopRO(FO),PaperAdapterO(STMS.STMSO(S,FO))).get : arg{1}=forward p q /\ arg{2}=q /\
+ ={glob S,glob STMS.STMSO,glob FO} /\
+ p=view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2} ==>
+ ={glob S,glob STMS.STMSO,glob FO} /\ answer p q res{1}=res{2} /\
+ advance p q res{1}=view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}].
+
+local lemma pack_asking p u : AM.asking (pack save AM.Ask AM.Done p u).`2=RawAM.asking u.`2.
+proof. by case: u => s [q|v]. qed.
+local lemma pack_question p (u:raw_state * RawAM.command) : RawAM.asking u.`2 =>
+ AM.question (pack save AM.Ask AM.Done p u).`2=forward p (RawAM.question u.`2) /\
+ load (pack save AM.Ask AM.Done p u).`1={|raw=u.`1; public=p; pending=RawAM.question u.`2|}.
+proof. by case: u => s [q|v]; rewrite /pack /=; smt(load_save). qed.
+local lemma pack_result p u : AM.result (pack save AM.Ask AM.Done p u).`2=
+ omap (finished save p) (RawAM.result u.`2).
+proof. by case: u => s [q|v]. qed.
+
+lemma compiled_driver :
+ equiv [AM.Direct(L(FO,STMS.STMSO(S,FO))).main ~ RawAM.Direct(R(StopRO(FO),PaperAdapterO(STMS.STMSO(S,FO)))).main :
+ ={budget,glob S,glob STMS.STMSO,glob FO} /\
+ raw_call (fun s => (load s).`raw) x{1}=x{2} /\
+ public_call (fun s => (load s).`public) x{1}=
+ view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2} ==>
+ ={glob S,glob STMS.STMSO,glob FO} /\
+ res{1}=omap (finished save (view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2})) res{2} /\
+ guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}].
+proof.
+proc.
+while (={f,glob S,glob STMS.STMSO,glob FO} /\
+ (s,c){1}=pack save AM.Ask AM.Done
+ (view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2}) (s,c){2} /\
+ guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}).
++ exlim (view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2}),
+  s{2},c{2} => old u cmd.
+  rcondt{1} 2; first by auto => />.
+  rcondt{2} 2; first by auto => />.
+  seq 1 1 : (={f,glob S,glob STMS.STMSO,glob FO} /\
+   s{2}=u /\ answer old (RawAM.question cmd) a{1}=a{2} /\
+   load s{1}={|raw=u; public=old; pending=RawAM.question cmd|} /\
+   advance old (RawAM.question cmd) a{1}=view phase Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+   guard phase Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}).
+  - call (request (RawAM.question cmd) old); skip => />; smt(pack_question pack_asking).
+  outline{1} 1 by { p <@ DrawKernel.compiled(AM.step s a); }.
+  outline{2} 1 by { p <@ DrawKernel.raw(RawAM.step s a); }.
+  exlim a{1} => resp; wp; ecall (draw_kernel
+   (pack save AM.Ask AM.Done (advance old (RawAM.question cmd) resp))
+   (RawAM.step u (answer old (RawAM.question cmd) resp))).
+  skip => /> &1 &2 hl ha hg.
+  rewrite (step_law s{1} resp) /step_compiled hl /= -ha.
+  by move=> [u1 [q1|v1]]; rewrite /pack /=; smt().
+outline{1} 1 by { p <@ DrawKernel.compiled(AM.start x); }.
+outline{2} 1 by { p <@ DrawKernel.raw(RawAM.start x); }.
+wp; ecall (draw_kernel (pack save AM.Ask AM.Done (public_call (fun s => (load s).`public) x{1})) (RawAM.start x{2})).
+skip => /> &1 &2.
+rewrite (start_law x{1}) /start_compiled; smt(pack_result pack_asking).
+qed.
+end section Driver.
+
+section Transfer.
+declare module S <: STMS.Scheme {-STMS.STMSO,-FO,-Stop,-Public,-Adversary,-RawAdversary}.
+declare op save : saved -> astate.
+declare op load : astate -> saved.
+declare axiom load_save s : load (save s)=s.
+declare axiom start_law x :
+ AM.start x = start_compiled save AM.Ask AM.Done
+  (public_call (fun s => (load s).`public) x) (raw_call (fun s => (load s).`raw) x).
+declare axiom step_law s a : AM.step s a = step_compiled save AM.Ask AM.Done (load s) a.
+declare axiom budget_law x : abudget x=raw_budget (raw_call (fun s => (load s).`raw) x).
+
+local lemma weights_request q p :
+ equiv [WeightRequests(FO,STMS.STMSO(S,FO)).get ~ WeightRequests(StopRO(FO),PaperAdapterO(STMS.STMSO(S,FO))).get :
+ arg{1}=forward p q /\ arg{2}=q /\ ={glob S,glob STMS.STMSO,glob FO} /\
+ p=view false Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard false Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2} ==>
+ ={glob S,glob STMS.STMSO,glob FO} /\ answer p q res{1}=res{2} /\
+ advance p q res{1}=view false Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard false Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}].
+proof.
+case: q => [x|i|i|i m ks].
++ proc; sp; match AQOracle{1} 1; first by auto => />; rewrite /forward /substitute /view /initial /=; smt().
+  match AQOracle{2} 1; first by auto => /> /#.
+  inline StopRO(FO).get FO.get.
+  by auto => />; rewrite /view /initial /substitute /forward /guard /answer /advance /=; smt().
++ proc; sp; match AQGen{1} 1; first by auto => />; rewrite /forward /substitute /view /initial /=; smt().
+  match AQGen{2} 1; first by auto => /> /#.
+  by auto => />; rewrite /view /initial /substitute /forward /guard /answer /advance /=; smt().
++ proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /view /initial /=; smt().
+  match AQCorrupt{2} 1; first by auto => /> /#.
+  by auto => />; rewrite /view /initial /substitute /forward /guard /answer /advance /=; smt().
++ proc; sp; match AQSign{1} 1; first by auto => />; rewrite /forward /substitute /view /initial /=; smt().
+  match AQSign{2} 1; first by auto => /> /#.
+  by auto => />; rewrite /view /initial /substitute /forward /guard /answer /advance /=; smt().
+qed.
+local lemma adapted_request q p :
+ equiv [AForgeOracle(FO,STMS.STMSO(S,FO)).get ~ AForgeOracle(StopRO(FO),PaperAdapterO(STMS.STMSO(S,FO))).get :
+ arg{1}=forward p q /\ arg{2}=q /\ ={glob S,glob STMS.STMSO,glob FO} /\
+ p=view true Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard true Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2} ==>
+ ={glob S,glob STMS.STMSO,glob FO} /\ answer p q res{1}=res{2} /\
+ advance p q res{1}=view true Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} /\
+ guard true Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}].
+proof.
+proc*; exlim Stop.failed{2},Stop.nn{2},Public.hon{2},Public.cor{2},Public.keys{2} => z n0 h c k.
+call (forge_request S q z n0 h c k).
+by auto => />; rewrite /guard /view; smt().
+qed.
+
+local module G = STMS.STMSO(S,FO).
+local lemma compiled_weights :
+ equiv [Adversary(FO,G).setw ~ PaperUFAdapter(RawAdversary,FO,G).setw :
+ ={arg,glob S,glob STMS.STMSO,glob FO} ==>
+ ={res,glob S,glob STMS.STMSO,glob FO} /\ (res{1}<>[] =>
+ (load Adversary.st{1}).`raw=RawAdversary.st{2} /\
+ public_call (fun s => (load s).`public) (AForge Adversary.st{1})=
+ book Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2})].
+proof.
+proc; inline RawAdversary(StopRO(FO),PaperAdapterO(G)).setw.
+seq 1 7 : (={glob S,glob STMS.STMSO,glob FO} /\
+ r{1}=omap (finished save initial) r{2} /\
+ guard false Stop.failed{2} Public.hon{2} Public.cor{2} Public.keys{2}).
++ call (compiled_driver save load load_save false S WeightRequests WeightRequests start_law step_law weights_request).
+  auto => />; rewrite /view /guard; smt(budget_law).
+exlim r{2} => -[|[st0 [w0|f0]]];
+ auto => />; rewrite /finished /guard /view /initial /public_call /book /finish_public /finish_output /=; smt(load_save).
+qed.
+local lemma compiled_forge :
+ equiv [Adversary(FO,G).forge ~ PaperUFAdapter(RawAdversary,FO,G).forge :
+ ={glob S,glob STMS.STMSO,glob FO} /\ (load Adversary.st{1}).`raw=RawAdversary.st{2} /\
+ public_call (fun s => (load s).`public) (AForge Adversary.st{1})=
+ book Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2} ==>
+ ={res,glob S,glob STMS.STMSO,glob FO}].
+proof.
+proc; inline RawAdversary(StopRO(FO),PaperAdapterO(G)).forge.
+seq 1 1 : (={glob S,glob STMS.STMSO,glob FO} /\
+ r{1}=omap (finished save (book Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2})) r{2}).
++ call (compiled_driver save load load_save true S AForgeOracle AForgeOracle start_law step_law adapted_request).
+  auto => />; rewrite /view /guard; smt(budget_law).
+exlim r{2} => -[|[st0 [w0|f0]]];
+ auto => />; rewrite /finished /book /finish_output /=; smt().
+qed.
+
+lemma compiled_uf_game :
+ equiv [STMS.UF(S,FO,Adversary).main ~ STMS.UF(S,FO,PaperUFAdapter(RawAdversary)).main :
+ ={glob S} ==> ={res}].
+proof.
+proc.
+seq 5 5 : (={glob S,glob STMS.STMSO,glob FO,b,ok} /\ (ok{1} =>
+ (load Adversary.st{1}).`raw=RawAdversary.st{2} /\
+ public_call (fun s => (load s).`public) (AForge Adversary.st{1})=
+ book Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2})).
++ inline G.setw; wp; call compiled_weights.
+  call (_ : ={glob S,FO.h} ==> ={glob S,glob STMS.STMSO,glob FO}); first by sim.
+  inline FO.init; wp; rnd; wp; skip => />; smt().
+if => //; seq 1 1 : (={vks,a,m,tau,b,glob S,glob STMS.STMSO,glob FO}).
++ call compiled_forge; by auto => /> /#.
+by sim.
+qed.
+end section Transfer.

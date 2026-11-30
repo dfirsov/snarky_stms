@@ -5,7 +5,7 @@ require import AllCore List FSet FMap Distr DBool DInterval DProd DMap FinType.
 require import StdOrder StdBigop.
 import RealOrder.
 require PROM.
-require STMSPaperGames.
+require STMSPaperUFRun.
 
 (* -------------------------------------------------------------------- *)
 (* The split oracle                                                     *)
@@ -105,7 +105,7 @@ by apply HFE.MUniFinFun.dfun_ll => x; apply dvalue_ll.
 qed.
 
 (* Reuse the same construction/game state for the paper transfers. *)
-clone include STMSPaperGames with
+clone include STMSPaperUFRun with
   type in_t  <- rin,
   type out_t <- rout,
   op   M     <- M,
