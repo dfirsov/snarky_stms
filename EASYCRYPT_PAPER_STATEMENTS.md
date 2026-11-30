@@ -36,7 +36,9 @@ Paper: `appendix/appendixD-stms-security-details.tex` · [Parts i and iv](proof/
 
 **Gaps.**
 
-- The full bounds in (ii) and (iii) still use oracle-free VC operations with deterministic auxiliary data and openings, plus oracle-free MS projection and message-space tests. In the oracle-aware construction, `signed_open` proves that every returned honest share carries a valid registry opening. For (iii), `relation_opening_binding` bounds the probability that the actual proof relation accepts a registry discrepancy by VC binding, with coefficient one. This covers verification and projection using the shared oracle and accepts a witness from any source. Connecting all the signing hybrids and the extractor in (ii)–(iii) to these interfaces remains open. [Signing proof](proof/STMSOracleVCScheme.eca) · [Relation-to-binding proof](proof/STMSOracleVCOpening.eca)
+- The full bounds in (ii) and (iii) still use oracle-free VC operations with deterministic auxiliary data and openings, plus oracle-free MS projection and message-space tests. In the oracle-aware construction, `signed_open` proves that every returned honest share carries a valid registry opening. For (ii), `winning_row` proves that every winning lottery slot of an honest signer actually contributes a share with a valid opening and two verifying signatures to the returned row. [Row coverage](proof/STMSOracleVCCoverage.eca)
+
+For (iii), `relation_opening_binding` bounds the probability that the actual proof relation accepts a registry discrepancy by VC binding, with coefficient one. This covers verification and projection using the shared oracle and accepts a witness from any source. Connecting all the signing hybrids and the extractor in (ii)–(iii) to these interfaces remains open. [Signing proof](proof/STMSOracleVCScheme.eca) · [Relation-to-binding proof](proof/STMSOracleVCOpening.eca)
 
 ## Lottery from binding · `thm:lottery-ro-bounds`
 

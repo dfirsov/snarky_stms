@@ -8,7 +8,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
        proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca \
-       proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca \
+       proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca proof/STMSOracleVCCoverage.eca \
        proof/HashRandKeyed.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
        proof/LotteryCommitSelector.eca proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \

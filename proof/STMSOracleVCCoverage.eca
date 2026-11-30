@@ -1,0 +1,150 @@
+(* Terminal coverage for an oracle-aware registry. The row value depends on
+   the honest projection. A particular opening is never prescribed. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCScheme.
+clone include STMSOracleVCScheme.
+
+op project_at : (in_t -> out_t) -> ms_pp -> sig -> sproj option.
+op domain_at : (in_t -> out_t) -> ms_pp -> ms_msg -> bool.
+
+op eligible_at h (p:rpp) (a:avk) (m:msg) (g:share) =
+ g.`s_pos<=a.`2 /\ verifies h p.`3 a.`1 g.`s_pos (claimed g) g.`s_open /\
+ let z=project_at h p.`1 g.`s_stop in
+ let l=enc_lot (enc_top m.`1) g.`s_idx (oget z) in
+ z<>None /\ l<>None /\ eval_f h p.`2 (oget l)<g.`s_th.
+op acceptable h (p:rpp) (a:avk) (m:msg) (g:share) =
+ eligible_at h p a m g /\ share_ok g /\
+ ver_f h p.`1 g.`s_vk (enc_top m.`1) g.`s_stop /\ ver_f h p.`1 g.`s_vk (enc_full m) g.`s_sig.
+
+section Coverage.
+declare module V <: OracleVC {-FO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare op honest_aux : (in_t->out_t) -> vc_pp -> entry list -> aux -> bool.
+declare axiom commit_valid h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y /\ honest_aux h p y (oget res).`2].
+declare axiom open_valid h p y a i : hoare [V(FO).vopen :
+ arg=(p,cv h p y,a,i) /\ FO.h=h /\ setup_ok h p /\ honest_aux h p y a /\
+ admissible y /\ 1<=i<=size y ==> opens h p y i res].
+declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
+ arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
+ ver_f h p k x res /\ project_at h p res=projf h p s x].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
+ projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
+
+local lemma registered h p ks ws i v a :
+ keyval h p ks ws=Some a => STMS.nth1 ks i=Some v =>
+ valid_keys ks ws /\ admissible (registry ks ws) /\ 1<=i<=size ks /\
+ 1<=i<=size (registry ks ws) /\
+ a=(cv h p (registry ks ws),size ks,wtotal ws) /\
+ nth witness (registry ks ws) (i-1)=(Some v,theta (nth 0 ws (i-1)) (wtotal ws)) /\
+ 0<=theta (nth 0 ws (i-1)) (wtotal ws)<=M.
+proof.
+rewrite /keyval; case: (valid_keys ks ws) => hk //= <- hv.
+have ha := valid_registry ks ws hk.
+have hi : 1<=i<=size ks by move: hv; rewrite /STMS.nth1; smt(nth_out).
+have sz : size ws=size ks by move: hk; rewrite /valid_keys /valid_stakes; smt().
+have hn := registry_nth ks ws (i-1) sz _; first by smt().
+have hw : nth 0 ws (i-1) \in ws by apply mem_nth; smt().
+have [ [_ [hpos hall]] hh ] := hk.
+have ht := theta_range ws (nth 0 ws (i-1)) hall _ hw; first by smt().
+by move: hv; rewrite /STMS.nth1 size_registry; smt().
+qed.
+
+lemma winning_share h (p0:rpp) q ks ws0 i0 s0 v0 j0 m0 a0 :
+ setup_ok h p0.`3 => keyval h p0.`3 ks ws0=Some a0 => mdom a0 m0 =>
+ STMS.nth1 ks i0=Some v0 => kp_valid h p0.`1 s0 v0 => 1<=j0<=n =>
+ nth M (lrow h p0.`1 p0.`2 s0 v0 (enc_top m0.`1)) (j0-1)<theta (nth 0 ws0 (i0-1)) (wtotal ws0) =>
+ hoare [OracleSTMS(V,J,MSc,H,P,FO).sig :
+ arg=((p0,q),ks,ws0,i0,s0,j0,m0) /\ FO.h=h ==>
+ res<>None /\ (oget res).`s_pos=i0 /\ (oget res).`s_idx=j0 /\
+ acceptable h p0 a0 m0 (oget res)].
+proof.
+move=> hs hk hm hv hp hj hw.
+have [hks [ha [hi [hir [hak [hen hth]]]]]] := registered h p0.`3 ks ws0 i0 v0 a0 hk hv.
+have [ht hb] := app_domain h p0.`1 m0 _; first by move: hm; rewrite /mdom; smt().
+have [hz hl] := defined h p0.`1 s0 v0 m0.`1 j0 hp ht hj.
+move: hw; rewrite (lrow_nth _ _ _ _ _ _ _ hj) /= hl /= => hw.
+proc; sp; rcondt 1; first by auto => />.
+seq 1 : (pms=p0.`1 /\ k=p0.`2 /\ pvc=p0.`3 /\ vks=ks /\ ws=ws0 /\ i=i0 /\ s=s0 /\ j=j0 /\ m=m0 /\ FO.h=h /\ ca<>None /\ (oget ca).`1=cv h p0.`3 (registry ks ws0) /\ honest_aux h p0.`3 (registry ks ws0) (oget ca).`2).
++ call (commit_valid h p0.`3 (registry ks ws0)); by auto => /> /#.
+rcondt 1; first by auto => /> /#.
+sp; rcondt 1; first by auto => /> /#.
+seq 4 : (#pre /\ vki=v0 /\ thi=theta (nth 0 ws0 (i0-1)) (wtotal ws0) /\
+ ver_f h p0.`1 v0 (enc_top m0.`1) stop /\ project_at h p0.`1 stop=projf h p0.`1 s0 (enc_top m0.`1)).
++ call (sig_value h p0.`1 s0 v0 (enc_top m0.`1)); by auto => /> /#.
+exlim stop => t0.
+seq 2 : (#pre /\ l=enc_lot (enc_top m0.`1) j0 (oget (projf h p0.`1 s0 (enc_top m0.`1)))).
++ wp; call (proj_value h p0.`1 t0); by auto => /> /#.
+rcondt 1; first by auto => /> /#.
+seq 1 : (#pre /\ v<thi).
++ call (hash_value h p0.`2 (oget (enc_lot (enc_top m0.`1) j0 (oget (projf h p0.`1 s0 (enc_top m0.`1)))))).
+  by auto => /> /#.
+rcondt 1; first by auto => /> /#.
+exlim ca => ca0.
+seq 1 : (#pre /\ opens h p0.`3 (registry ks ws0) i0 p).
++ call (open_valid h p0.`3 (registry ks ws0) (oget ca0).`2 i0); by auto => /> /#.
+rcondt 1; first by auto => />; rewrite /opens; smt().
+wp; call (sig_value h p0.`1 s0 v0 (enc_full m0)).
+auto => />; rewrite /acceptable /eligible_at /claimed /opens /share_ok /=; smt().
+qed.
+
+op wins h (p:rpp) s v (m:msg) ws i j =
+ nth M (lrow h p.`1 p.`2 s v (enc_top m.`1)) (j-1)<theta (nth 0 ws (i-1)) (wtotal ws).
+
+local lemma slot h (p:rpp) q ks ws i s v j m a :
+ setup_ok h p.`3 => keyval h p.`3 ks ws=Some a => mdom a m =>
+ STMS.nth1 ks i=Some v => kp_valid h p.`1 s v =>
+ hoare [OracleSTMS(V,J,MSc,H,P,FO).sig :
+ arg=((p,q),ks,ws,i,s,j,m) /\ FO.h=h ==>
+ 1<=j<=n => wins h p s v m ws i j =>
+ res<>None /\ acceptable h p a m (oget res) /\ (oget res).`s_idx=j].
+proof.
+move=> hs hk hm hv hp.
+case: (1<=j<=n /\ wins h p s v m ws i j) => hw.
++ have [hj hh] := hw.
+  conseq (winning_share h p q ks ws i s v j m a hs hk hm hv hp hj hh); smt().
+conseq (_ : true ==> true); first smt().
+proc; seq 4 : true; first by sp; if; [call (: true) | ]; auto.
+sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : true; first by call (: true); auto.
+seq 1 : true; first by call (: true); auto.
+sp; if; last by auto.
+seq 1 : true; first by call (: true); auto.
+if; last by auto.
+seq 1 : true; first by call (: true); auto.
+if; last by auto.
+by wp; call (: true); auto.
+qed.
+
+lemma winning_row h (p:rpp) q ks ws0 i0 s v m0 a :
+ setup_ok h p.`3 => keyval h p.`3 ks ws0=Some a => mdom a m0 =>
+ STMS.nth1 ks i0=Some v => kp_valid h p.`1 s v =>
+ hoare [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).sign_row :
+ arg=(i0,m0,ks) /\ FO.h=h /\ STMS.STMSO.pp=(p,q) /\ STMS.STMSO.ws=ws0 /\
+ STMS.STMSO.sk.[i0]=Some s /\ STMS.STMSO.vk.[i0]=Some v ==>
+ forall j, 1<=j<=n => wins h p s v m0 ws0 i0 j =>
+ exists g, (v,Some g) \in res /\ acceptable h p a m0 g /\ g.`s_idx=j].
+proof.
+move=> hs hk hm hv hp; proc; sp.
+while (1<=j /\ i=i0 /\ m=m0 /\ vks=ks /\ FO.h=h /\
+ STMS.STMSO.pp=(p,q) /\ STMS.STMSO.ws=ws0 /\
+ STMS.STMSO.sk.[i0]=Some s /\ STMS.STMSO.vk.[i0]=Some v /\
+ forall j', 1<=j'<j => j'<=n => wins h p s v m0 ws0 i0 j' =>
+ exists g, (v,Some g) \in rw /\ acceptable h p a m0 g /\ g.`s_idx=j').
++ exlim j => jj; wp; call (slot h p q ks ws0 i0 s v jj m0 a hs hk hm hv hp).
+  skip => &hr [<<- [[#] hj -> -> -> hh hpp hws hsk hvk hrw] hjn].
+  rewrite hh hpp hws hsk hvk /=.
+  move=> r hr; split; first smt().
+  by apply (rw_step _ _ _ _ _ _ hrw); smt().
+by auto => />; smt().
+qed.
+end section Coverage.
