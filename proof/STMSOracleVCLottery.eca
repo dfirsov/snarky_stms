@@ -1,6 +1,7 @@
 (* The all-counted case of modular UF. The lottery challenger recomputes
    the commitment and evaluates the signature projection through its oracle. *)
-require import AllCore List FSet FMap Distr.
+require import AllCore List FSet FMap Distr StdOrder.
+import RealOrder.
 require STMSOracleVCAggregateUF.
 clone include STMSOracleVCAggregateUF.
 
@@ -195,6 +196,42 @@ rcondt 5.
 call (winning_slots h par.`1 par.`2 ws0 ww0 charged xx ks0 sl0 good).
 wp; call (make_value V h par.`3 ks0 ws0 (commitment h)).
 by auto => />; rewrite /charged /xx /#.
+qed.
+local lemma eval_terminates : islossless H(FO).eval.
+proof. by proc*; exlim k,x,FO.h => k0 l h; call (hash_value h k0 l); auto. qed.
+local lemma proj_terminates : islossless J(FO).proj.
+proof. by proc*; exlim p,s,FO.h => p0 s0 h; call (proj_value h p0 s0); auto. qed.
+local lemma ver_terminates : islossless MSc(FO).ver.
+proof. by proc*; exlim pp,vk,m,s,FO.h => p0 vk0 x s0 h; call (ver_value h p0 vk0 x s0); auto. qed.
+local lemma slot_terminates : islossless Check.slot.
+proof. by proc; islossless; [exact eval_terminates | exact proj_terminates | exact ver_terminates]. qed.
+local lemma slots_terminate : islossless Check.slots.
+proof.
+proc; while (0<=j) (t-j).
++ move=> n0; wp; call slot_terminates; by auto => /> /#.
+by auto => />; smt(ge1_t).
+qed.
+lemma lottery_finish_total h (par:rpp) ks0 ws0 :
+ setup_ok h par.`3 => phoare [LotteryChecks(V,J,MSc,H,FO).finish :
+ p=par /\ ks=ks0 /\ ws=ws0 /\ FO.h=h ==> true]=1%r.
+proof.
+move=> hs; proc; seq 2 : true; try by hoare; try done.
++ call (make_value V h par.`3 ks0 ws0 (commitment h)); by auto => />.
+if; last by auto.
+sp; if; last by auto.
+call slots_terminate; by auto.
+by auto.
+qed.
+lemma lottery_finish_imp h (par:rpp) ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 :
+ setup_ok h par.`3 =>
+ phoare [LotteryChecks(V,J,MSc,H,FO).finish :
+ arg=(par,ws0,ww0,nn0,cor0,vkm0,rv0,u0,ks0,sl0) /\ FO.h=h ==>
+ lottery_accept h par.`1 par.`2 par.`3 ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 => res]=1%r.
+proof.
+move=> hs; have [hw|hw] : lottery_accept h par.`1 par.`2 par.`3 ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 \/
+ !lottery_accept h par.`1 par.`2 par.`3 ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 by smt().
++ by conseq (lottery_finish h par ws0 ww0 nn0 cor0 vkm0 rv0 u0 ks0 sl0 hs hw) => /> /#.
+by conseq (lottery_finish_total h par ks0 ws0 hs) => /> /#.
 qed.
 end section Check.
 
@@ -490,3 +527,441 @@ sp; if; first by auto => /> /#.
 by auto => />.
 qed.
 end section RevealForward.
+
+section Stages.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-UGO,-SlotContext,-V,-J,-MSc,-H,-P,-X}.
+
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module Log = PS.Traced(FO).
+local module SO = STMS.STMSO(S,Log).
+local module B = ForgePrefix(S,A,Log).
+local module Stage = LotteryStages(V,J,MSc,H,P,X,A,FO,SO).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Staged = StagedLotteryTrial(V,J,MSc,H,P,X,A).
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom vc_setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+declare axiom hash_gen_trace : equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+ ={glob H,FO.h,PS.Traced.tr} ==> ={res,glob H,FO.h,PS.Traced.tr}].
+lemma staged_extraction : equiv [ExtractTrial(V,J,MSc,H,P,X,A).main ~ StagedLotteryTrial(V,J,MSc,H,P,X,A).main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ res{1}.`2=res{2} /\ ={FO.h,glob STMS.STMSO}].
+proof.
+proc; inline{1} R(Log).setup B.run.
+inline{2} R(FO).setup Stage.prepare Stage.candidate Stage.recover.
+swap{2} 9 -7.
+seq 7 11 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,FO.h,PS.Traced.tr,p,q} /\ pp{2}=p{1} /\ td0{1}=SlotContext.trap{2}).
++ wp; call (: ={FO.h,PS.Traced.tr}); first by sim.
+  wp; call hash_gen_trace; call vc_setup_trace; call ms_setup_trace; by inline FO.init Log.init; auto.
+seq 14 13 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,FO.h,PS.Traced.tr,glob STMS.STMSO} /\
+ STMS.STMSO.pp{1}=(p{1},q{1}) /\ td0{1}=SlotContext.trap{2} /\ r0{1}=r{2} /\ r0{1}=None /\
+ (ok0{1} <=> 0<wtotal w{2} /\ all (fun x => 0<=x) w{2})).
++ wp; inline SO.setw; wp; call (: ={FO.h,PS.Traced.tr}); first by sim.
+  by auto => />; rewrite /wtotal /#.
+seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,FO.h,PS.Traced.tr,glob STMS.STMSO} /\
+ STMS.STMSO.pp{1}=(p{1},q{1}) /\ td0{1}=SlotContext.trap{2} /\ r0{1}=r{2}).
++ if; first by auto => /> /#.
+  - sp; seq 1 1 : (={ks,a,m,glob V,glob J,glob MSc,glob H,glob P,glob X,FO.h,PS.Traced.tr,glob STMS.STMSO} /\ pi0{1}=pi{2} /\ STMS.STMSO.pp{1}=(p{1},q{1}) /\ td0{1}=SlotContext.trap{2} /\ r0{1}=r0{2}).
++ call (: ={glob V,glob J,glob MSc,glob H,FO.h,PS.Traced.tr,glob STMS.STMSO}); try by sim. by auto => />.
+sp; if; first by auto => /> /#.
+seq 1 1 : (#pre /\ ={ok0}); first by call (: ={glob V,FO.h,PS.Traced.tr}); [sim | auto].
+by auto => /> /#.
+by auto => />.
+by auto => />.
+sp; seq 1 1 : (#pre /\ ={acc}).
++ call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h,PS.Traced.tr} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h,PS.Traced.tr}); first by sim.
+  by auto => /> /#.
+sp; if; first by auto => />.
++ seq 1 1 : (#pre /\ ={z}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto => /> /#].
+  if; first by auto => />.
+  - seq 1 1 : (#pre /\ ok{1}=ok1{2}); first by call (_ : ={arg,glob V,glob J,glob MSc,glob H,FO.h} ==> ={res,FO.h,glob V,glob J,glob MSc,glob H}); [sim | auto => /> /#].
+    by auto => /> /#.
+  by auto => />.
+by auto => />.
+qed.
+end section Stages.
+
+module RevealTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
+ module GO = HandleOracles(V,J,MSc,H,P,FO,RevealMS(UGO(MSc,FO)))
+ module Stages = LotteryStages(V,J,MSc,H,P,X,A,FO,GO)
+ proc main() : recovered = {
+   var w,r,e;
+   FO.init(); UGO.pms <@ MSc(FO).setup(); UGO.pvc <@ V(FO).setup(); UGO.hk <@ H(FO).gen();
+   UGO.ws <- []; UGO.nn <- 0; UGO.ww <- 0; UGO.sk <- empty; UGO.vk <- empty;
+   UGO.hon <- fset0; UGO.cor <- fset0; UGO.rvld <- empty;
+   w <@ Stages.prepare(UGO.pms,UGO.pvc,UGO.hk); r <- None;
+   if (0<wtotal w /\ all (fun x => 0<=x) w) {
+     UGO.ws <- w; UGO.nn <- size w; UGO.ww <- wtotal w; r <@ Stages.candidate();
+   }
+   e <@ Stages.recover(r); return e;
+ }
+}.
+op admitted_quota ws ww nn cor vkm sg (e:recovered) =
+ e<>None => let c=(oget e).`1 in ww=c.`2.`3 /\
+ (STMS.stake ws (counted_positions cor vkm nn sg c))%r<=alpha*ww%r.
+
+op counted_candidate h (p:rpp) ws nn vkm cor sg (e:recovered) =
+ (consistent_registry h p.`3 ws sg e /\ ind_f h p.`1 (oget e).`1.`3 (oget e).`2) /\
+ counted_shares cor vkm nn sg e.
+
+lemma winning_ticket h (p:rpp) ws ww nn vkm cor sg rv (e:recovered) :
+ (forall pv c i y o, verifies h pv c i y o => 1<=i) =>
+ counted_candidate h p ws nn vkm cor sg e =>
+ registry_certificate h p.`3 ws nn e => certified_relation h p e =>
+ admitted_quota ws ww nn cor vkm sg e =>
+ signing_log h p.`3 ws sg rv => reveal_log h p.`3 ws sg rv =>
+ e<>None /\ lottery_accept h p.`1 p.`2 p.`3 ws ww nn cor vkm rv
+ (slot_submission e).`1 (slot_submission e).`2 (slot_submission e).`3.
+proof.
+case: e => [|[c z]]; first by rewrite /counted_candidate /consistent_registry.
+rewrite /counted_candidate /consistent_registry /registry_certificate /certified_relation /admitted_quota /slot_submission /=.
+move=> pos [#] co reg ind cnt [#] sz key rel [#] wwkey stake up down.
+have he : ww=wtotal ws by move: key; rewrite /keyval; case: (valid_keys c.`1 ws); smt().
+by apply (counted_lottery h p c z ws sg nn ww vkm cor rv).
+qed.
+
+module PlainOracleUnGrind (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (A:Adv_UnGrind) = {
+ proc main() : bool = {
+   var w,u,ks,sl,b; b <- false;
+   FO.init(); UGO.pms <@ MSc(FO).setup(); UGO.pvc <@ V(FO).setup(); UGO.hk <@ H(FO).gen();
+   UGO.ws <- []; UGO.nn <- 0; UGO.ww <- 0; UGO.sk <- empty; UGO.vk <- empty;
+   UGO.hon <- fset0; UGO.cor <- fset0; UGO.rvld <- empty;
+   w <@ A(FO,UGO(MSc,FO)).setw(UGO.pms,UGO.pvc,UGO.hk);
+   if (0<wtotal w /\ all (fun x => 0<=x) w) {
+     UGO.ws <- w; UGO.nn <- size w; UGO.ww <- wtotal w;
+     (u,ks,sl) <@ A(FO,UGO(MSc,FO)).forge();
+     b <@ LotteryChecks(V,J,MSc,H,FO).finish((UGO.pms,UGO.hk,UGO.pvc),UGO.ws,UGO.ww,UGO.nn,UGO.cor,UGO.vk,UGO.rvld,u,ks,sl);
+   }
+   return b;
+ }
+}.
+
+section LotteryGame.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module B = ForgePrefix(S,A).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Log = PS.Traced(FO).
+
+
+
+local module SO = STMS.STMSO(S,Log).
+local module U = UGO(MSc,FO).
+local module Hand = HandleOracles(V,J,MSc,H,P,FO,RevealMS(U)).
+local module St = LotteryStages(V,J,MSc,H,P,X,A,FO,SO).
+local module Sr = LotteryStages(V,J,MSc,H,P,X,A,FO,Hand).
+local module SrGame = RevealTrial(V,J,MSc,H,P,X,A).
+local module StGame = StagedLotteryTrial(V,J,MSc,H,P,X,A).
+local module D = ExtractedSlots(V,J,MSc,H,P,X,A).
+
+local lemma quota_prefix : hoare [B(Log).run : true ==> res<>None =>
+ STMS.STMSO.ww=(oget res).`2.`3 /\
+ (STMS.stake STMS.STMSO.ws (counted_positions STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd (oget res)))%r<=alpha*STMS.STMSO.ww%r].
+proof.
+proc; seq 12 : (r=None); first by wp; call (_ : true ==> true); [hoare | wp; call (_ : true ==> true); [hoare | auto]].
+if; last by auto.
+seq 1 : (r=None); first by call (_ : true ==> true); [hoare | auto].
+sp; if; last by auto.
+wp; call (_ : true ==> true); first by hoare.
+by auto => />; rewrite /counted_positions /#.
+qed.
+local lemma trial_quota : hoare [Trial.main : true ==>
+ admitted_quota STMS.STMSO.ws STMS.STMSO.ww STMS.STMSO.nn STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.sgnd res.`2].
+proof.
+proc; seq 5 : (r<>None => STMS.STMSO.ww=(oget r).`2.`3 /\
+ (STMS.stake STMS.STMSO.ws (counted_positions STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd (oget r)))%r<=alpha*STMS.STMSO.ww%r).
++ call quota_prefix; by hoare.
+sp; seq 2 : (#pre /\ evidence=None); first by wp; call (_ : true ==> true); [hoare | auto].
+if; last by auto => />; rewrite /admitted_quota.
+seq 1 : (#pre); first by call (_ : true ==> true); [hoare | auto].
+if; last by auto => />; rewrite /admitted_quota.
+wp; call (_ : true ==> true); first by hoare.
+by auto => />; rewrite /admitted_quota /#.
+qed.
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom vc_setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+declare axiom hash_gen_trace : equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+ ={glob H,FO.h,PS.Traced.tr} ==> ={res,glob H,FO.h,PS.Traced.tr}].
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==> res<>None /\ (oget res).`1=cv h p y]=1%r.
+
+local lemma stages_reveal : equiv [StGame.main ~ SrGame.main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res} /\ ={FO.h,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.cor,STMS.STMSO.vk,STMS.STMSO.sgnd} /\ STMS.STMSO.pp{2}.`1=(UGO.pms,UGO.hk,UGO.pvc){2} /\ setup_ok FO.h{2} UGO.pvc{2} /\ UGO.ws{2}=STMS.STMSO.ws{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\ UGO.ww{2}=STMS.STMSO.ww{2} /\ UGO.vk{2}=STMS.STMSO.vk{2} /\ UGO.cor{2}=STMS.STMSO.cor{2} /\
+ signing_log FO.h{2} UGO.pvc{2} UGO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\
+ reveal_log FO.h{2} UGO.pvc{2} UGO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}].
+proof.
+proc; inline{1} R(FO).setup.
+seq 5 12 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,FO.h,glob STMS.STMSO} /\ p{1}=(UGO.pms,UGO.hk,UGO.pvc){2} /\
+ setup_ok FO.h{2} UGO.pvc{2} /\ UGO.sk{2}=empty /\ UGO.vk{2}=empty /\ UGO.hon{2}=fset0 /\ UGO.cor{2}=fset0 /\ UGO.rvld{2}=empty /\ UGO.ws{2}=[] /\ UGO.nn{2}=0 /\ UGO.ww{2}=0).
++ wp; call (: ={FO.h}); first by sim.
+  call (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h} /\ setup_ok FO.h{2} res{2}).
+  - conseq (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h}) _ setup_valid => //; by sim.
+  call (: ={FO.h}); first by sim. by inline FO.init; auto.
+seq 2 2 : (={w,r,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,FO.h,PS.Traced.tr,glob STMS.STMSO,SlotContext.trap} /\ STMS.STMSO.pp{2}.`1=(UGO.pms,UGO.hk,UGO.pvc){2} /\ setup_ok FO.h{2} UGO.pvc{2} /\
+ STMS.STMSO.ws{2}=w{2} /\ STMS.STMSO.nn{2}=size w{2} /\ STMS.STMSO.ww{2}=wtotal w{2} /\
+ STMS.STMSO.sk{2}=empty /\ STMS.STMSO.vk{2}=empty /\ STMS.STMSO.hon{2}=fset0 /\ STMS.STMSO.cor{2}=fset0 /\ STMS.STMSO.sgnd{2}=empty /\ UGO.sk{2}=empty /\ UGO.vk{2}=empty /\ UGO.hon{2}=fset0 /\ UGO.cor{2}=fset0 /\ UGO.rvld{2}=empty /\ UGO.ws{2}=[] /\ UGO.nn{2}=0 /\ UGO.ww{2}=0 /\ (w{2}=[] \/ (0<wtotal w{2} /\ all (fun x => 0<=x) w{2}))).
++ inline St.prepare Sr.prepare SO.setw; wp.
+  call (: ={FO.h,PS.Traced.tr}); first by sim.
+  wp; call (: ={FO.h,PS.Traced.tr}); first by sim.
+  by inline Log.init; auto => />; rewrite /wtotal /#.
+exlim FO.h{1} => h0.
+seq 1 1 : (={r,glob V,glob J,glob MSc,glob H,glob P,glob X,PS.Traced.tr,SlotContext.trap} /\ ={FO.h,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.cor,STMS.STMSO.vk,STMS.STMSO.sgnd} /\ STMS.STMSO.pp{2}.`1=(UGO.pms,UGO.hk,UGO.pvc){2} /\ setup_ok FO.h{2} UGO.pvc{2} /\ UGO.ws{2}=STMS.STMSO.ws{2} /\ UGO.nn{2}=STMS.STMSO.nn{2} /\ UGO.ww{2}=STMS.STMSO.ww{2} /\ UGO.vk{2}=STMS.STMSO.vk{2} /\ UGO.cor{2}=STMS.STMSO.cor{2} /\
+ signing_log FO.h{2} UGO.pvc{2} UGO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2} /\
+ reveal_log FO.h{2} UGO.pvc{2} UGO.ws{2} STMS.STMSO.sgnd{2} UGO.rvld{2}).
++ if; first by auto => />.
+  - sp; call (reveal_candidate V J MSc H P sign_trace _ gen_trace X A h0).
+    * move=> hh pp y; by conseq (commitment hh pp y).
+    auto => />; rewrite /aligned_handles; smt(signing_log_empty reveal_log_empty emptyE in_fset0).
+  by auto => />; rewrite /wtotal; smt(signing_log_empty reveal_log_empty).
+call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,FO.h,PS.Traced.tr,STMS.STMSO.pp,SlotContext.trap} ==> ={res,FO.h});
+ first by sim.
+by auto => /> /#.
+qed.
+
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : phoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+
+local lemma trial_sound : hoare [Trial.main : true ==> certified_relation FO.h STMS.STMSO.pp.`1 res.`2].
+proof.
+apply (certified_trial V J MSc H P X A).
+move=> h p x z; apply (relation_value V J MSc H verify_value _ _ _ _ _ _ h p x z).
++ move=> hh pp ss; by conseq (proj_value hh pp ss).
++ move=> hh kk l; by conseq (hash_value hh kk l).
++ move=> hh pp kk mm ss; by conseq (ver_value hh pp kk mm ss).
++ move=> hh pp ks; by conseq (akey_value hh pp ks).
++ move=> hh pp l; by conseq (asig_value hh pp l).
+move=> hh pp kk mm uu; by conseq (aver_value hh pp kk mm uu).
+qed.
+local module TicketScore = {
+ proc main() : bool = {
+   var e,u,ks,sl; e <@ SrGame.main();
+   (u,ks,sl) <- slot_submission e;
+   return e<>None /\ setup_ok FO.h UGO.pvc /\ lottery_accept FO.h UGO.pms UGO.hk UGO.pvc UGO.ws UGO.ww UGO.nn UGO.cor UGO.vk UGO.rvld u ks sl;
+ }
+}.
+local lemma counted_score &m :
+ Pr[Trial.main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2] <= Pr[TicketScore.main() @ &m : res].
+proof.
+have base := staged_extraction V J MSc H P X A ms_setup_trace vc_setup_trace hash_gen_trace.
+have registry := trial_registry V J MSc H P X A setup_valid commitment.
+have r1 : equiv [Trial.main ~ StGame.main : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> res{1}.`2=res{2} /\ ={FO.h,glob STMS.STMSO} /\ registry_certificate FO.h{1} STMS.STMSO.pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.nn{1} res{1}.`2]
+ by conseq base registry _ => /> /#.
+have r2 : equiv [Trial.main ~ StGame.main : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> res{1}.`2=res{2} /\ ={FO.h,glob STMS.STMSO} /\ registry_certificate FO.h{1} STMS.STMSO.pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.nn{1} res{1}.`2 /\ admitted_quota STMS.STMSO.ws{1} STMS.STMSO.ww{1} STMS.STMSO.nn{1} STMS.STMSO.cor{1} STMS.STMSO.vk{1} STMS.STMSO.sgnd{1} res{1}.`2]
+ by conseq r1 trial_quota _ => /> /#.
+have transfer : Pr[Trial.main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2] <=
+ Pr[StGame.main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res /\ registry_certificate FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.nn res /\ admitted_quota STMS.STMSO.ws STMS.STMSO.ww STMS.STMSO.nn STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.sgnd res /\ certified_relation FO.h STMS.STMSO.pp.`1 res].
++ byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; by conseq r2 trial_sound _ => /> /#.
+apply (ler_trans _ _ _ transfer).
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc*; inline{2} TicketScore.main.
+wp; call stages_reveal; skip => &1 &2 hp; split => //.
+move=> _ e1 e2 h1 cor1 n1 pp1 sg1 vk1 ws1 ww1 h2 cor2 k n2 pm pv rv vk2 ws2 ww2 cor3 n3 pp3 sg3 vk3 ws3 ww3.
+move=> -[#] er eh ep ew en et ec ek es par setup w n t v c up down /= [#] counted reg quota rel.
+have win := winning_ticket h1 pp1.`1 ws1 ww1 n1 vk1 cor1 sg1 rv e1 (positive_position h1) counted reg rel quota.
+smt().
+qed.
+
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+local lemma empty_recovery : phoare [Sr.recover : arg=None ==> res=None]=1%r.
+proof.
+proc; seq 3 : (r=None /\ e=None); try by hoare; try by auto.
++ wp; call verify_ll; by auto.
+if; last by auto.
+seq 1 : (#pre); try by hoare; try by auto.
++ call extract_ll; by auto.
+if; last by auto.
+wp; call relation_ll; by auto => />.
++ by hoare; call (_ : true ==> true); [hoare | auto].
++ by auto.
++ by hoare; wp; call (_ : true ==> true); [hoare | auto].
+by auto.
+qed.
+local module Plain = PlainOracleUnGrind(V,J,MSc,H,D).
+local lemma score_plain &m : Pr[TicketScore.main() @ &m : res]<=Pr[Plain.main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,PS.Traced.tr,SlotContext.trap,glob UGO} ==> res{1} => res{2}) => //; proc.
+inline{1} SrGame.main.
+seq 14 14 : (={w,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,PS.Traced.tr,SlotContext.trap,glob UGO,FO.h} /\ r{1}=None /\ !b{2} /\ setup_ok FO.h{2} UGO.pvc{2}).
++ wp; call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,PS.Traced.tr,SlotContext.trap,FO.h} ==>
+   ={res,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,PS.Traced.tr,SlotContext.trap,FO.h}); first by sim.
+  wp; call (: ={FO.h}); first by sim.
+  call (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h} /\ setup_ok FO.h{2} res{2}).
+  - conseq (_ : ={glob V,FO.h} ==> ={res,glob V,FO.h}) _ setup_valid => //; by sim.
+  call (: ={FO.h}); first by sim. by inline FO.init; auto.
+if; first by auto => />.
++ inline{2} D(FO,U).forge.
+  seq 5 5 : (e0{1}=e{2} /\ ={glob UGO,FO.h} /\ setup_ok FO.h{2} UGO.pvc{2}).
+  - call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,STMS.STMSO.pp,PS.Traced.tr,SlotContext.trap,FO.h} ==> ={res,FO.h}); first by sim.
+    call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,glob UGO,PS.Traced.tr,FO.h} ==>
+     ={res,glob V,glob J,glob MSc,glob H,glob P,STMS.STMSO.pp,glob UGO,PS.Traced.tr,FO.h}); first by sim.
+    by auto => />.
+  sp; exlim FO.h{2},UGO.pms{2},UGO.hk{2},UGO.pvc{2},UGO.ws{2},UGO.ww{2},UGO.nn{2},UGO.cor{2},UGO.vk{2},UGO.rvld{2},u{2},ks{2},sl{2}
+   => h0 pm k pv ws ww nn cor vkm rv u0 ks0 sl0.
+  have [hs|hs] : setup_ok h0 pv \/ !setup_ok h0 pv by smt().
+  - call{2} (lottery_finish_imp V J MSc H proj_value hash_value ver_value commitment h0 (pm,k,pv) ws ww nn cor vkm rv u0 ks0 sl0 hs).
+    by auto => /> /#.
+  by exfalso => &1 &2 /> /#.
+wp; call{1} empty_recovery; by auto => /> /#.
+qed.
+
+local lemma reveal_paper_target &m :
+ Pr[Plain.main() @ &m : res] =
+ Pr[PaperOracleUnGrind(V,J,MSc,H,GuardUG(D)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} ==> ={res}) => //; proc.
+seq 14 15 : (={w,b,glob MSc,glob H,glob P,glob X,glob A,glob FO,glob UGO,
+ glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=size w{1}).
++ inline GuardUG(D,AbortRO,PaperUGO(MSc)).setw.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2}
+     ==> ={res,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,
+     glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO}) / (!Abort.failed{2}) : (={w,ok,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap});
+      try by proc; inline AbortRO.get FO.get; auto => /> /#; try by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => /> /#.
+if => //.
+seq 4 4 : (ks{1}=vks{2} /\ ={u,sl,b,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
++ call (_ : ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,
+               SlotContext.trap,glob UGO} /\ !Abort.failed{2} /\
+    Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+    Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}
+    ==> ={res,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO})
+      (UGO(MSc,FO).gen ~ GuardUGO(PaperUGO(MSc)).gen : ={glob UGO,glob MSc,glob FO})
+      (UGO(MSc,FO).corrupt ~ GuardUGO(PaperUGO(MSc)).corrupt : ={glob UGO,glob MSc,glob FO})
+      (UGO(MSc,FO).reveal ~ GuardUGO(PaperUGO(MSc)).reveal : ={glob UGO,glob MSc,glob FO})
+      / (!Abort.failed{2} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+      Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}) :
+      (={e,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap,glob UGO}).
+    * conseq (guarded_reveal MSc) => /> /#.
+    * conseq (guarded_corrupt MSc) => /> /#.
+    * conseq (guarded_gen MSc) => /> /#.
+    * proc*; inline AbortRO.get FO.get; by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+by sim.
+qed.
+
+lemma real_lottery_ungrindability &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2] <=
+ Pr[PaperOracleUnGrind(V,J,MSc,H,GuardUG(ExtractedSlots(V,J,MSc,H,P,X,A))).main() @ &m : res].
+proof. have := counted_score &m; have := score_plain &m; rewrite (reveal_paper_target &m); smt(). qed.
+end section LotteryGame.
+
+section PaperUnforgeability.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+
+
+
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom proj_value h p s : phoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+
+declare axiom hash_gen_trace : equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+ ={glob H,FO.h,PS.Traced.tr} ==> ={res,glob H,FO.h,PS.Traced.tr}].
+
+lemma paper_oracle_vc_modular_iii &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ 2%r * Pr[PaperBatch(MSc,ExtractedBatch(V,J,MSc,H,P,X,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(ExtractedAggregate(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperOracleUnGrind(V,J,MSc,H,GuardUG(ExtractedSlots(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res].
+proof.
+have prj : forall h p s, hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]
+ by move=> h p s; conseq (proj_value h p s).
+have hv : forall h k l, hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]
+ by move=> h k l; conseq (hash_value h k l).
+have check : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]
+ by move=> h p c i y o; conseq (check_open h p c i y o).
+have hu := paper_uf_counted_signatures V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace ms_setup_trace ver_value akey_value asig_value aver_value prj hv sign_trace gen_trace &m.
+have hl := real_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace setup_trace hash_gen_trace sign_trace gen_trace setup_valid commitment ver_value akey_value asig_value aver_value check proj_value hash_value positive_position verify_ll extract_ll relation_ll &m.
+rewrite /counted_candidate in hl; smt().
+qed.
+end section PaperUnforgeability.

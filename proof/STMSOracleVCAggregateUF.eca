@@ -435,8 +435,8 @@ by exists (glob A){1} (glob H){1} (glob J){1} (glob MSc){1} (glob P){1} (glob V)
  FO.h{1} STMS.STMSO.cor{1} STMS.STMSO.hon{1} STMS.STMSO.nn{1} STMS.STMSO.pp{1}
  STMS.STMSO.sgnd{1} STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.ws{1} STMS.STMSO.ww{1} arg{1}.
 qed.
-local lemma trial_registry :
- hoare [Trial.main : true ==> registry_certificate FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.nn res.`2].
+lemma trial_registry :
+ hoare [ExtractTrial(V,J,MSc,H,P,X,A).main : true ==> registry_certificate FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.nn res.`2].
 proof.
 proc; seq 4 : (setup_ok FO.h p.`3).
 + inline R(Log).setup; wp; call (_ : true ==> true); first by hoare.
