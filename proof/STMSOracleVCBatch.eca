@@ -182,9 +182,9 @@ qed.
 op certified_relation h (p:rpp) (e:recovered) =
  e<>None => relation_at h p ((oget e).`1.`2,(oget e).`1.`3) (oget e).`2.
 
-local lemma certified_trial :
- (forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
- hoare [Trial.main : true ==> certified_relation FO.h STMS.STMSO.pp.`1 res.`2].
+lemma certified_trial :
+ (forall h p x z, hoare [OracleRS(V,J,MSc,H,FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
+ hoare [ExtractTrial(V,J,MSc,H,P,X,A).main : true ==> certified_relation FO.h STMS.STMSO.pp.`1 res.`2].
 proof.
 move=> eval_rel; proc; seq 4 : true; first by hoare.
 exlim FO.h,p,q => h0 rp qp.

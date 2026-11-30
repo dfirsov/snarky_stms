@@ -354,3 +354,340 @@ if; first by auto => />.
 by auto => />.
 qed.
 end section Forward.
+
+op registry_certificate h pv ws nn (e:recovered) =
+ e<>None => size (oget e).`1.`1=nn /\ keyval h pv (oget e).`1.`1 ws=Some (oget e).`1.`2.
+
+lemma aggregate_evidence h (pp:rpp*ps_pp) ws nn vkm hon cor sg pm mvk mh mc ms (e:recovered) :
+ (forall pv cc i y o, verifies h pv cc i y o => 1<=i) =>
+ aligned_handles pp vkm hon cor pm mvk mh mc =>
+ signing_log h pp.`1.`3 ws sg ms => registry_certificate h pp.`1.`3 ws nn e =>
+ certified_relation h pp.`1 e => consistent_registry h pp.`1.`3 ws sg e =>
+ !counted_shares cor vkm nn sg e =>
+ aggregate_accept h pm mvk mh ms (aggregate_submission h pm (oget e).`1 (oget e).`2).
+proof.
+case: e => [|[c z]]; first by rewrite /consistent_registry.
+rewrite /aligned_handles /registry_certificate /certified_relation /consistent_registry /=.
+move=> pos [#] -> -> -> _ dom lg [hs hk] hr [#] hco hreg hn.
+by apply (uncounted_aggregate h pp.`1 c z ws sg nn vkm hon cor ms).
+qed.
+
+section AggregateGame.
+
+
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module B = ForgePrefix(S,A).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Log = PS.Traced(FO).
+
+
+local module MO = MS.MSO(MSc,FO).
+local module F = HandleTrial(V,J,MSc,H,P,X,A,FO,MO).
+local module D = ExtractedAggregate(V,J,MSc,H,P,X,A).
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+local lemma traced_setup : hoare [V(Log).setup : true ==> setup_ok FO.h res].
+proof.
+have eqv : equiv [V(Log).setup ~ V(FO).setup : ={glob V,FO.h} ==> ={res,FO.h}]
+ by proc (={FO.h}) => //; proc; inline *; auto.
+conseq eqv setup_valid => //.
+by move=> &1 _; exists (glob V){1} FO.h{1}.
+qed.
+local lemma accepted_registry h (par:rpp) qp :
+ setup_ok h par.`3 =>
+ hoare [B(FO).run : arg=(par,qp) /\ FO.h=h ==>
+ STMS.STMSO.pp=(par,qp) /\ (res<>None =>
+ size (oget res).`1=STMS.STMSO.nn /\ keyval h par.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2)].
+proof.
+move=> hs; proc; seq 12 : (r=None /\ STMS.STMSO.pp=(par,qp) /\ FO.h=h).
++ inline STMS.STMSO(S,FO).setw; wp; call (: true); first by hoare.
+  by auto => />.
+if; last by auto.
+seq 1 : (#pre); first by call (_ : true ==> true); [hoare | auto].
+sp; if; last by auto.
+inline S(FO).acheck; exlim ks,a,STMS.STMSO.ws => ks0 a0 ws0.
+wp; call (make_value_h V h par.`3 ks0 ws0 (commitment h)).
+by auto => /> /#.
+qed.
+local lemma logged_registry h (par:rpp) qp :
+ setup_ok h par.`3 =>
+ hoare [B(Log).run : arg=(par,qp) /\ FO.h=h ==>
+ STMS.STMSO.pp=(par,qp) /\ (res<>None =>
+ size (oget res).`1=STMS.STMSO.nn /\ keyval h par.`3 (oget res).`1 STMS.STMSO.ws=Some (oget res).`2)].
+proof.
+move=> hs.
+have eqv : equiv [B(Log).run ~ B(FO).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,FO.h,glob STMS.STMSO} ==> ={res,glob STMS.STMSO}]
+ by proc; sim (: ={FO.h}); proc; inline *; auto.
+conseq eqv (accepted_registry h par qp hs) => //.
+move=> &1 [hp hh].
+by exists (glob A){1} (glob H){1} (glob J){1} (glob MSc){1} (glob P){1} (glob V){1}
+ FO.h{1} STMS.STMSO.cor{1} STMS.STMSO.hon{1} STMS.STMSO.nn{1} STMS.STMSO.pp{1}
+ STMS.STMSO.sgnd{1} STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.ws{1} STMS.STMSO.ww{1} arg{1}.
+qed.
+local lemma trial_registry :
+ hoare [Trial.main : true ==> registry_certificate FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.nn res.`2].
+proof.
+proc; seq 4 : (setup_ok FO.h p.`3).
++ inline R(Log).setup; wp; call (_ : true ==> true); first by hoare.
+  wp; call (_ : true ==> true); first by hoare.
+  call traced_setup; by hoare.
+exlim FO.h,p,q => h0 par qp.
+seq 1 : (FO.h=h0 /\ STMS.STMSO.pp=(par,qp) /\
+ (r<>None => size (oget r).`1=STMS.STMSO.nn /\ keyval h0 par.`3 (oget r).`1 STMS.STMSO.ws=Some (oget r).`2)).
++ have [hs|hs] : setup_ok h0 par.`3 \/ !setup_ok h0 par.`3 by smt().
+  - call (logged_registry h0 par qp hs); by auto => />.
+  by exfalso => &hr /> /#.
+sp; seq 2 : (#pre /\ evidence=None); first by wp; call (_ : true ==> true); [hoare | auto].
+if; last by auto => />; rewrite /registry_certificate.
+seq 1 : (#pre); first by call (_ : true ==> true); [hoare | auto].
+if; last by auto => />; rewrite /registry_certificate.
+wp; call (_ : true ==> true); first by hoare.
+by auto => />; rewrite /registry_certificate /#.
+qed.
+
+local module Challenge = {
+ proc main() : bool * recovered = {
+   var r; FO.init(); MO.init(); SuppliedMS.p <- MS.MSO.pp; r <@ F.main(); return r;
+ }
+}.
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+
+local lemma trial_challenger : equiv [Trial.main ~ Challenge.main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.ws,STMS.STMSO.nn} /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}].
+proof.
+proc; inline{1} R(Log).setup; inline{2} MO.init F.main.
+swap{2} 10 -2.
+seq 6 13 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,FO.h,PS.Traced.tr,p} /\
+ setup_ok FO.h{1} p{1}.`3 /\ MS.MSO.pp{2}=p{1}.`1 /\ MS.MSO.sk{2}=empty /\ MS.MSO.vk{2}=empty /\
+ MS.MSO.hon{2}=fset0 /\ MS.MSO.cor{2}=fset0 /\ MS.MSO.sgnd{2}=empty).
++ wp; call (: ={FO.h,PS.Traced.tr}); first by sim.
+  call (_ : ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr} /\ setup_ok FO.h{1} res{1}).
+  - conseq (_ : ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}) traced_setup _ => //; by sim.
+  wp; call ms_setup_trace; by inline FO.init Log.init; auto.
+seq 1 1 : (#pre /\ ={q,td0}); first by wp; call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+exlim FO.h{1},p{1},q{1} => h0 par qp.
+seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,PS.Traced.tr,p,q,td0,FO.h,STMS.STMSO.pp,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.ws,STMS.STMSO.nn} /\
+ r{1}=r0{2} /\ aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}).
++ call (forwarding_prefix V J MSc H P sign_trace _ gen_trace A h0 (par,qp)).
+  - move=> hh pp y; by conseq (commitment hh pp y).
+  by auto => /> /#.
+wp; sim / (aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}) :
+ (={acc,evidence,FO.h,STMS.STMSO.pp,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.ws,STMS.STMSO.nn} /\ r{1}=r0{2}); smt().
+qed.
+
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+
+local module UncountedTrial = {
+ proc main() : bool = {
+   var r,c,z; r <@ Challenge.main();
+   (c,z) <- oget r.`2;
+   return aggregate_accept FO.h MS.MSO.pp MS.MSO.vk MS.MSO.hon MS.MSO.sgnd
+    (aggregate_submission FO.h MS.MSO.pp c z);
+ }
+}.
+local lemma trial_sound : hoare [Trial.main : true ==> certified_relation FO.h STMS.STMSO.pp.`1 res.`2].
+proof.
+have ev : forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z].
++ move=> h p x z; apply (relation_value V J MSc H verify_value proj_value hash_value _ _ _ _ h p x z).
+  - move=> hh pp kk mm ss; by conseq (ver_value hh pp kk mm ss).
+  - move=> hh pp ks; by conseq (akey_value hh pp ks).
+  - move=> hh pp l; by conseq (asig_value hh pp l).
+  - move=> hh pp kk mm uu; by conseq (aver_value hh pp kk mm uu).
+exact: (certified_trial V J MSc H P X A ev).
+qed.
+local lemma uncounted_score &m :
+ Pr[Trial.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\
+ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] <=
+ Pr[UncountedTrial.main() @ &m : res].
+proof.
+have reg : equiv [Trial.main ~ Challenge.main : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.ws,STMS.STMSO.nn} /\ (aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}) /\ registry_certificate FO.h{1} STMS.STMSO.pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.nn{1} res{1}.`2]
+ by conseq trial_challenger trial_registry _ => /> /#.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc*; inline{2} UncountedTrial.main.
+wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,STMS.STMSO.ws,STMS.STMSO.nn} /\ (aligned_handles STMS.STMSO.pp{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} STMS.STMSO.cor{2}
+ MS.MSO.pp{2} MS.MSO.vk{2} MS.MSO.hon{2} MS.MSO.cor{2} /\
+ signing_log FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} MS.MSO.sgnd{2}) /\ registry_certificate FO.h{1} STMS.STMSO.pp{1}.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.nn{1} res{1}.`2 /\ certified_relation FO.h{1} STMS.STMSO.pp{1}.`1 res{1}.`2).
++ by conseq reg trial_sound _ => /> /#.
+skip => &1 &2 hp; split => //.
+move=> _ r1 r2 h1 cor1 hon1 n1 pp1 sg1 vk1 ws1 h2 mc mh pm ms mvk cor2 hon2 n2 pp2 sg2 vk2 ws2.
+move=> -[#] er eh ep ek _ ec es ew en align log reg_ok cert /= [creg cnt].
+have win := aggregate_evidence h2 pp2 ws2 n2 vk2 hon2 cor2 sg2 pm mvk mh mc ms r2.`2 (positive_position h2) align log.
+by apply win; smt().
+qed.
+local lemma ms_score &m : Pr[UncountedTrial.main() @ &m : res]=Pr[MS.AggUF(MSc,FO,D).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,PS.Traced.tr} ==> ={res}) => //; proc.
+inline{1} Challenge.main; inline{2} D(FO,MO).run.
+seq 6 7 : (={c,z,FO.h,glob MS.MSO} /\ pm{2}=MS.MSO.pp{2} /\ !b{2}).
++ wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,glob MS.MSO,FO.h,PS.Traced.tr,SuppliedMS.p} ==> ={res,FO.h,glob MS.MSO}); first by sim.
+  wp; inline MO.init; wp; call (: ={FO.h}); first by sim.
+  by inline FO.init; auto.
+exlim FO.h{2},pm{2},c{2},z{2} => h0 pm0 cand es.
+seq 0 2 : (={FO.h,glob MS.MSO} /\ FO.h{2}=h0 /\ MS.MSO.pp{2}=pm0 /\ c{1}=cand /\ z{1}=es /\ !b{2} /\ (m,vks,t){2}=aggregate_submission h0 pm0 cand es).
++ wp; call{2} (asig_value h0 pm0 (top_list es)); by auto => />; rewrite /aggregate_submission /#.
+if{2}; last by auto => />; rewrite /aggregate_accept; smt().
+exlim m{2},vks{2},t{2} => x ks tau.
+seq 0 1 : (#pre /\ avk{2}=akey_f h0 pm0 ks).
++ call{2} (akey_value h0 pm0 ks); by auto => /> /#.
+if{2}; last by auto => />; rewrite /aggregate_accept; smt().
+call{2} (aver_value h0 pm0 (oget (akey_f h0 pm0 ks)) x tau).
+by auto => />; rewrite /aggregate_accept; smt().
+qed.
+
+local lemma handle_aggregate_target &m :
+ Pr[MS.AggUF(MSc,FO,D).main() @ &m : res] =
+ Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(D)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} ==> ={res}) => //; proc.
+seq 4 5 : ((m,vks,t){1}=r{2} /\ ={b,glob MSc,glob FO} /\ !b{1} /\
+ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2}).
++ inline MP.GuardAggUF(D,MP.PaperRO(FO),MP.PaperO(MSc,FO)).run MP.Handles.init.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} ==>
+    ={res,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}).
+  - proc; sim (FO.get ~ MP.PaperRO(FO).get : ={glob FO})
+      (MS.MSO(MSc,FO).gen ~ MP.Guard(MP.PaperO(MSc,FO)).gen : ={glob FO,glob MSc})
+      (MS.MSO(MSc,FO).corrupt ~ MP.Guard(MP.PaperO(MSc,FO)).corrupt : ={glob FO,glob MSc})
+      (MS.MSO(MSc,FO).sign ~ MP.Guard(MP.PaperO(MSc,FO)).sign : ={glob FO,glob MSc})
+      / ((glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}) : (={tau,c,z,glob MSc,glob FO}).
+    * conseq (modular_guard_sign MSc) => /> /#.
+    * conseq (modular_guard_corrupt MSc) => /> /#.
+    * conseq (modular_guard_gen MSc) => /> /#.
+    * proc*; inline MP.PaperRO(FO).get FO.get; by auto => /> /#.
+  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (: ={glob FO}); first by sim.
+  inline FO.init; by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+inline MP.AggUFFinish(MSc,FO).run; sp; if; first by auto => />; rewrite /MP.MS.signed_on /MS.signed_on; smt().
++ seq 1 1 : (={avk,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2}
+    /\ m{1}=m{2} /\ t{1}=t{2} /\ !b{1} /\ !b0{2}).
+  - call (: ={glob FO}); first by sim. by auto => /> /#.
+  sp; if => //; last by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim. by auto => /> /#.
+by auto => /> /#.
+qed.
+
+lemma real_aggregate_unforgeability &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\
+ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] <=
+ Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(ExtractedAggregate(V,J,MSc,H,P,X,A))).main() @ &m : res].
+proof. have := uncounted_score &m; by rewrite (ms_score &m) (handle_aggregate_target &m). qed.
+end section AggregateGame.
+
+section PaperAggregate.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+
+local module T = ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).
+
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+
+lemma paper_uf_counted_signatures &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ 2%r * Pr[PaperBatch(MSc,ExtractedBatch(V,J,MSc,H,P,X,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(ExtractedAggregate(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m :
+    (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\
+     ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2) /\
+    counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2].
+proof.
+have hu := paper_uf_individual_signatures V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace ms_setup_trace ver_value akey_value asig_value aver_value proj_value hash_value &m.
+have hcheck : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]
+ by move=> h p c i y o; conseq (check_open h p c i y o).
+have hm := real_aggregate_unforgeability V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment ms_setup_trace sign_trace gen_trace ver_value akey_value asig_value aver_value hcheck proj_value hash_value positive_position &m.
+have hs : Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2] =
+ Pr[T.main() @ &m : (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2) /\ counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] +
+ Pr[T.main() @ &m : (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2) /\ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2]
+ by rewrite Pr[mu_split counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2].
+have hn : Pr[T.main() @ &m : (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2) /\ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] <=
+ Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] by rewrite Pr[mu_sub] /#.
+smt().
+qed.
+end section PaperAggregate.
