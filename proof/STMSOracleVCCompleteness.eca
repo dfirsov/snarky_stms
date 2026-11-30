@@ -1,0 +1,249 @@
+(* Isolate the PS completeness term for the oracle-aware modular construction. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCCorrectness.
+clone include STMSOracleVCCorrectness.
+
+module SelectionPrefix (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:PS.Oracle) = {
+ proc run(p0:rpp,q:ps_pp) : ((avk*msg)*share list) option = {
+   var w,ok,ks,a,m,f,sigma,z,r;
+   STMS.STMSO.ws <- []; STMS.STMSO.nn <- 0; STMS.STMSO.ww <- 0; STMS.STMSO.sk <- empty; STMS.STMSO.vk <- empty;
+   STMS.STMSO.hon <- fset0; STMS.STMSO.cor <- fset0; STMS.STMSO.sgnd <- empty; STMS.STMSO.pp <- (p0,q);
+   r <- None;
+   w <@ A(O,STMS.STMSO(OracleSTMS(V,J,MSc,H,P),O)).setw(STMS.STMSO.pp);
+   ok <@ STMS.STMSO(OracleSTMS(V,J,MSc,H,P),O).setw(w);
+   if (ok) {
+     (ks,a,m,f,sigma) <@ A(O,STMS.STMSO(OracleSTMS(V,J,MSc,H,P),O)).find();
+     z <@ WitnessSelection(V,J,MSc,H,P,O).prepare(ks,a,m,f,sigma);
+     if (z<>None) { r <- Some ((a,m),oget z); }
+   }
+   return r;
+ }
+ proc find(p0:rpp,q:ps_pp) : (avk*msg)*share list = {
+   var r; r <@ run(p0,q); return odflt ((witness,witness),[]) r;
+ }
+}.
+module SelectionTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc main() : bool*bool = {
+   var p,q,r,x,z,b,invalid,pi,ok;
+   FO.init();
+   p <@ OracleRS(V,J,MSc,H,FO).setup();
+   q <@ P(OracleRS(V,J,MSc,H,FO),FO).setup(p);
+   r <@ SelectionPrefix(V,J,MSc,H,P,A,FO).run(p,q);
+   b <- false; invalid <- false;
+   if (r<>None) {
+     (x,z) <- oget r;
+     invalid <- !relation_at FO.h p x z \/ x.`1.`3<>STMS.STMSO.ww;
+     b <- true;
+     if (size z=t) {
+       pi <@ P(OracleRS(V,J,MSc,H,FO),FO).prove(q,x,z);
+       ok <@ OracleSTMS(V,J,MSc,H,P,FO).aver((p,q),x.`1,x.`2,pi,STMS.STMSO.ww);
+       b <- !ok;
+     }
+   }
+   return (b,invalid);
+ }
+}.
+section Completeness.
+declare module V <: OracleVC {-FO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module B = SelectionPrefix(V,J,MSc,H,P,A).
+local module G = SelectionTrial(V,J,MSc,H,P,A).
+
+lemma selection_trial_score &m :
+ Pr[STMS.AggCorr(OracleSTMS(V,J,MSc,H,P),FO,A).main() @ &m : res] =
+ Pr[SelectionTrial(V,J,MSc,H,P,A).main() @ &m : res.`1].
+proof.
+have -> : Pr[STMS.AggCorr(S,FO,A).main() @ &m : res]=Pr[Experiment(S,A).main() @ &m : res]
+ by byequiv (experiment_eq S A).
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A} ==> res{1}=res{2}.`1) => //; proc.
+inline{1} STMS.STMSO(S,FO).init S(FO).setup Components(V,J,MSc,H,P,FO).complete.
+inline{2} R(FO).setup B(FO).run.
+swap{1} [11..16] -8.
+swap{2} 2 1.
+seq 19 20 : (={glob STMS.STMSO,glob FO,glob V,glob J,glob MSc,glob H,glob P,glob A} /\ ok{1}=ok0{2} /\ STMS.STMSO.pp{2}=(p{2},q{2}) /\ !b{1} /\ r0{2}=None).
++ inline STMS.STMSO(S,FO).setw; wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => />.
+if; first by auto => /> /#.
+rewrite equiv[{1} 2 (finish_selection V J MSc H P)].
++ call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}); try by sim.
+  by auto => /> /#.
+inline{1} WitnessSelection(V,J,MSc,H,P,FO).finish.
+seq 3 2 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,a} /\ m0{1}=m{2} /\ STMS.STMSO.pp{2}=(p{2},q{2}) /\ r0{1}=z0{2} /\ r0{2}=None).
++ call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}); try by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO}); try by sim.
+  by auto => /> /#.
+sp; if; first by auto => /> /#.
+sp; if; first by auto => />; smt().
++ wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO}); try by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  by auto => /> /#.
++ by auto => /> /#.
++ by auto => /> /#.
+sp; rcondf{2} 1; by auto => /> /#.
+qed.
+
+(* Public evaluation is deterministic and preserves the component states.
+   Each premise below is for a primitive operation, at its own module state. *)
+declare axiom vc_read g : phoare [V(FO).verify : (glob V)=g ==> (glob V)=g]=1%r.
+declare axiom projection_read g : phoare [J(FO).proj : (glob J)=g ==> (glob J)=g]=1%r.
+declare axiom hash_read g : phoare [H(FO).eval : (glob H)=g ==> (glob H)=g]=1%r.
+declare axiom akey_read g : phoare [MSc(FO).akey : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom asig_read g : phoare [MSc(FO).asig : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom aver_read g : phoare [MSc(FO).aver : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+
+local lemma vc_ll : islossless V(FO).verify.
+proof. by proc*; exlim (glob V) => g; call (vc_read g); auto. qed.
+local lemma vc_frame g : hoare [V(FO).verify : (glob V)=g ==> (glob V)=g].
+proof. by conseq (vc_read g). qed.
+local lemma projection_ll : islossless J(FO).proj.
+proof. by proc*; exlim (glob J) => g; call (projection_read g); auto. qed.
+local lemma projection_frame g : hoare [J(FO).proj : (glob J)=g ==> (glob J)=g].
+proof. by conseq (projection_read g). qed.
+local lemma hash_ll : islossless H(FO).eval.
+proof. by proc*; exlim (glob H) => g; call (hash_read g); auto. qed.
+local lemma hash_frame g : hoare [H(FO).eval : (glob H)=g ==> (glob H)=g].
+proof. by conseq (hash_read g). qed.
+local lemma akey_ll : islossless MSc(FO).akey.
+proof. by proc*; exlim (glob MSc) => g; call (akey_read g); auto. qed.
+local lemma akey_frame g : hoare [MSc(FO).akey : (glob MSc)=g ==> (glob MSc)=g].
+proof. by conseq (akey_read g). qed.
+local lemma asig_ll : islossless MSc(FO).asig.
+proof. by proc*; exlim (glob MSc) => g; call (asig_read g); auto. qed.
+local lemma asig_frame g : hoare [MSc(FO).asig : (glob MSc)=g ==> (glob MSc)=g].
+proof. by conseq (asig_read g). qed.
+local lemma aver_ll : islossless MSc(FO).aver.
+proof. by proc*; exlim (glob MSc) => g; call (aver_read g); auto. qed.
+local lemma aver_frame g : hoare [MSc(FO).aver : (glob MSc)=g ==> (glob MSc)=g].
+proof. by conseq (aver_read g). qed.
+
+local lemma eligible_ll : islossless R(FO).eligible.
+proof.
+proc; seq 3 : true => //; first by sp; if; [call vc_ll | ]; auto.
+if; last by auto.
+seq 1 : true => //; first by call projection_ll; auto.
+if; last by auto.
+sp; if; [wp; call hash_ll | ]; by auto.
+qed.
+local lemma eval_ll : islossless R(FO).eval.
+proof.
+proc; sp; if; last by auto.
+seq 2 : true => //; first by call asig_ll; call akey_ll; auto.
+if; last by auto.
+seq 3 : true => //.
++ while true (t-i).
+  - move=> k; wp; call eligible_ll; auto => />; smt().
+  wp; call aver_ll; auto => />; smt().
+if; last by auto.
+seq 2 : true => //; first by wp; call asig_ll; auto.
+if; [call aver_ll | ]; by auto.
+qed.
+local lemma eligible_frame gv gj gh :
+ hoare [R(FO).eligible : (glob V)=gv /\ (glob J)=gj /\ (glob H)=gh ==>
+  (glob V)=gv /\ (glob J)=gj /\ (glob H)=gh].
+proof.
+proc; seq 3 : (#pre); first by sp; if; [call (vc_frame gv) | ]; auto.
+if; last by auto.
+seq 1 : (#pre); first by call (projection_frame gj); auto.
+if; last by auto.
+sp; if; [wp; call (hash_frame gh) | ]; by auto.
+qed.
+local lemma eval_frame gv gj gm gh :
+ hoare [R(FO).eval : (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh ==>
+ (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh].
+proof.
+proc; sp; if; last by auto.
+seq 2 : ((glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh); first by call (asig_frame gm); call (akey_frame gm); auto.
+if; last by auto.
+seq 3 : ((glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh).
++ while ((glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh).
+  - wp; call (eligible_frame gv gj gh); auto => />; smt().
+  wp; call (aver_frame gm); auto => />; smt().
+if; last by auto.
+seq 2 : ((glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh); first by wp; call (asig_frame gm); auto.
+if; [call (aver_frame gm) | ]; by auto.
+qed.
+
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom ver_value h p k m s : hoare [MSc(FO).ver : arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s].
+
+declare axiom akey_value h p ks : hoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+declare axiom asig_value h p l : hoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l].
+declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
+
+
+local lemma eval_value h p x z gv gj gm gh :
+ phoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h /\ (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh ==>
+ res=relation_at h p x z /\ (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh]=1%r.
+proof.
+have frame : hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h /\ (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh ==>
+ res=relation_at h p x z /\ (glob V)=gv /\ (glob J)=gj /\ (glob MSc)=gm /\ (glob H)=gh].
++ conseq (eval_frame gv gj gm gh)
+ (relation_value V J MSc H verify_value proj_value hash_value ver_value akey_value asig_value aver_value h p x z) => />; smt().
+by conseq eval_ll frame.
+qed.
+
+declare axiom prove_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).prove.
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).verify.
+
+lemma selection_completeness &m :
+ Pr[SelectionTrial(V,J,MSc,H,P,A).main() @ &m : res.`1 /\ !res.`2] <=
+ Pr[PS.Complete(OracleRS(V,J,MSc,H),P,FO,SelectionPrefix(V,J,MSc,H,P,A)).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1}.`1 /\ !res{1}.`2 => res{2}) => //; proc.
+inline{2} B(FO).find.
+seq 4 7 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,r,p} /\ q{1}=pp{2} /\ !b{2}).
++ wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob A,glob STMS.STMSO}); try by sim.
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  by inline FO.init; auto.
+sp; exlim FO.h{2},p{2},x{2},z{2},(glob V){2},(glob J){2},(glob MSc){2},(glob H){2} => h0 p0 x0 z0 gv gj gm gh.
+seq 0 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,r,p} /\ q{1}=pp{2} /\
+ !b{1} /\ !invalid{1} /\ !b{2} /\ (x{2},z{2})=odflt ((witness,witness),[]) r{1} /\
+ ok{2}=relation_at FO.h{1} p{1} x{2} z{2}).
++ call{2} (eval_value h0 p0 x0 z0 gv gj gm gh); by auto => /> /#.
+if{1}.
++ sp; if{2}.
+  - rcondt{1} 1; first by auto => />; rewrite /relation_at; smt().
+    seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob FO,glob STMS.STMSO,pi,p,x,z} /\ q{1}=pp{2} /\
+      mdom x{1}.`1 x{1}.`2 /\ (invalid{1} <=> x{1}.`1.`3<>STMS.STMSO.ww{1})).
+    * call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+      by auto => />; rewrite /relation_at; smt().
+    inline{1} S(FO).aver; sp; if{1}.
+    * wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+      by auto => /> /#.
+    wp; call{2} verify_ll; by auto => /> /#.
+  if{1}; last by auto => /> /#.
+  have hl : islossless S(FO).aver by proc; sp; if; [call verify_ll | ]; auto.
+wp; call{1} hl; call{1} prove_ll; by auto => /> /#.
+rcondf{2} 1; first by auto => />; rewrite /relation_at; smt(ge1_t).
+by auto.
+qed.
+lemma correctness_ps_bound &m :
+ Pr[STMS.AggCorr(OracleSTMS(V,J,MSc,H,P),FO,A).main() @ &m : res] <=
+ Pr[SelectionTrial(V,J,MSc,H,P,A).main() @ &m : res.`2] +
+ Pr[PS.Complete(OracleRS(V,J,MSc,H),P,FO,SelectionPrefix(V,J,MSc,H,P,A)).main() @ &m : res].
+proof.
+rewrite selection_trial_score Pr[mu_split res.`2].
+have hp := selection_completeness &m.
+have hi : Pr[G.main() @ &m : res.`1 /\ res.`2] <= Pr[G.main() @ &m : res.`2] by rewrite Pr[mu_sub].
+smt().
+qed.
+end section Completeness.

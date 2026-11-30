@@ -166,6 +166,28 @@ module Experiment (S : STMS.Scheme) (A : STMS.Adv_AggCorr) = {
   }
 }.
 
+section FinishExperiment.
+declare module S <: STMS.Scheme {-FO,-STMS.STMSO}.
+lemma experiment_eq (B <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO}) :
+ equiv [STMS.AggCorr(S,FO,B).main ~ Experiment(S,B).main :
+  ={glob S,glob B} ==> ={res}].
+proof.
+proc.
+seq 5 5 : (={glob S,glob B,glob FO,glob STMS.STMSO,b,ok} /\ !b{1}).
++ wp; call (: ={glob STMS.STMSO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  call (_ : ={glob S,glob FO} ==> ={glob S,glob FO,glob STMS.STMSO}); first by sim.
+  by inline FO.init; auto.
+if => //.
+seq 1 1 : (={glob S,glob FO,glob STMS.STMSO} /\
+  (vks,a,m,p,sigma){1}=r{2} /\ !b{1}).
++ call (: ={glob S,glob FO,glob STMS.STMSO}); try by sim.
+  by auto => /> /#.
+inline Finish(S,FO).run; sp; sim; auto => /> /#.
+qed.
+
+end section FinishExperiment.
+
 section RealExperiment.
 declare module S <: STMS.Scheme {-FO,-STMS.STMSO,-Watch,-Budget,-CntO}.
 declare module A <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO,-Watch,-Budget,-CntO}.
@@ -289,24 +311,6 @@ call (_ : qgen<Watch.used,
 by auto => />; smt(ge1_qgen).
 qed.
 
-lemma experiment_eq (B <: STMS.Adv_AggCorr {-S,-FO,-STMS.STMSO}) :
- equiv [STMS.AggCorr(S,FO,B).main ~ Experiment(S,B).main :
-  ={glob S,glob B} ==> ={res}].
-proof.
-proc.
-seq 5 5 : (={glob S,glob B,glob FO,glob STMS.STMSO,b,ok} /\ !b{1}).
-+ wp; call (: ={glob STMS.STMSO}); first by sim.
-  call (: ={glob FO}); first by sim.
-  call (_ : ={glob S,glob FO} ==> ={glob S,glob FO,glob STMS.STMSO}); first by sim.
-  by inline FO.init; auto.
-if => //.
-seq 1 1 : (={glob S,glob FO,glob STMS.STMSO} /\
-  (vks,a,m,p,sigma){1}=r{2} /\ !b{1}).
-+ call (: ={glob S,glob FO,glob STMS.STMSO}); try by sim.
-  by auto => /> /#.
-inline Finish(S,FO).run; sp; sim; auto => /> /#.
-qed.
-
 lemma real_row_ll : islossless S(FO).sig => islossless STMS.STMSO(S,FO).sign_row.
 proof.
 move=> hs; proc; while true (n-j+1).
@@ -395,11 +399,11 @@ have -> : Pr[STMS.AggCorr(S,FO,A).main() @ &m : res]
  by byequiv observe_game.
 have -> : Pr[STMS.AggCorr(S,FO,Observe(A)).main() @ &m : res]
         = Pr[Experiment(S,Observe(A)).main() @ &m : res]
- by byequiv (experiment_eq (Observe(A))).
+ by byequiv (experiment_eq S (Observe(A))).
 rewrite -he.
 have hx : Pr[STMS.AggCorr(S,FO,Normalize(A)).main() @ &m : res]
  = Pr[Experiment(S,Normalize(A)).main() @ &m : res]
- by byequiv (experiment_eq (Normalize(A))).
+ by byequiv (experiment_eq S (Normalize(A))).
 smt().
 qed.
 
