@@ -1,7 +1,7 @@
 (* The composed STMS experiment on native elements with runtime group generation.
    The auxiliary oracle contains independent Schnorr and proof-system tables. *)
 require import AllCore List FSet FMap Distr DProd.
-require SchnorrGeneratedPerfect STMSMachineFinalize.
+require SchnorrGeneratedPerfect STMSAggregateTermination.
 clone SchnorrGeneratedPerfect as N with op qgen_pred = 1.
 
 type aux_in, aux_out, hin, lottery_key, lottery_input.
@@ -28,7 +28,7 @@ op native_part (f:aux_query->aux_reply) x = from_reply (f (SchnorrQuery x)).
 op canonical (f:aux_query->aux_reply) (p:N.pp) v m =
  honest (native_part f) p (N.log p.`1 v) m.
 
-clone STMSMachineFinalize as T with
+clone STMSAggregateTermination as T with
  type hin <- hin, type oin <- aux_query, type oout <- aux_reply,
  type ms_pp <- N.pp, type sk <- N.scalar, type vk <- N.elem, type ms_msg <- N.msg,
  type sig <- N.sig, type ms_apk <- N.elem list, type ms_asig <- N.sig list, type sproj <- N.sproj,

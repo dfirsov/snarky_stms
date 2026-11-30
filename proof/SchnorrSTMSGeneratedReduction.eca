@@ -1,0 +1,78 @@
+(* The concrete generated-group aggregate reduction runs the bounded paper
+   adversary with its compiled public guard and the native Schnorr challenger. *)
+require import AllCore List FSet FMap Distr DInterval.
+require SchnorrSTMSGeneratedTargets.
+clone include SchnorrSTMSGeneratedTargets with
+ type T.astate = T.saved,
+ op T.AM.start = (fun x =>
+   T.start_compiled idfun T.AM.Ask T.AM.Done (T.public_call (fun s => s.`T.public) x)
+     (T.raw_call (fun s => s.`T.raw) x)),
+ op T.AM.step = T.step_compiled idfun T.AM.Ask T.AM.Done,
+ op T.abudget = (fun x => T.raw_budget (T.raw_call (fun s => s.`T.raw) x)).
+
+module Aggregate = T.BMS(Native,Hash,T.MachinePS,T.Extractor,T.Adversary).
+module PaperAggregate = N.GuardAggUF(AggregateWithSide(Aggregate)).
+module DDHAggregate = N.NativeUF(N.Selected(N.AggUFBudget.Stopped(PaperAggregate))).
+
+lemma side_ll : islossless Side.init.
+proof.
+have hh : is_lossless T.dH by apply T.HFE.MUniFinFun.dfun_ll => x; rewrite /T.dHout; apply dinter_ll; smt(T.M_ge1).
+by proc; auto => />; smt(daux_ll).
+qed.
+lemma route_ll (O <: N.MS.Oracle) : islossless O.get => islossless Route(O).get.
+proof. by move=> hr; proc; match; [auto | match; [wp; call hr | ]]; auto. qed.
+
+section Operations.
+declare module O <: T.MS.Oracle.
+lemma native_setup_ll : islossless Native(O).setup.
+proof. by proc; auto => />; smt(N.grpgen_ll N.dhk1_ll N.dhk2_ll). qed.
+lemma native_akey_ll : islossless Native(O).akey.
+proof. by proc; auto. qed.
+lemma native_asig_ll : islossless Native(O).asig.
+proof. by proc; auto. qed.
+lemma native_ver_ll : islossless O.get => islossless Native(O).ver.
+proof.
+move=> ho; proc; inline NativeOracle(O).get; sp; if; last by auto.
+wp; call ho; wp; call ho; auto.
+qed.
+lemma native_aver_ll : islossless O.get => islossless Native(O).aver.
+proof.
+move=> ho; proc; sp; if; last by auto.
+while (0<=i<=size avk) (size avk-i).
++ move=> z; wp; call (native_ver_ll ho); auto => />; smt().
+auto => />; smt().
+qed.
+end section Operations.
+
+section AggregateTermination.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+
+lemma compiled_start_ll x : is_lossless (T.AM.start x).
+proof. apply T.start_compiled_ll; apply astart_ll. qed.
+lemma compiled_step_ll st r : is_lossless (T.AM.step st r).
+proof. apply T.step_compiled_ll; apply astep_ll. qed.
+
+lemma paper_aggregate_ll (R <: N.MS.Oracle) (G <: N.MS.GOracles) :
+ islossless R.get => islossless G.gen => islossless G.corrupt => islossless G.sign =>
+ islossless PaperAggregate(R,G).run.
+proof.
+move=> hr hg hc hs.
+have ho := route_ll R hr.
+have ht : islossless T.PS.Traced(Route(R)).get by proc; wp; call ho; auto.
+have hgen : islossless N.Guard(G).gen by proc; seq 1 : true => //; [call hg | if]; auto.
+have hcor : islossless N.Guard(G).corrupt by proc; wp; call hc; auto.
+have hsig : islossless N.Guard(G).sign by proc; sp; if; [call hs | ]; auto.
+have hb := T.aggregate_reduction_ll (Route(R)) Native (N.Guard(G))
+ ho hgen hcor hsig keys_ll compiled_start_ll compiled_step_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ (native_setup_ll (T.PS.Traced(Route(R)))) (native_akey_ll (T.PS.Traced(Route(R))))
+ (native_aver_ll (T.PS.Traced(Route(R))) ht) (native_asig_ll (T.PS.Traced(Route(R)))) (native_asig_ll (Route(R))).
+proc; inline AggregateWithSide(Aggregate,R,N.Guard(G)).run N.Handles.init.
+wp; call hb; call side_ll; by auto.
+qed.
+end section AggregateTermination.

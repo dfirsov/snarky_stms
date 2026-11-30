@@ -1,0 +1,149 @@
+(* Termination of the actual aggregate reduction, from the primitive operations
+   it invokes and the local transition laws of the three bounded programs. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineFinalize.
+clone include STMSMachineFinalize.
+
+section AggregateTermination.
+declare module O <: MS.Oracle.
+declare module MSc <: MS.Scheme.
+declare module Go <: MS.GOracles.
+declare axiom oracle_ll : islossless O.get.
+declare axiom gen_ll : islossless Go.gen.
+declare axiom corrupt_ll : islossless Go.corrupt.
+declare axiom sign_ll : islossless Go.sign.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll st a : is_lossless (AM.step st a).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll st a : is_lossless (PM.step st a).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll st a : is_lossless (XM.step st a).
+declare axiom ms_setup_ll : islossless MSc(PS.Traced(O)).setup.
+declare axiom ms_akey_ll : islossless MSc(PS.Traced(O)).akey.
+declare axiom ms_aver_ll : islossless MSc(PS.Traced(O)).aver.
+declare axiom ms_trace_asig_ll : islossless MSc(PS.Traced(O)).asig.
+declare axiom ms_asig_ll : islossless MSc(O).asig.
+
+lemma runtime_traced_ll : islossless PS.Traced(O).get.
+proof. proc; wp; call oracle_ll; auto. qed.
+lemma hash_eval_ll : islossless MachineHash(PS.Traced(O)).eval.
+proof. by proc; call runtime_traced_ll; auto. qed.
+lemma hash_gen_ll : islossless MachineHash(PS.Traced(O)).gen.
+proof. by proc; auto => />; apply keys_ll. qed.
+lemma concrete_relation_setup_ll : islossless RS(MSc,MachineHash,PS.Traced(O)).setup.
+proof.
+proc; call hash_gen_ll; rnd; call ms_setup_ll.
+auto => />; exact VC.dsetup_ll.
+qed.
+lemma concrete_eligible_ll : islossless RS(MSc,MachineHash,PS.Traced(O)).eligible.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+by wp; call hash_eval_ll; auto.
+qed.
+lemma concrete_relation_eval_ll : islossless RS(MSc,MachineHash,PS.Traced(O)).eval.
+proof.
+proc; sp; if => //; seq 2 : true => //.
++ by call ms_trace_asig_ll; call ms_akey_ll.
+if => //; seq 3 : true => //.
++ wp; while true (t-i).
+  - by move=> z; wp; call concrete_eligible_ll; auto => /#.
+  by wp; call ms_aver_ll; auto => /#.
+if => //; seq 2 : true => //; first by wp; call ms_trace_asig_ll.
+by if => //; call ms_aver_ll.
+qed.
+lemma aggregate_slot_ll : islossless SigF(MachineHash,O,Go).sig.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : true => //; first by call sign_ll; auto.
+sp; if; last by auto.
+seq 1 : true => //; first by call hash_eval_ll; auto.
+if; last by auto.
+sp; if; last by auto.
+wp; call sign_ll; auto.
+qed.
+lemma aggregate_row_ll : islossless FwdO(MachineHash,O,Go).sign.
+proof.
+proc; sp; if; last by auto.
+wp; while true (n-j+1).
++ move=> z; wp; call aggregate_slot_ll; auto => />; smt().
+auto => />; smt().
+qed.
+lemma aggregate_gen_ll : islossless FwdO(MachineHash,O,Go).gen.
+proof.
+proc; sp; if; last by auto.
+if; [wp; call gen_ll | ]; auto.
+qed.
+lemma aggregate_corrupt_ll : islossless FwdO(MachineHash,O,Go).corrupt.
+proof. proc; sp; if; [wp; call corrupt_ll | ]; auto. qed.
+lemma aggregate_aweights_ll : islossless ASetWOracle(PS.Traced(O)).get.
+proof. proc; sp; match; auto; call runtime_traced_ll; auto. qed.
+lemma aggregate_aforge_ll :
+ islossless AForgeOracle(PS.Traced(O),FwdO(MachineHash,O,Go)).get.
+proof.
+proc; sp; match; wp.
++ call runtime_traced_ll; auto.
++ call aggregate_gen_ll; auto.
++ call aggregate_corrupt_ll; auto.
+call aggregate_row_ll; auto.
+qed.
+lemma aggregate_phandler_ll :
+ islossless POracle(RS(MSc,MachineHash,PS.Traced(O)),PS.Traced(O)).get.
+proof.
+proc; sp; match; wp.
++ call runtime_traced_ll; auto.
++ call concrete_relation_setup_ll; auto.
+call concrete_relation_eval_ll; auto.
+qed.
+lemma aggregate_setup_ll : islossless Extractor(PS.Traced(O)).setup_plus.
+proof.
+have hl := XM.direct_ll (PS.Traced(O)) xstart_ll xstep_ll runtime_traced_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_extract_ll : islossless Extractor(PS.Traced(O)).extract.
+proof.
+have hl := XM.direct_ll (PS.Traced(O)) xstart_ll xstep_ll runtime_traced_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_setw_ll : islossless Adversary(PS.Traced(O),FwdO(MachineHash,O,Go)).setw.
+proof.
+have hl := AM.direct_ll (ASetWOracle(PS.Traced(O))) astart_ll astep_ll aggregate_aweights_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_forge_ll : islossless Adversary(PS.Traced(O),FwdO(MachineHash,O,Go)).forge.
+proof.
+have hl := AM.direct_ll (AForgeOracle(PS.Traced(O),FwdO(MachineHash,O,Go))) astart_ll astep_ll aggregate_aforge_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_verify_ll : islossless MachinePS(RS(MSc,MachineHash,PS.Traced(O)),PS.Traced(O)).verify.
+proof.
+have hl := PM.direct_ll (POracle(RS(MSc,MachineHash,PS.Traced(O)),PS.Traced(O))) pstart_ll pstep_ll aggregate_phandler_ll.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+sp; if; [match; auto | auto].
+qed.
+lemma aggregate_sim_ll :
+ islossless SimR(MSc,MachineHash,MachinePS,Extractor,Adversary,O,FwdO(MachineHash,O,Go)).run.
+proof.
+proc; seq 14 : true => //.
++ inline STMS.STMSO(STMSc(MSc,MachineHash,MachinePS),PS.Traced(O)).setw.
+  wp; call aggregate_setw_ll; wp; call aggregate_setup_ll; auto.
+if; last by auto.
+seq 1 : true => //; first by call aggregate_forge_ll.
+sp; if; last by auto.
+seq 1 : true => //; first by call aggregate_verify_ll.
+if; [call aggregate_extract_ll | ]; auto.
+qed.
+lemma aggregate_reduction_ll : islossless BMS(MSc,MachineHash,MachinePS,Extractor,Adversary,O,Go).run.
+proof.
+proc; call ms_asig_ll; wp; call aggregate_sim_ll.
+wp; call hash_gen_ll.
+inline PS.Traced(O).init; auto => />; smt(VC.dsetup_ll).
+qed.
+end section AggregateTermination.

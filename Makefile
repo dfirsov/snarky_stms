@@ -19,7 +19,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/STMSMachineExtractor.eca \
        proof/STMSMachineWeights.eca proof/STMSMachineSetup.eca proof/STMSMachineForge.eca \
        proof/STMSMachineSigningFixed.eca proof/STMSMachineForgeStep.eca \
-       proof/STMSMachineFinalize.eca \
+       proof/STMSMachineFinalize.eca proof/STMSAggregateTermination.eca \
        proof/SchnorrMS.eca proof/SchnorrROM.eca proof/SchnorrPaperSecurity.eca proof/SchnorrRealBudget.eca \
        proof/SchnorrGenerated.eca proof/SchnorrGeneratedUnique.eca proof/SchnorrGeneratedProjUF.eca proof/SchnorrGeneratedDDH.eca proof/SchnorrNativeReduction.eca proof/SchnorrNativeBudget.eca proof/SchnorrGroupInstance.eca \
        proof/SchnorrGroupGames.eca proof/SchnorrGroupReduction.eca proof/SchnorrGroupBudget.eca proof/SchnorrGeneratedSecurity.eca proof/SchnorrGeneratedAggregate.eca proof/SchnorrGeneratedROM.eca proof/SchnorrGeneratedPerfect.eca proof/SchnorrPaperPerfect.eca \
@@ -48,7 +48,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSSchedulerQueries.eca proof/SchnorrSTMSSchedulerCredit.eca proof/SchnorrSTMSCanonicalQueries.eca \
        proof/SchnorrSTMSAggregateQueryPrimitives.eca proof/SchnorrSTMSAggregateQueries.eca proof/SchnorrSTMSPredictionQueries.eca \
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
-       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/Consistency.ec
+       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/SchnorrSTMSGeneratedReduction.eca proof/Consistency.ec
 
 .PHONY: check
 check:

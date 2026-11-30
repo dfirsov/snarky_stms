@@ -115,6 +115,25 @@ lemma restore_exact (snap : snapshot) :
     ==> (Machine.st, Machine.cmd, Machine.fuel) = snap] = 1%r.
 proof. by proc; auto => />; case: snap. qed.
 
+section DirectTermination.
+declare module O <: Oracle.
+declare axiom start_ll x : is_lossless (start x).
+declare axiom step_ll s a : is_lossless (step s a).
+declare axiom oracle_ll : islossless O.get.
+
+lemma direct_ll : islossless Direct(O).main.
+proof.
+proc.
+while (0 <= f) (if asking c then f + 1 else 0).
+- move=> z.
+  seq 1 : (0 <= f /\ asking c /\ f + 1 = z) 1%r 1%r 0%r 0%r => //.
+  + by call oracle_ll; auto => />; smt().
+  + by if; auto => />; smt(step_ll).
+  by hoare; call (_ : true); auto => />; smt().
+by auto => />; smt(start_ll).
+qed.
+end section DirectTermination.
+
 section Execution.
 declare module O <: Oracle {-Machine}.
 
@@ -142,18 +161,6 @@ lemma next_progress (f : int) :
   hoare [Machine.next : 0 <= f /\ Machine.fuel = f /\ asking Machine.cmd
     ==> 0 <= Machine.fuel /\ (asking res => Machine.fuel < f)].
 proof. by proc; sp; if; [if; auto => /> /# | auto]. qed.
-
-lemma direct_ll : islossless Direct(O).main.
-proof.
-proc.
-while (0 <= f) (if asking c then f + 1 else 0).
-- move=> z.
-  seq 1 : (0 <= f /\ asking c /\ f + 1 = z) 1%r 1%r 0%r 0%r => //.
-  + by call oracle_ll; auto => />; smt().
-  + by if; auto => />; smt(step_ll).
-  by hoare; call (_ : true); auto => />; smt().
-by auto => />; smt(start_ll).
-qed.
 
 lemma next_ll : islossless Machine.next.
 proof. by proc; if; [if; auto => />; smt(step_ll) | auto]. qed.
