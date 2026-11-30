@@ -1,0 +1,116 @@
+(* Paper source games for the construction with randomized VC auxiliary
+   data and openings. Invalid application messages still run the signer's
+   registry commitment when the supplied key list is valid. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCCompleteness.
+clone include STMSOracleVCCompleteness.
+
+section PaperTransfer.
+declare module V <: OracleVC {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module B <: STMS.Adv_UF {-FO,-STMS.STMSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+declare axiom commit_frame (g:glob V) :
+ phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+local lemma invalid_signature (g:glob S) h :
+ phoare [S(FO).sig : !app_msp m /\ (glob S)=g /\ FO.h=h ==>
+ res=None /\ (glob S)=g /\ FO.h=h]=1%r.
+proof.
+proc.
+seq 4 : (!app_msp m /\ (glob S)=g /\ FO.h=h /\ r=None) => //.
++ sp; if; last by auto.
+  call (commit_frame g.`5); by auto => /> /#.
++ if; last by auto.
+  rcondf 2; first by auto => />; rewrite /mdom; smt().
+  by auto.
+hoare.
+sp; if; last by auto.
+call (_ : (glob V)=g.`5 ==> (glob V)=g.`5); first by conseq (commit_frame g.`5).
+by auto => /> /#.
+qed.
+local lemma invalid_row_state (g:glob S) h (v:vk) :
+ phoare [STMS.STMSO(S,FO).sign_row :
+ !app_msp m /\ oget STMS.STMSO.vk.[i]=v /\ (glob S)=g /\ FO.h=h ==>
+ res=nseq n (v,None) /\ (glob S)=g /\ FO.h=h]=1%r.
+proof.
+proc; while (!app_msp m /\ oget STMS.STMSO.vk.[i]=v /\
+ (glob S)=g /\ FO.h=h /\ 1<=j<=n+1 /\ rw=nseq (j-1) (v,None)) (n+1-j).
++ move=> z; wp; call (invalid_signature g h); auto => />; smt(nseqSr cats1).
+by auto => />; smt(nseq0 ge1_t t_le_n).
+qed.
+
+lemma paper_oracle_vc_correctness &m :
+ Pr[PaperCorrectness(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res]=
+ Pr[STMS.AggCorr(OracleSTMS(V,J,MSc,H,P),FO,PaperCorrectnessAdapter(A)).main() @ &m : res].
+proof. exact (paper_correctness_interface S A invalid_row_state &m). qed.
+
+lemma paper_oracle_vc_uf &m :
+ islossless P(OracleRS(V,J,MSc,H,FO),FO).verify =>
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),B).main() @ &m : res]<=
+ Pr[STMS.UF(OracleSTMS(V,J,MSc,H,P),FO,PaperUFAdapter(B)).main() @ &m : res].
+proof.
+move=> hv; apply (paper_unforgeability_interface S B invalid_row_state &m).
++ proc; inline Keys(V,FO).make; sp; if; last by auto.
+  exlim (glob V) => gv; wp; call (commit_frame gv); by auto.
+by proc; sp; if; [call hv | ]; auto.
+qed.
+
+(* The same component contracts as the internal correctness decomposition. *)
+declare axiom vc_read g : phoare [V(FO).verify : (glob V)=g ==> (glob V)=g]=1%r.
+declare axiom projection_read g : phoare [J(FO).proj : (glob J)=g ==> (glob J)=g]=1%r.
+declare axiom hash_read g : phoare [H(FO).eval : (glob H)=g ==> (glob H)=g]=1%r.
+declare axiom akey_read g : phoare [MSc(FO).akey : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom asig_read g : phoare [MSc(FO).asig : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom aver_read g : phoare [MSc(FO).aver : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom ver_value h p k m s : hoare [MSc(FO).ver : arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s].
+declare axiom akey_value h p ks : hoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+declare axiom asig_value h p l : hoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l].
+declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
+declare axiom prove_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).prove.
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).verify.
+declare axiom ms_setup_valid : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom vc_setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom ms_gen_valid p : hoare [MSc(FO).gen :
+ arg=p /\ pp_ok FO.h p ==> kp_valid FO.h p res.`1 res.`2].
+declare op honest_aux : (in_t->out_t) -> vc_pp -> entry list -> aux -> bool.
+declare axiom commit_valid h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y /\ honest_aux h p y (oget res).`2].
+declare axiom open_valid h p y a i : hoare [V(FO).vopen :
+ arg=(p,cv h p y,a,i) /\ FO.h=h /\ setup_ok h p /\ honest_aux h p y a /\
+ admissible y /\ 1<=i<=size y ==> opens h p y i res].
+declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
+ arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
+ ver_f h p k x res /\ project_at h p res=projf h p s x].
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
+ projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+lemma paper_oracle_vc_shortfall_ps &m :
+ Pr[PaperCorrectness(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[ShortfallTrial(V,J,MSc,H,P,PaperCorrectnessAdapter(A)).main() @ &m : res] +
+ Pr[PS.Complete(OracleRS(V,J,MSc,H),P,FO,SelectionPrefix(V,J,MSc,H,P,PaperCorrectnessAdapter(A))).main() @ &m : res].
+proof.
+rewrite (paper_oracle_vc_correctness &m).
+apply (correctness_shortfall_ps V J MSc H P (PaperCorrectnessAdapter(A))
+ vc_read projection_read hash_read akey_read asig_read aver_read verify_value proj_value hash_value ver_value
+ akey_value asig_value aver_value prove_ll verify_ll ms_setup_valid vc_setup_valid ms_gen_valid honest_aux
+ commit_valid open_valid sig_value app_domain defined agg_ok &m).
+qed.
+end section PaperTransfer.
