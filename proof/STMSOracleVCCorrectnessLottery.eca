@@ -1,0 +1,179 @@
+(* Separate registration collisions before randomizing the eligible honest rows. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCRegistry.
+clone include STMSOracleVCRegistry.
+
+type corr_output = vk option list * avk * msg * int fset * STMS.family.
+module CorrPrefix (S:STMS.Scheme) (A:STMS.Adv_AggCorr) (O:MS.Oracle) = {
+ proc run(pp:rpp*ps_pp) : corr_output option = {
+   var w,ok,r,v;
+   STMS.STMSO.ws <- []; STMS.STMSO.nn <- 0; STMS.STMSO.ww <- 0;
+   STMS.STMSO.sk <- empty; STMS.STMSO.vk <- empty; STMS.STMSO.hon <- fset0;
+   STMS.STMSO.cor <- fset0; STMS.STMSO.sgnd <- empty; STMS.STMSO.pp <- pp;
+   r <- None;
+   w <@ A(O,STMS.STMSO(S,O)).setw(STMS.STMSO.pp);
+   ok <@ STMS.STMSO(S,O).setw(w);
+   if (ok) { v <@ A(O,STMS.STMSO(S,O)).find(); r <- Some v; }
+   return r;
+ }
+}.
+
+op corr_short h (p:rpp) (v:corr_output) ws nn ww skm vkm hon sg =
+ let tt=tset hon vkm sg v.`1 v.`3 v.`4 in
+ terminal_pass h p v.`1 ws nn ww v.`2 v.`3 tt /\
+ short_real h p.`1 p.`2 skm vkm ws ww v.`3 tt.
+
+module CorrRows (S:STMS.Scheme) (A:STMS.Adv_AggCorr) = {
+ proc main() : bool * bool = {
+   var pp,r,v,short,clash;
+   FO.init(); pp <@ S(FO).setup();
+   r <@ CorrPrefix(S,A,FO).run(pp);
+   v <- oget r;
+   short <- r<>None /\ corr_short FO.h pp.`1 v STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww
+     STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon STMS.STMSO.sgnd;
+   clash <- has (matches FO.h pp.`1.`3 STMS.STMSO.ws v.`2 v.`1) (logged STMS.STMSO.sgnd);
+   return (short,clash);
+ }
+}.
+module CorrCollision (V:OracleVC) (S:STMS.Scheme) (A:STMS.Adv_AggCorr) (O:MS.Oracle) = {
+ proc find(pp:rpp*ps_pp) : avk option * vk option list * int list * vk option list * int list = {
+   var r,v,y,out;
+   r <@ CorrPrefix(S,A,O).run(pp);
+   out <- (None,[],[],[],[]);
+   if (r<>None) {
+     v <- oget r;
+     y <@ OtherRegistry(V,O).find(pp.`1.`3,STMS.STMSO.ws,v.`2,v.`1,logged STMS.STMSO.sgnd);
+     if (y<>None) { out <- (Some v.`2,v.`1,STMS.STMSO.ws,oget y,STMS.STMSO.ws); }
+   }
+   return out;
+ }
+}.
+
+section Shortfall.
+declare module V <: OracleVC {-FO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module Rows = CorrRows(S,A).
+local module Coll = CorrCollision(V,S,A).
+
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom vcverify_ll : islossless V(FO).verify.
+declare axiom sign_ll : islossless MSc(FO).sig.
+declare axiom msverify_ll : islossless MSc(FO).ver.
+declare axiom project_ll : islossless J(FO).proj.
+declare axiom eval_ll : islossless H(FO).eval.
+local lemma selection_terminates : islossless WitnessSelection(V,J,MSc,H,P,FO).prepare.
+proof.
+have hs : islossless S(FO).sig by proc; islossless; try exact commit_ll; try exact open_ll; try exact sign_ll; try exact project_ll; exact eval_ll.
+have hr : islossless STMS.STMSO(S,FO).sign_row.
++ proc; while (true) (n+1-j); last by auto => /> /#.
+  move=> k; wp; call hs; by auto => /> /#.
+have ht : islossless TerminalRows(S,FO).run.
++ proc; while (true) (size l); last by auto => />; smt(size_ge0).
+  move=> k; wp; call hr; wp; skip => /> &hr; case: (l{hr}) => //=; smt(size_ge0).
+have he : islossless R(FO).eligible by proc; islossless; try exact vcverify_ll; try exact project_ll; exact eval_ll.
+have hp : islossless AggregateSelection(V,J,MSc,H,FO).passes by proc; islossless; try exact he; exact msverify_ll.
+have ha : islossless AggregateSelection(V,J,MSc,H,FO).select.
++ proc; while (true) (size cands); last by auto => />; smt(size_ge0).
+  move=> k; sp; if; last by auto => />; smt(size_behead size_ge0).
+  seq 1 : (size cands<k) 1%r 1%r 0%r 0%r => //; first by call hp; auto => />; smt(size_behead size_ge0).
+  - by if; auto.
+  hoare; call (_ : true ==> true); first by hoare.
+  by auto => />; smt(size_ge0 size_behead).
+have hc : islossless S(FO).acheck by proc; inline Keys(V,FO).make; islossless; exact commit_ll.
+proc; islossless; try exact hc; try exact ha; exact ht.
+qed.
+
+lemma short_rows &m :
+ Pr[ShortfallTrial(V,J,MSc,H,P,A).main() @ &m : res] <= Pr[CorrRows(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res.`1].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1} => res{2}.`1) => //; proc.
+inline{1} R(FO).setup ShortfallTrial(V,J,MSc,H,P,A).run.
+inline{2} S(FO).setup Components(V,J,MSc,H,P,FO).complete CorrPrefix(S,A,FO).run.
+swap{2} 4 -2.
+seq 20 21 : (={ok,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,glob FO} /\ p0{1}=pp{2}.`1 /\ !b0{1} /\ r0{2}=None).
+call (_ : ={arg,glob STMS.STMSO} ==> ={res,glob STMS.STMSO}); first by sim.
+call (_ : ={arg,glob FO,glob STMS.STMSO,glob V,glob J,glob MSc,glob H,glob P,glob A} ==> ={res,glob FO,glob STMS.STMSO,glob V,glob J,glob MSc,glob H,glob P,glob A}); first by sim.
+wp.
+call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob FO} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,glob FO}); first by sim.
+wp.
+call (_ : ={glob H,glob FO} ==> ={res,glob H,glob FO}); first by sim.
+wp.
+call (_ : ={glob V,glob FO} ==> ={res,glob V,glob FO}); first by sim.
+call (_ : ={glob MSc,glob FO} ==> ={res,glob MSc,glob FO}); first by sim.
+by inline FO.init; auto.
+if; [by auto | | by auto].
+seq 1 1 : (={glob STMS.STMSO,glob FO} /\ (ks,a,m,f,sigma){1}=v0{2} /\ p0{1}=pp{2}.`1).
++ call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO} ==> ={res,glob FO,glob STMS.STMSO}); first by sim.
+  by auto => /> /#.
+wp; call{1} selection_terminates; auto => />; rewrite /corr_short; smt().
+qed.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+
+local lemma honest_setup : hoare [S(FO).setup : true ==> setup_ok FO.h res.`1.`3].
+proof.
+proc; wp; call (_ : true ==> true); first by hoare.
+call setup_valid; by auto.
+qed.
+local lemma accept_key h (pp:rpp*ps_pp) ks ws a :
+ setup_ok h pp.`1.`3 =>
+ phoare [S(FO).acheck : arg=(pp,ks,ws,a) /\ FO.h=h ==>
+ res=(keyval h pp.`1.`3 ks ws=Some a)]=1%r.
+proof.
+move=> hs; proc; wp; call (make_value V h pp.`1.`3 ks ws (commitment h)); by auto => />.
+qed.
+
+lemma correctness_registry_collision &m :
+ Pr[CorrRows(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res.`1 /\ res.`2] <=
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CorrCollision(V,OracleSTMS(V,J,MSc,H,P),A)).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> res{1}.`1 /\ res{1}.`2 => res{2}) => //; proc.
+inline{2} Coll(FO).find.
+seq 2 3 : (={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h,pp} /\ pp0{2}=pp{2} /\ setup_ok FO.h{1} pp{1}.`1.`3).
++ wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h} /\ setup_ok FO.h{1} res{1}.`1.`3).
+  - conseq (_ : ={glob V,glob J,glob MSc,glob H,glob P,FO.h} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h}) honest_setup _ => //; by sim.
+  by inline FO.init; auto.
+exlim FO.h{1},pp{1} => h0 par.
+seq 1 1 : (={glob STMS.STMSO,FO.h,r,pp} /\ pp0{2}=par /\ pp{2}=par /\ FO.h{2}=h0 /\ setup_ok h0 par.`1.`3).
++ call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO,glob STMS.STMSO} ==> ={res,glob STMS.STMSO}); first by sim.
+  by auto => /> /#.
+sp; if{2}; last by sp; rcondf{2} 1; auto => /> /#.
+sp; exlim v{2},STMS.STMSO.ws{2},STMS.STMSO.sgnd{2} => v0 ws0 sg0.
+have [hs|hs] : setup_ok h0 par.`1.`3 \/ !setup_ok h0 par.`1.`3 by smt().
+seq 0 1 : (FO.h{2}=h0 /\ pp{2}=par /\ STMS.STMSO.ws{2}=ws0 /\ v{2}=v0 /\ out{2}=(None,[],[],[],[]) /\
+ (short{1} /\ clash{1} => y{2}<>None /\ keyval h0 par.`1.`3 v0.`1 ws0=Some v0.`2 /\ matches h0 par.`1.`3 ws0 v0.`2 v0.`1 (oget y{2}))).
++ call{2} (search_value V h0 par.`1.`3 ws0 v0.`2 v0.`1 (logged sg0) hs (commitment h0)).
+  by auto => />; rewrite /corr_short /terminal_pass; smt().
+if{2}; last by sp; rcondf{2} 1; auto => /> /#.
+sp; rcondt{2} 1; first by auto => />.
+exlim y{2} => yy.
+seq 0 1 : (FO.h{2}=h0 /\ pp{2}=par /\ a{2}=Some v0.`2 /\ ks{2}=v0.`1 /\ ks'{2}=oget yy /\ ws{2}=ws0 /\ ws'{2}=ws0 /\
+ (short{1} /\ clash{1} => ok{2} /\ matches h0 par.`1.`3 ws0 v0.`2 v0.`1 (oget yy))).
++ call{2} (accept_key h0 par v0.`1 ws0 v0.`2 hs); by auto => /> /#.
+if{2}; last by auto => /> /#.
+wp; call{2} (accept_key h0 par (oget yy) ws0 v0.`2 hs); by auto => />; rewrite /matches /#.
+by exfalso => &1 &2 /> /#.
+qed.
+
+lemma shortfall_consistent_registries &m :
+ Pr[ShortfallTrial(V,J,MSc,H,P,A).main() @ &m : res] <=
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CorrCollision(V,OracleSTMS(V,J,MSc,H,P),A)).main() @ &m : res] +
+ Pr[CorrRows(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res.`1 /\ !res.`2].
+proof.
+have hh := short_rows &m; have hc := correctness_registry_collision &m.
+have he : Pr[Rows.main() @ &m : res.`1] =
+ Pr[Rows.main() @ &m : res.`1 /\ res.`2] + Pr[Rows.main() @ &m : res.`1 /\ !res.`2]
+ by rewrite Pr[mu_split res.`2].
+smt().
+qed.
+end section Shortfall.
