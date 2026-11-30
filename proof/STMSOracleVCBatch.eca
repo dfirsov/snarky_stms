@@ -1,0 +1,420 @@
+(* The batch challenger checks one of the two signatures in each
+   extracted share. Its setup and random oracle drive the simulation. *)
+require import AllCore List FSet FMap Distr DBool.
+require STMSOracleVCRegistry.
+clone include STMSOracleVCRegistry.
+
+op batch_accept h pm (m:ms_msg) (l:(vk*sig) list) =
+ MS.msp pm m /\ l<>[] /\
+ !all (fun (e:vk*sig) => ver_f h pm e.`1 m e.`2) l /\ listver_f h pm m l.
+
+lemma extracted_batch h (p:rpp) a m z c :
+ relation_at h p (a,m) z => !ind_f h p.`1 m z => c=top_bad h p.`1 m z =>
+ batch_accept h p.`1 (batch_out m z c).`1 (batch_out m z c).`2.
+proof.
+rewrite /relation_at /ind_f /top_bad /batch_out /batch_accept /listver_f /=.
+move=> -[#] hmd hsz _ _ hak htt hav _ htb hab hind hc.
+have [hmt hmf] := app_msp_ms p.`1 m _; first by move: hmd; rewrite /mdom.
+have hne : z<>[] by smt(ge1_t).
+have hk1 : map fst (top_list z)=map (fun g => g.`s_vk) z by rewrite /top_list -map_comp.
+have hk2 : map fst (full_list z)=map (fun g => g.`s_vk) z by rewrite /full_list -map_comp.
+case: c hc => hc /=.
++ rewrite hmt hk1 hak htt hav /= /top_list all_map /preim /=.
+  by split; [smt(size_map) | rewrite -hc].
+rewrite hmf hk2 hak htb hab /= /full_list all_map /preim /=.
+split; first smt(size_map).
+apply/negP => hf; apply hind; apply/allP => g hg /=.
+by split; [smt(allP) | move/allP: hf => /(_ g hg)].
+qed.
+
+module BatchCheck (S:MS.Scheme) = {
+ proc invalid(pm:ms_pp,m:ms_msg,l:(vk*sig) list) : bool = {
+   var i,b,bad;
+   bad <- false; i <- 0;
+   while (i<size l) {
+     b <@ S(FO).ver(pm,(nth witness l i).`1,m,(nth witness l i).`2);
+     bad <- bad \/ !b; i <- i+1;
+   }
+   return bad;
+ }
+ proc run(pm:ms_pp,m:ms_msg,l:(vk*sig) list) : bool = {
+   var b,bad; b <- false;
+   if (MS.msp pm m /\ l<>[]) {
+     bad <@ invalid(pm,m,l);
+     b <@ MS.ListVer(S,FO).run(pm,m,l);
+     b <- b /\ bad;
+   }
+   return b;
+ }
+}.
+
+section Check.
+declare module S <: MS.Scheme {-FO}.
+declare axiom ver_value h p k m s : phoare [S(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [S(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [S(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [S(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+local lemma invalid_value h p x es : phoare [BatchCheck(S).invalid :
+ arg=(p,x,es) /\ FO.h=h ==> res= !all (fun (e:vk*sig) => ver_f h p e.`1 x e.`2) es]=1%r.
+proof.
+proc; while (FO.h=h /\ pm=p /\ m=x /\ l=es /\
+    0<=i<=size es /\ bad= !all (fun (e:vk*sig) => ver_f h p e.`1 x e.`2) (take i es)) (size es-i).
+  - move=> n; exlim i => i0; wp; call (ver_value h p (nth witness es i0).`1 x (nth witness es i0).`2).
+    auto => /> &hr *; by rewrite (take_nth witness) 1:/# -cats1 all_cat /#.
+  by auto => />; smt(take0 take_size size_ge0).
+qed.
+local lemma asig_h h p es : hoare [S(FO).asig : arg=(p,es) /\ FO.h=h ==> res=asig_f h p es].
+proof. by conseq (asig_value h p es). qed.
+local lemma akey_h h p ks : hoare [S(FO).akey : arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+proof. by conseq (akey_value h p ks). qed.
+local lemma list_value h p x es : phoare [MS.ListVer(S,FO).run :
+ arg=(p,x,es) /\ FO.h=h ==> res=listver_f h p x es]=1%r.
+proof.
+proc; have [valid|valid] : (akey_f h p (map fst es) <> None /\ asig_f h p es <> None) \/ !(akey_f h p (map fst es) <> None /\ asig_f h p es <> None) by smt().
++ rcondt 4; first by call (asig_h h p es); call (akey_h h p (map fst es)); auto => /> /#.
+  call (aver_value h p (oget (akey_f h p (map fst es))) x (oget (asig_f h p es))).
+  call (asig_value h p es); call (akey_value h p (map fst es)); by auto => />; rewrite /listver_f /#.
+rcondf 4; first by call (asig_h h p es); call (akey_h h p (map fst es)); auto => /> /#.
+call (asig_value h p es); call (akey_value h p (map fst es)); by auto => />; rewrite /listver_f /#.
+qed.
+lemma batch_check_value h p x es : phoare [BatchCheck(S).run :
+ arg=(p,x,es) /\ FO.h=h ==> res=batch_accept h p x es]=1%r.
+proof.
+proc; sp; if; last by auto => />; rewrite /batch_accept; smt().
+wp; call (list_value h p x es); call (invalid_value h p x es); by auto => />; rewrite /batch_accept /#.
+qed.
+end section Check.
+
+module BatchChecks (S:MS.Scheme) (A:MS.Adv_Batch) = {
+ proc main() : bool = {
+   var m,l,b;
+   b <- false; MP.Abort.failed <- false;
+   FO.init(); MP.MS.MSO(S,FO).init();
+   (m,l) <@ A(MP.PaperRO(FO),MP.PaperO(S,FO)).run(MP.MS.MSO.pp);
+   if (!MP.Abort.failed) { b <@ BatchCheck(S).run(MP.MS.MSO.pp,m,l); }
+   return b;
+ }
+}.
+
+
+module SuppliedMS = { var p : ms_pp }.
+module MSTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) =
+ OracleTrial(V,J,MSc,H,P,X,A,O,KeepOracle) with {
+ proc main [
+   var pv : vc_pp
+   var k : hk
+   1 -
+   ^p<@ ~ { pv <@ V(PS.Traced(O)).setup();
+            k <@ H(PS.Traced(O)).gen(); p <- (SuppliedMS.p,k,pv); }
+ ]
+}.
+type recovered = (candidate * share list) option.
+op batch_choice (e:recovered) c = batch_out (oget e).`1.`3 (oget e).`2 c.
+op individually_bad h p (e:recovered) =
+ e<>None /\ !ind_f h p (oget e).`1.`3 (oget e).`2.
+op failing_side h p (e:recovered) = top_bad h p (oget e).`1.`3 (oget e).`2.
+
+module ExtractedBatch (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) (O:MS.Oracle) (MO:MS.GOracles) = {
+ proc run(pm:ms_pp) : ms_msg * (vk*sig) list = {
+   var r,c;
+   SuppliedMS.p <- pm;
+   r <@ MSTrial(V,J,MSc,H,P,X,A,O).main();
+   c <$ {0,1};
+   return batch_choice r.`2 c;
+ }
+}.
+module BatchTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
+ proc main() : recovered * bool = {
+   var r,c; r <@ ExtractTrial(V,J,MSc,H,P,X,A).main();
+   c <$ {0,1}; return (r.`2,c);
+ }
+}.
+
+section Reduction.
+
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module R = OracleRS(V,J,MSc,H).
+local module B = ForgePrefix(S,A).
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,A).
+local module Log = PS.Traced(FO).
+
+local module WithCoin = BatchTrial(V,J,MSc,H,P,X,A).
+local module D = ExtractedBatch(V,J,MSc,H,P,X,A).
+local lemma fair_side &m :
+ Pr[WithCoin.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`1 /\
+ res.`2=failing_side FO.h STMS.STMSO.pp.`1.`1 res.`1] =
+ Pr[Trial.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2] / 2%r.
+proof.
+byphoare (: (glob Trial)=(glob Trial){m} ==> _) => //; proc.
+seq 1 : (individually_bad FO.h STMS.STMSO.pp.`1.`1 r.`2)
+ (Pr[Trial.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2])
+ (1%r/2%r) _ 0%r => //.
++ call (: (glob Trial)=(glob Trial){m} ==> individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2) => //.
+  by bypr => &0 h0; byequiv (: ={glob Trial} ==> ={res,glob Trial}) => //; sim.
++ rnd; skip => /> &hr *.
+  rewrite (mu_eq _ _ (pred1 (failing_side FO.h{hr} STMS.STMSO.pp{hr}.`1.`1 r{hr}.`2))).
+  - by move=> c /#.
+  by rewrite dbool1E.
+by hoare; rnd; skip => /#.
+qed.
+
+local lemma prefix_sets_parameters (par:rpp*ps_pp) :
+ hoare [B(Log).run : arg=par ==> STMS.STMSO.pp=par].
+proof.
+proc; seq 9 : (STMS.STMSO.pp=par); first by auto.
+conseq (_ : true ==> true); by hoare.
+qed.
+op certified_relation h (p:rpp) (e:recovered) =
+ e<>None => relation_at h p ((oget e).`1.`2,(oget e).`1.`3) (oget e).`2.
+
+local lemma certified_trial :
+ (forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
+ hoare [Trial.main : true ==> certified_relation FO.h STMS.STMSO.pp.`1 res.`2].
+proof.
+move=> eval_rel; proc; seq 4 : true; first by hoare.
+exlim FO.h,p,q => h0 rp qp.
+seq 1 : (FO.h=h0 /\ p=rp /\ STMS.STMSO.pp=(rp,qp)).
++ call (prefix_sets_parameters (rp,qp)); by auto.
+sp; seq 2 : (FO.h=h0 /\ p=rp /\ STMS.STMSO.pp=(rp,qp) /\ evidence=None /\ (x,pi)=submitted r).
++ wp; call (_ : true ==> true); first by hoare.
+  by auto => />.
+if; last by auto => />; rewrite /certified_relation.
+seq 1 : (#pre); first by call (_ : true ==> true); [hoare | auto].
+if; last by auto => />; rewrite /certified_relation.
+exlim x,z => x0 z0; wp; call (eval_rel h0 rp x0 (oget z0)).
+auto => />; rewrite /certified_relation /submitted.
+move=> &hr; case: (r{hr}) => //= c; smt().
+qed.
+
+local module Given = MSTrial(V,J,MSc,H,P,X,A,FO).
+local module InChallenger = {
+ proc main() : bool * recovered = {
+   var r; FO.init(); SuppliedMS.p <@ MSc(FO).setup(); r <@ Given.main(); return r;
+ }
+}.
+declare axiom setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+local lemma supplied_setup : equiv [Trial.main ~ InChallenger.main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp} /\ STMS.STMSO.pp{1}.`1.`1=SuppliedMS.p{2}].
+proof.
+proc; inline{1} R(Log).setup; inline{2} Given.main.
+swap{2} 2 1.
+seq 6 6 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,PS.Traced.tr,p} /\
+ p{1}.`1=SuppliedMS.p{2}).
++ wp; call (: ={FO.h,PS.Traced.tr}); try by sim.
+  call (: ={FO.h,PS.Traced.tr}); try by sim.
+  call setup_trace; by inline FO.init Log.init; auto.
+seq 1 1 : (#pre /\ ={q,td0}); first by wp; call (: ={FO.h,PS.Traced.tr}); [sim | auto].
+exlim p{1},q{1} => rp qp.
+seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,FO.h,PS.Traced.tr,p,q,td0,STMS.STMSO.pp} /\ r{1}=r0{2} /\
+ STMS.STMSO.pp{1}=(rp,qp) /\ rp.`1=SuppliedMS.p{2}).
++ call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h,PS.Traced.tr} /\ arg{1}=(rp,qp) ==>
+   ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h,PS.Traced.tr,STMS.STMSO.pp} /\ STMS.STMSO.pp{1}=(rp,qp)).
+  - conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,FO.h,PS.Traced.tr} ==>
+     ={res,glob V,glob J,glob MSc,glob H,glob P,FO.h,PS.Traced.tr,STMS.STMSO.pp}) (prefix_sets_parameters (rp,qp)) _ => //; by sim.
+  by auto => /> /#.
+wp; sim / (STMS.STMSO.pp{1}=(rp,qp) /\ rp.`1=SuppliedMS.p{2}) :
+ (={acc,evidence,FO.h,STMS.STMSO.pp} /\ r{1}=r0{2}); smt().
+qed.
+local lemma public_oracle :
+ equiv [D(FO,MP.PaperO(MSc,FO)).run ~ D(MP.PaperRO(FO),MP.PaperO(MSc,FO)).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h} /\ !MP.Abort.failed{2} ==>
+ ={res,FO.h} /\ !MP.Abort.failed{2}].
+proof.
+proc; sim (FO.get ~ MP.PaperRO(FO).get : ={FO.h}) / (!MP.Abort.failed{2}) : (={r,c,FO.h});
+ try by proc*; inline MP.PaperRO(FO).get FO.get; auto => /> /#; try by auto => /> /#.
+qed.
+
+local module InScore = {
+ proc main() : bool = {
+   var r,c,m,l;
+   r <@ InChallenger.main();
+   c <$ {0,1}; (m,l) <- batch_choice r.`2 c;
+   return batch_accept FO.h SuppliedMS.p m l;
+ }
+}.
+local lemma successful_side &m :
+ (forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
+ Pr[WithCoin.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`1 /\
+ res.`2=failing_side FO.h STMS.STMSO.pp.`1.`1 res.`1] <= Pr[InScore.main() @ &m : res].
+proof.
+move=> ev; byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc.
+wp; rnd; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp} /\ STMS.STMSO.pp{1}.`1.`1=SuppliedMS.p{2} /\
+ certified_relation FO.h{1} STMS.STMSO.pp{1}.`1 res{1}.`2).
++ by conseq supplied_setup (certified_trial ev) _ => /> /#.
+auto => />; rewrite /certified_relation /individually_bad /failing_side /batch_choice.
+move=> [b e] h [rp qp] /= hr _ hn hi.
+by apply (extracted_batch h rp (oget e).`1.`2 (oget e).`1.`3 (oget e).`2 _ (hr hn) hi).
+qed.
+local module PlainScore = {
+ proc main() : bool = {
+   var pm,m,l;
+   FO.init(); pm <@ MSc(FO).setup();
+   (m,l) <@ D(FO,MP.PaperO(MSc,FO)).run(pm);
+   return batch_accept FO.h pm m l;
+ }
+}.
+local lemma same_score &m : Pr[InScore.main() @ &m : res]=Pr[PlainScore.main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> ={res}) => //; proc.
+inline{1} InChallenger.main; inline{2} D(FO,MP.PaperO(MSc,FO)).run.
+wp; rnd; wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,SuppliedMS.p} ==>
+ ={res,FO.h,SuppliedMS.p}); first by sim.
+wp; call (: ={FO.h}); first by sim.
+by inline FO.init; auto.
+qed.
+
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+local lemma batch_paper_score &m :
+ Pr[PlainScore.main() @ &m : res]=Pr[BatchChecks(MSc,D).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> ={res}) => //; proc.
+seq 3 5 : (={m,l,FO.h} /\ pm{1}=MP.MS.MSO.pp{2} /\ !MP.Abort.failed{2}).
++ call public_oracle; inline{2} MP.MS.MSO(MSc,FO).init.
+  wp; call (: ={FO.h}); first by sim.
+  by inline FO.init; auto.
+rcondt{2} 1; first by auto.
+exlim FO.h{2},MP.MS.MSO.pp{2},m{2},l{2} => h0 pm0 x es.
+call{2} (batch_check_value MSc ver_value akey_value asig_value aver_value h0 pm0 x es); by auto => />.
+qed.
+local lemma paper_batch_checks &m :
+ Pr[BatchChecks(MSc,D).main() @ &m : res]=Pr[PaperBatch(MSc,D).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,glob MP.MS.MSO,glob MP.Abort} ==> ={res}) => //; proc.
+seq 5 5 : (={m,l,b,glob MSc,glob FO,glob MP.Abort,MP.MS.MSO.pp} /\ !b{1}).
+call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,glob FO,glob MP.Abort} ==>
+ ={res,glob MSc,glob FO,glob MP.Abort}); first by sim.
+inline MP.MS.MSO(MSc,FO).init.
+wp; call (: ={glob FO}); first by sim.
+by inline FO.init; auto.
+if{1}; last by rcondf{2} 1; auto => /> /#.
+inline{1} BatchCheck(MSc).run; sp; if; first by auto => /> /#.
+wp.
+call (_ : ={arg,glob MSc,glob FO} ==> ={res}); first by sim.
+inline{1} BatchCheck(MSc).invalid; wp.
+while (={i,glob FO,glob MSc} /\ bad0{1}=bad{2} /\ l1{1}=l{2} /\ m1{1}=m{2} /\ pm0{1}=MP.MS.MSO.pp{2} /\ l0{1}=l{2} /\ m0{1}=m{2} /\ pm{1}=MP.MS.MSO.pp{2}).
++ wp; call (: ={glob FO}); first by sim. by auto => />.
+by auto => />.
+by auto => />.
+qed.
+
+lemma real_batch_soundness &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2] <=
+ 2%r * Pr[PaperBatch(MSc,ExtractedBatch(V,J,MSc,H,P,X,A)).main() @ &m : res].
+proof.
+have ev : forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z].
++ move=> h p x z; apply (relation_value V J MSc H verify_value proj_value hash_value _ _ _ _ h p x z).
+  - move=> hh pp kk mm ss; by conseq (ver_value hh pp kk mm ss).
+  - move=> hh pp ks; by conseq (akey_value hh pp ks).
+  - move=> hh pp l; by conseq (asig_value hh pp l).
+  - move=> hh pp kk mm uu; by conseq (aver_value hh pp kk mm uu).
+have h1 := fair_side &m; have h2 := successful_side &m ev.
+have h3 := same_score &m; have h4 := batch_paper_score &m; have h5 := paper_batch_checks &m.
+smt().
+qed.
+end section Reduction.
+
+op consistent_registry h pv ws sg (e:recovered) =
+ (e<>None /\ cons_open (oget e).`1.`1 ws (oget e).`2) /\
+ !registry_clash h pv ws sg (oget e).`1.
+
+section PaperSignatures.
+declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO}.
+declare module J <: OracleProjection {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V}.
+declare module MSc <: MS.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H}.
+declare module X <: PS.Extractor {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-PS.Traced,-STMS.STMSO,-SuppliedVC,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,J,MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob J,glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob J,glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,J,MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ setup_ok h p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+
+local module T = ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).
+
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+lemma paper_uf_individual_signatures &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ 2%r * Pr[PaperBatch(MSc,ExtractedBatch(V,J,MSc,H,P,X,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).main() @ &m :
+    consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\
+    ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2].
+proof.
+have hu := paper_uf_consistent_registries V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace &m.
+have hcheck : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]
+ by move=> h p c i y o; conseq (check_open h p c i y o).
+have hb := real_batch_soundness V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace ver_value akey_value asig_value aver_value hcheck proj_value hash_value &m.
+have hs : Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2] =
+ Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2] +
+ Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ !ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2]
+ by rewrite Pr[mu_split ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2].
+have hn : Pr[T.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ !ind_f FO.h STMS.STMSO.pp.`1.`1 (oget res.`2).`1.`3 (oget res.`2).`2] <=
+ Pr[T.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2]
+ by rewrite Pr[mu_sub] /consistent_registry /individually_bad /#.
+rewrite /consistent_registry in hs; rewrite /consistent_registry in hn; rewrite /consistent_registry; smt().
+qed.
+end section PaperSignatures.
