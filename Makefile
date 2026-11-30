@@ -6,7 +6,7 @@ DEPS := deps/rewinding/RandomFacts.ec deps/rewinding/RewBasics.ec \
 SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/HashScheme.eca proof/VectorCommitment.eca \
        proof/ProofSystem.eca proof/STMSDef.eca proof/STMSConstruction.eca \
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
-       proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
+       proof/STMSPaperUFKernel.eca proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca \
        proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca proof/STMSOracleVCCoverage.eca proof/STMSOracleVCAggregation.eca \
        proof/HashRandKeyed.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
@@ -48,7 +48,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSSchedulerQueries.eca proof/SchnorrSTMSSchedulerCredit.eca proof/SchnorrSTMSCanonicalQueries.eca \
        proof/SchnorrSTMSAggregateQueryPrimitives.eca proof/SchnorrSTMSAggregateQueries.eca proof/SchnorrSTMSPredictionQueries.eca \
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
-       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/Consistency.ec
+       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/Consistency.ec
 
 .PHONY: check
 check:

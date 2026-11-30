@@ -920,3 +920,114 @@ proc (Forwarded.ng<=Requested.ng /\ Forwarded.nc<=Requested.nc /\ Forwarded.ns<=
 by proc; auto.
 qed.
 end section PaperCallCounts.
+
+(* One compiled request has the public adapter's response and state update.
+   The dummy corruption never touches the challenger's key state. *)
+op book stopped bound h c k = {|forging=true; failed=stopped; nn=bound; hon=h; cor=c; keys=k|}.
+
+section Requests.
+declare module S <: STMS.Scheme {-STMS.STMSO,-FO,-Stop,-Public}.
+local module G = STMS.STMSO(S,FO).
+
+lemma forge_request q z bound h c k :
+ let p=book z bound h c k in
+ equiv [AForgeOracle(FO,STMS.STMSO(S,FO)).get ~ AForgeOracle(StopRO(FO),PaperAdapterO(STMS.STMSO(S,FO))).get :
+  arg{1}=forward p q /\ arg{2}=q /\
+  ={glob S,glob STMS.STMSO,glob FO} /\ Stop.failed{2}=z /\ Stop.nn{2}=bound /\
+  Public.hon{2}=h /\ Public.cor{2}=c /\ Public.keys{2}=k ==>
+  ={glob S,glob STMS.STMSO,glob FO} /\ answer p q res{1}=res{2} /\
+  advance p q res{1}=book Stop.failed{2} Stop.nn{2} Public.hon{2} Public.cor{2} Public.keys{2}].
+proof.
+move=> /=.
+case: q => [x | i | i | i m ks].
++ case: z => hz.
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQOracle{2} 1; first by auto => /> /#.
+    inline{2} StopRO(FO).get; sp.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+  - proc; sp; match AQOracle{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQOracle{2} 1; first by auto => /> /#.
+    inline{2} StopRO(FO).get; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    wp; call (_ : ={glob S,glob STMS.STMSO,glob FO}); first by sim.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
++ case: z => hz.
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQGen{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).gen StopO(G).gen; sp.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+  case: (1<=i<=bound) => hi.
+  - proc; sp; match AQGen{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQGen{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).gen StopO(G).gen; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    wp; call (_ : ={glob S,glob STMS.STMSO,glob FO}); first by sim.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /synthetic /generated /=; smt().
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQGen{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).gen StopO(G).gen; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
++ case: z => hz.
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQCorrupt{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).corrupt StopO(G).corrupt; sp.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+  case: (1<=i<=bound) => hi.
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQCorrupt{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).corrupt StopO(G).corrupt; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    wp; call (_ : ={glob S,glob STMS.STMSO,glob FO}); first by sim.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /synthetic /generated /=; smt().
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQCorrupt{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).corrupt StopO(G).corrupt; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
++ case: z => hz.
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQSign{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).sign; sp.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+  case: (i \in h /\ STMS.nth1 ks i=k.[i]) => hk.
+  - case: (app_msp m) => hm.
+    * proc; sp; match AQSign{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQSign{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).sign; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    wp; call (_ : ={glob S,glob STMS.STMSO,glob FO}); first by sim.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+    * proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQSign{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).sign; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+  - proc; sp; match AQCorrupt{1} 1; first by auto => />; rewrite /forward /substitute /book /legal /synthetic /=; smt().
+    match AQSign{2} 1; first by auto => /> /#.
+    inline{2} PaperAdapterO(G).sign; sp.
+    rcondt{2} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    inline{1} G.corrupt.
+    by auto => />; rewrite /answer /advance /advance_valid /substitute /forward /book /legal /rejected /synthetic /generated /=; smt().
+qed.
+end section Requests.

@@ -1,0 +1,111 @@
+(* Compile the public checks of the paper UF adversary adapter into the
+   explicit query machine used by the end-to-end reductions. *)
+require import AllCore List FSet FMap Distr.
+require STMSUF Resumable.
+clone include STMSUF.
+
+type aq = [
+  | AQOracle of in_t
+  | AQGen of int
+  | AQCorrupt of int
+  | AQSign of int & msg & vk option list
+].
+type ar = [
+  | AROracle of out_t
+  | ARGen of vk option
+  | ARCorrupt of sk option
+  | ARSign of STMS.row option
+].
+type aout = [ AWeights of int list | AForgery of (vk option list * avk * msg * prf) ].
+
+type raw_state.
+type raw_input = [ RawWeights of (rpp * ps_pp) | RawForge of raw_state ].
+clone Resumable as RawAM with
+ type state <- raw_state, type input <- raw_input, type output <- raw_state * aout,
+ type query <- aq, type answer <- ar.
+op raw_budget : raw_input -> int.
+
+type public_state = {
+  forging : bool;
+  failed : bool;
+  nn : int;
+  hon : int fset;
+  cor : int fset;
+  keys : (int,vk) fmap;
+}.
+op initial = {| forging=false; failed=false; nn=0; hon=fset0; cor=fset0; keys=empty |}.
+
+op legal (p:public_state) (q:aq) =
+ with q=AQOracle x => true
+ with q=AQGen i => 1<=i<=p.`nn
+ with q=AQCorrupt i => 1<=i<=p.`nn
+ with q=AQSign i m ks => i \in p.`hon /\ STMS.nth1 ks i=p.`keys.[i].
+
+op synthetic (p:public_state) (q:aq) =
+ with q=AQOracle x => None
+ with q=AQGen i => None
+ with q=AQCorrupt i => None
+ with q=AQSign i m ks =>
+   if app_msp m then None else Some (ARSign (Some (nseq n (oget p.`keys.[i],None)))).
+
+op rejected (q:aq) =
+ with q=AQOracle x => AROracle witness
+ with q=AQGen i => ARGen None
+ with q=AQCorrupt i => ARCorrupt None
+ with q=AQSign i m ks => ARSign None.
+
+(* Each source step still uses exactly one unit of fuel. In the UF
+   challenger, a corruption query at position zero preserves all state. *)
+op substitute p q =
+ if !p.`forging then None else
+ if p.`failed \/ !legal p q then Some (rejected q) else synthetic p q.
+op forward p q = if substitute p q=None then q else AQCorrupt 0.
+op answer p q r = odflt r (substitute p q).
+
+op generated r = with r=ARGen v => v with r=ARSign _ => None
+ with r=ARCorrupt _ => None with r=AROracle _ => None.
+op advance_valid (p:public_state) q r =
+ with q=AQGen i =>
+  {|p with hon=if i \in p.`cor then p.`hon else p.`hon `|` fset1 i;
+           keys=if generated r=None then p.`keys else p.`keys.[i <- oget (generated r)] |}
+ with q=AQCorrupt i => {|p with cor=p.`cor `|` fset1 i; hon=p.`hon `\` fset1 i|}
+ with q=AQOracle x => p
+ with q=AQSign i m ks => p.
+
+op advance p q r =
+ if !p.`forging \/ p.`failed then p else
+ if legal p q then advance_valid p q r else {|p with failed=true|}.
+
+type saved = { raw : raw_state; public : public_state; pending : aq }.
+
+op finish_public p o =
+ with o=AWeights w => if p.`forging then p else {|p with nn=size w|}
+ with o=AForgery f => p.
+op finish_output p o =
+ with o=AWeights w => AWeights w
+ with o=AForgery f =>
+   if p.`forging /\ p.`failed then AForgery ([],f.`2,f.`3,f.`4) else AForgery f.
+
+op finished (save:saved->'s) p (u:raw_state*aout) =
+ (save {|raw=u.`1; public=finish_public p u.`2; pending=witness|},finish_output p u.`2).
+
+op pack (save:saved->'s) (ask:aq->'c) (halt:('s*aout) option->'c) p (v:raw_state * RawAM.command) =
+ let (s,c)=v in
+ if RawAM.asking c then
+   let q=RawAM.question c in
+   (save {|raw=s; public=p; pending=q|}, ask (forward p q))
+ else
+   (save {|raw=s; public=p; pending=witness|},halt (omap (finished save p) (RawAM.result c))).
+
+op start_compiled (save:saved->'s) (ask:aq->'c) halt p x =
+ dmap (RawAM.start x) (pack save ask halt p).
+op step_compiled (save:saved->'s) (ask:aq->'c) halt (s:saved) r =
+ dmap (RawAM.step s.`raw (answer s.`public s.`pending r))
+      (pack save ask halt (advance s.`public s.`pending r)).
+
+lemma start_compiled_ll (save:saved->'s) (ask:aq->'c) halt p x :
+ is_lossless (RawAM.start x) => is_lossless (start_compiled save ask halt p x).
+proof. by move=> hx; apply dmap_ll. qed.
+lemma step_compiled_ll (save:saved->'s) (ask:aq->'c) halt s r :
+ (forall u a, is_lossless (RawAM.step u a)) => is_lossless (step_compiled save ask halt s r).
+proof. by move=> hs; apply dmap_ll; apply hs. qed.

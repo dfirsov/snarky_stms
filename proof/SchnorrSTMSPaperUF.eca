@@ -1,0 +1,10 @@
+(* Instantiate the end-to-end reductions with the compiled paper adapter. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSFinal.
+clone include SchnorrSTMSFinal with
+ type T.astate = T.saved,
+ op T.AM.start = (fun x =>
+   T.start_compiled idfun T.AM.Ask T.AM.Done (T.public_call (fun s => s.`T.public) x)
+     (T.raw_call (fun s => s.`T.raw) x)),
+ op T.AM.step = T.step_compiled idfun T.AM.Ask T.AM.Done,
+ op T.abudget = (fun x => T.raw_budget (T.raw_call (fun s => s.`T.raw) x)).

@@ -5,25 +5,19 @@
    handlers resumable, and SchnorrSTMSExecution proves the equivalence
    for Schnorr. *)
 require import AllCore List FSet FMap Distr.
-require STMSUF Resumable.
-clone include STMSUF.
+require STMSPaperUFKernel Resumable.
+clone include STMSPaperUFKernel.
 
 type astate, pstate, xstate.
 
-type aq = [
-  | AQOracle of in_t
-  | AQGen of int
-  | AQCorrupt of int
-  | AQSign of int & msg & vk option list
-].
-type ar = [
-  | AROracle of out_t
-  | ARGen of vk option
-  | ARCorrupt of sk option
-  | ARSign of STMS.row option
-].
 type ain = [ ASetW of (rpp * ps_pp) | AForge of astate ].
-type aout = [ AWeights of int list | AForgery of (vk option list * avk * msg * prf) ].
+
+op raw_call (read:astate -> raw_state) (x:ain) =
+ with x=ASetW p => RawWeights p
+ with x=AForge st => RawForge (read st).
+op public_call (read:astate -> public_state) (x:ain) =
+ with x=ASetW p => initial
+ with x=AForge st => {|(read st) with forging=true|}.
 
 clone Resumable as AM with
   type input <- ain,
@@ -81,6 +75,38 @@ module Adversary (O : MS.Oracle) (G : STMS.GOracles) = {
   proc forge() : vk option list * avk * msg * prf = {
     var r, out;
     r <@ AM.Direct(AForgeOracle(O, G)).main(AForge st, abudget (AForge st));
+    st <- (oget r).`1;
+    out <- ([], witness, witness, witness);
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights _ => { }
+      | AForgery f => { out <- f; }
+      end;
+    }
+    return out;
+  }
+}.
+
+module RawAdversary (O : MS.Oracle) (G : STMS.GOracles) = {
+  var st : raw_state
+
+  proc setw(p : rpp * ps_pp) : int list = {
+    var r, w;
+    r <@ RawAM.Direct(ASetWOracle(O)).main(RawWeights p, raw_budget (RawWeights p));
+    st <- (oget r).`1;
+    w <- [];
+    if (r <> None) {
+      match (oget r).`2 with
+      | AWeights ws => { w <- ws; }
+      | AForgery _ => { }
+      end;
+    }
+    return w;
+  }
+
+  proc forge() : vk option list * avk * msg * prf = {
+    var r, out;
+    r <@ RawAM.Direct(AForgeOracle(O, G)).main(RawForge st, raw_budget (RawForge st));
     st <- (oget r).`1;
     out <- ([], witness, witness, witness);
     if (r <> None) {
