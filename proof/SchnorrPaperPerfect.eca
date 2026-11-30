@@ -1,0 +1,171 @@
+(* The paper aborts on a rejected signing query. In the comparison game
+   the adapter suppresses the final test by returning an inadmissible
+   list, or by corrupting the selected handle after an aborted run. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrGeneratedPerfect.
+clone include SchnorrGeneratedPerfect.
+
+module PaperSigCorr (A : MS.Adv_HM) = {
+  proc main() : bool = {
+    var i, m, s, b;
+
+    b <- false;
+    Abort.failed <- false;
+    UniformRO.init();
+    MS.MSO(Native, UniformRO).init();
+    (i, m) <@ A(PaperRO(UniformRO), PaperO(Native,UniformRO)).run(MS.MSO.pp);
+    if (!Abort.failed /\ i \in MS.MSO.hon /\ msp_dom m) {
+      s <@ Native(UniformRO).sig(MS.MSO.pp, oget MS.MSO.sk.[i], m);
+      b <@ Native(UniformRO).ver(MS.MSO.pp, oget MS.MSO.vk.[i], m, s);
+      b <- !b;
+    }
+    return b;
+  }
+}.
+
+module SigCorrAbortAdapter (A : MS.Adv_HM) (R : MS.Oracle) (O : MS.GOracles) = {
+ proc run(pp : pp) : int * msg = {
+  var i,m; var sk;
+  Stop.failed <- false;
+  (i,m) <@ A(StopRO(R),StopO(O)).run(pp);
+  if (Stop.failed) { sk <@ O.corrupt(i); }
+  return (i,m);
+ }
+}.
+lemma paper_sig_corr_zero (A <: MS.Adv_HM {-Stop,-Abort,-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[PaperSigCorr(A).main() @ &m : res]=0%r.
+proof.
+rewrite -(uniform_sig_corr (SigCorrAbortAdapter(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; symmetry; proc.
+inline SigCorrAbortAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+seq 6 5 : (={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2} /\
+ !b{1} /\ !b{2} /\ i0{1}=i{2} /\ m0{1}=m{2}).
++ call (: ={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2}).
+  - by proc; sp; if => //; sim.
+  - by proc; sp; if => //; sim.
+  - conseq (sign_eq UniformRO Native) => /> /#.
+  - by proc; sp; if => //; sim.
+  by inline *; auto.
+if{1}.
++ rcondf{2} 1; first by move=> &run; auto => /> /#.
+  inline MS.MSO(Native,UniformRO).corrupt; sp; rcondf{1} 1; first by move=> &run; auto => />; smt(in_fsetD in_fset1).
+  by auto => /> /#.
+sp; if; first by auto => /> /#.
++ sim (: ={glob MS.MSO,glob UniformRO}); by auto => /> /#.
+by auto => /> /#.
+qed.
+
+module PaperAggCorr (A : MS.Adv_AggCorr) = {
+  proc main() : bool = {
+    var m, vks, ss, ok, b, i;
+
+    b <- false;
+    Abort.failed <- false;
+    UniformRO.init();
+    MS.MSO(Native, UniformRO).init();
+    (m, vks, ss) <@ A(PaperRO(UniformRO), PaperO(Native,UniformRO)).run(MS.MSO.pp);
+    if (!Abort.failed /\ msp_dom m /\ 1 <= size vks /\ size ss = size vks) {
+      ok <- true;
+      i  <- 0;
+      while (i < size vks) {
+        b  <@ Native(UniformRO).ver(MS.MSO.pp, nth witness vks i, m, nth witness ss i);
+        ok <- ok /\ b;
+        i  <- i + 1;
+      }
+      b <- false;
+      if (ok) {
+        b <@ MS.ListVer(Native, UniformRO).run(MS.MSO.pp, m, zip vks ss);
+        b <- !b;
+      }
+    }
+    return b;
+  }
+}.
+
+module AggCorrAbortAdapter (A : MS.Adv_AggCorr) (R : MS.Oracle) (O : MS.GOracles) = {
+ proc run(pp : pp) : msg * elem list * sig list = {
+  var m,vks,ss;
+  Stop.failed <- false;
+  (m,vks,ss) <@ A(StopRO(R),StopO(O)).run(pp);
+  if (Stop.failed) { vks <- []; }
+  return (m,vks,ss);
+ }
+}.
+lemma paper_agg_corr_zero (A <: MS.Adv_AggCorr {-Stop,-Abort,-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[PaperAggCorr(A).main() @ &m : res]=0%r.
+proof.
+rewrite -(uniform_agg_corr (AggCorrAbortAdapter(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; symmetry; proc.
+inline AggCorrAbortAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+seq 6 5 : (={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2} /\
+ !b{1} /\ !b{2} /\ m0{1}=m{2} /\ vks0{1}=vks{2} /\ ss0{1}=ss{2}).
++ call (: ={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2}).
+  - by proc; sp; if => //; sim.
+  - by proc; sp; if => //; sim.
+  - conseq (sign_eq UniformRO Native) => /> /#.
+  - by proc; sp; if => //; sim.
+  by inline *; auto.
+if{1}.
++ rcondf{2} 1; first by move=> &run; auto => /> /#.
+  sp; rcondf{1} 1; first by move=> &run; auto => /> /#.
+  by auto => /> /#.
+sp; if; first by auto => /> /#.
++ sim (: ={glob MS.MSO,glob UniformRO}); by auto => /> /#.
+by auto => /> /#.
+qed.
+
+module PaperBatch (A : MS.Adv_Batch) = {
+  proc main() : bool = {
+    var m, l, bad, b, i;
+
+    b <- false;
+    Abort.failed <- false;
+    UniformRO.init();
+    MS.MSO(Native, UniformRO).init();
+    (m, l) <@ A(PaperRO(UniformRO), PaperO(Native,UniformRO)).run(MS.MSO.pp);
+    if (!Abort.failed /\ msp_dom m /\ l <> []) {
+      bad <- false;
+      i   <- 0;
+      while (i < size l) {
+        b   <@ Native(UniformRO).ver(MS.MSO.pp, (nth witness l i).`1, m, (nth witness l i).`2);
+        bad <- bad \/ !b;
+        i   <- i + 1;
+      }
+      b <@ MS.ListVer(Native, UniformRO).run(MS.MSO.pp, m, l);
+      b <- b /\ bad;
+    }
+    return b;
+  }
+}.
+
+module BatchAbortAdapter (A : MS.Adv_Batch) (R : MS.Oracle) (O : MS.GOracles) = {
+ proc run(pp : pp) : msg * (elem * sig) list = {
+  var m,l;
+  Stop.failed <- false;
+  (m,l) <@ A(StopRO(R),StopO(O)).run(pp);
+  if (Stop.failed) { l <- []; }
+  return (m,l);
+ }
+}.
+lemma paper_batch_zero (A <: MS.Adv_Batch {-Stop,-Abort,-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO}) &m :
+ Pr[PaperBatch(A).main() @ &m : res]=0%r.
+proof.
+rewrite -(uniform_batch (BatchAbortAdapter(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; symmetry; proc.
+inline BatchAbortAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run.
+seq 6 5 : (={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2} /\
+ !b{1} /\ !b{2} /\ m0{1}=m{2} /\ l0{1}=l{2}).
++ call (: ={glob MS.MSO,glob UniformRO} /\ Stop.failed{1}=Abort.failed{2}).
+  - by proc; sp; if => //; sim.
+  - by proc; sp; if => //; sim.
+  - conseq (sign_eq UniformRO Native) => /> /#.
+  - by proc; sp; if => //; sim.
+  by inline *; auto.
+if{1}.
++ rcondf{2} 1; first by move=> &run; auto => /> /#.
+  sp; rcondf{1} 1; first by move=> &run; auto => /> /#.
+  by auto => /> /#.
+sp; if; first by auto => /> /#.
++ sim (: ={glob MS.MSO,glob UniformRO}); by auto => /> /#.
+by auto => /> /#.
+qed.

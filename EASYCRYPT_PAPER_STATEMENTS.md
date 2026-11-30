@@ -1,6 +1,21 @@
 # Paper and EasyCrypt fidelity
 
-Paper: Overleaf `a494677` · EasyCrypt working tree based on `59ef49a`. Five theorems, compared at the level of probability bounds. Paper sources are cited by their path in the Overleaf project, which is not part of this repository.
+Paper: Overleaf `a494677` · EasyCrypt base `15a2eee` with the subsequent checked milestones described below. Five theorems, compared at the level of probability bounds. Paper sources are cited by their path in the Overleaf project, which is not part of this repository.
+
+## Consolidated gap summary
+
+| Scope | Proved | Open for fidelity to the paper |
+|---|---|---|
+| Modular STMS (ii), (iii) | The paper-game probability bounds and coefficients check. Parts (i) and (iv) also cover the oracle-aware VC. | Carry VC access to the shared oracle, randomized auxiliary data, and randomized openings through the complete correctness and unforgeability proofs. The honest-opening and extracted-opening binding lemmas are available. |
+| Generic MS interface | The modular, lottery, and hash bounds cover schemes with oracle-free message membership and projection. Schnorr satisfies this condition. | Allow `MS.Msp` and `MS.Proj` to consult the shared oracle throughout the generic games and reductions. This is one restriction shared by all three applications. |
+| Standalone Schnorr (i)–(viii) | All in-scope probability bounds use a sampled group, a common lazy oracle, and paper games. | Closed. |
+| Both lottery theorems | Both cover a generic deterministic commitment and arbitrary digest type. The STMS registry instantiates them. | Allow commitment setup and evaluation to query the shared non-lottery oracle. |
+| Lottery fixing only | The bound holds for every formal selector. A transfer lemma covers the paper selector under two premises. | For the actual reduction, prove that projecting the paper prefix preserves its joint law with the valid opening, and that further prefix history gives no additional information about that opening given the formal observation. |
+| Separate Schnorr STMS end-to-end corollary | The fixed-group composition and the arithmetic for averaging signed DDH gaps are checked. | State the composition on paper UF and relate its sampled-group execution to the probabilities in the averaged bound. |
+
+The hash theorem’s key-dependent encoding, finite uniform range, normalization, and real-game budget are covered. Its remaining restriction is the shared MS interface above. Modular (iii) uses `PS.Extract` and `VC.Binding` directly. Their winning conditions match the paper, and the VC target inherits the modular VC restriction.
+
+The paper also states costs for the reductions in modular (iii) and Schnorr (iv). EasyCrypt proves the probability inequalities and relevant source-game budgets. A complete accounting of the reductions’ executions, oracle calls, and final verifications is outside the agreed comparison scope.
 
 **Reading the game transfers.** A paper source game can use a one-sided bound when the goal is an upper bound on its success. A reduction on the right needs its own transfer. The Schnorr projection-UF and modular STMS corollaries now provide those target transfers explicitly. The reductions check publicly visible query conditions locally and forward admissible queries. [MS target transfers](proof/MSPaperTargets.eca) · [Modular STMS corollaries](proof/STMSPaperSecurity.eca)
 
@@ -12,7 +27,7 @@ Paper: Overleaf `a494677` · EasyCrypt working tree based on `59ef49a`. Five the
 
 - Part (i), `paper_modular_security_i`, gives zero error in the paper Avk-Corr game.
 - Part (ii), `paper_modular_security_ii`, bounds paper aggregate-correctness error by paper AVK-CR, $Q_{\mathrm{gen}}$ times the absolute RandExt advantage $|2\Pr[\mathrm{win}]-1|$, and the coverage tail. The generation budget is measured on the real signing experiment with the paper adapter.
-- Part (iii), `paper_modular_security_iii`, gives the six terms for paper aggregate unforgeability with coefficients 1, 1, 1, 2, 1, 1. The proof identifies the concrete reductions’ AVK-CR, Batch, Agg-UF and UnGrind scores in the paper games. Extract and VC binding retain their existing public finalizers.
+- Part (iii), `paper_modular_security_iii`, gives the six terms for paper aggregate unforgeability with coefficients 1, 1, 1, 2, 1, 1. The proof identifies the concrete reductions’ AVK-CR, Batch, Agg-UF and UnGrind scores in the paper games. The other two targets appear directly as `PS.Extract` and `VC.Binding`. Extract verifies the proof, supplies the proof-system oracle trace to the extractor, and scores a missing or invalid witness. Binding checks two openings of different entries at the same commitment and position. Its oracle-free VC interface is the remaining generality issue. [Extract](proof/ProofSystem.eca) · [Binding](proof/VectorCommitment.eca)
 - Part (iv), `paper_modular_security_iv`, bounds paper AVK-CR by VC binding with coefficient one. Its finalizer explicitly rejects a missing aggregate key and stops at the first failed check.
 
 The four corollaries use perfect VC correctness on admissible entries, a standing hypothesis of the paper. For (i) and (iv), `scheme_modular_i` and `scheme_modular_iv` prove the bounds for the oracle-aware STMS construction. They allow VC setup, commitment, opening and verification to access the shared random oracle. Only the commitment value and verification decision are fixed by the oracle table and public inputs. Auxiliary data and openings may be randomized. The part (iv) reduction opens each registry with its own honest auxiliary data and submits the two openings to the VC binding game. [Oracle-aware construction and theorems](proof/STMSOracleVCScheme.eca) · [Key reductions](proof/STMSOracleVC.eca)
@@ -71,6 +86,10 @@ Parts (i), (ii), and (viii) also check with the same `UniformRO`. The lemma `uni
 The two hash keys are sampled independently from separately specified lossless distributions, which include uniform bit-string samplers as a special case.
 
 Paper: `appendix/appendixD-schnorr-ms-proofs.tex` · [Scheme](proof/SchnorrMS.eca) · [Bounds](proof/SchnorrROM.eca)
+
+**Standalone paper games.** `paper_sig_corr_zero`, `paper_agg_corr_zero`, and `paper_batch_zero` give zero error for any adversary in the paper’s abort-on-failed-signing-query experiments. On a legal run, the adapter preserves the output and all oracle answers. After a failed check it suppresses the final test in the comparison game, yielding equality of success probabilities. [Paper-game theorems](proof/SchnorrPaperPerfect.eca)
+
+**End-to-end STMS corollary.** The final composition uses `T.STMS.UF` and one fixed group. The signed bound and the arithmetic for averaging over descriptions are checked. A single composed paper-UF experiment that samples the group and realizes those conditional probabilities remains open. The standalone Schnorr theorem already uses a sampled group. [Final corollary](proof/SchnorrSTMSFinal.eca) · [Averaging lemma](proof/DDHGapAveraging.ec)
 
 ## RO hash unpredictability · `thm:ro-hash-unpredictable-outputs`
 

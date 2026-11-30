@@ -22,7 +22,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/STMSMachineFinalize.eca \
        proof/SchnorrMS.eca proof/SchnorrROM.eca proof/SchnorrPaperSecurity.eca proof/SchnorrRealBudget.eca \
        proof/SchnorrGenerated.eca proof/SchnorrGeneratedUnique.eca proof/SchnorrGeneratedProjUF.eca proof/SchnorrGeneratedDDH.eca proof/SchnorrNativeReduction.eca proof/SchnorrNativeBudget.eca proof/SchnorrGroupInstance.eca \
-       proof/SchnorrGroupGames.eca proof/SchnorrGroupReduction.eca proof/SchnorrGroupBudget.eca proof/SchnorrGeneratedSecurity.eca proof/SchnorrGeneratedAggregate.eca proof/SchnorrGeneratedROM.eca proof/SchnorrGeneratedPerfect.eca \
+       proof/SchnorrGroupGames.eca proof/SchnorrGroupReduction.eca proof/SchnorrGroupBudget.eca proof/SchnorrGeneratedSecurity.eca proof/SchnorrGeneratedAggregate.eca proof/SchnorrGeneratedROM.eca proof/SchnorrGeneratedPerfect.eca proof/SchnorrPaperPerfect.eca \
        proof/SchnorrCanon.eca proof/SchnorrPaperGames.eca \
        proof/SchnorrOracle.eca proof/SchnorrProduct.eca \
        proof/SchnorrSTMS.eca proof/SchnorrSTMSGames.eca proof/SchnorrSTMSTermination.eca \
