@@ -6,7 +6,7 @@ Paper: Overleaf `a494677` · EasyCrypt base `15a2eee` with the subsequent checke
 
 | Scope | Proved | Open for fidelity to the paper |
 |---|---|---|
-| Modular STMS (ii), (iii) | The paper-game probability bounds and coefficients check. Parts (i) and (iv) also cover the oracle-aware VC. | Carry VC access to the shared oracle, randomized auxiliary data, and randomized openings through the complete correctness and unforgeability proofs. The honest-opening and extracted-opening binding lemmas are available. |
+| Modular STMS (ii), (iii) | The paper-game probability bounds and coefficients check. Parts (i) and (iv) also cover the oracle-aware VC. | Carry VC access to the shared oracle, randomized auxiliary data, and randomized openings through the complete correctness and unforgeability proofs. Honest rows cover their winning slots, and sufficient coverage produces a witness accepted by the oracle-aware relation. The extracted-opening binding lemma is also available. |
 | Generic MS interface | The modular, lottery, and hash bounds cover schemes with oracle-free message membership and projection. Schnorr satisfies this condition. | Allow `MS.Msp` and `MS.Proj` to consult the shared oracle throughout the generic games and reductions. This is one restriction shared by all three applications. |
 | Standalone Schnorr (i)–(viii) | All in-scope probability bounds use a sampled group, a common lazy oracle, and paper games. | Closed. |
 | Both lottery theorems | Both cover a generic deterministic commitment and arbitrary digest type. The STMS registry instantiates them. | Allow commitment setup and evaluation to query the shared non-lottery oracle. |
@@ -36,7 +36,7 @@ Paper: `appendix/appendixD-stms-security-details.tex` · [Parts i and iv](proof/
 
 **Gaps.**
 
-- The full bounds in (ii) and (iii) still use oracle-free VC operations with deterministic auxiliary data and openings, plus oracle-free MS projection and message-space tests. In the oracle-aware construction, `signed_open` proves that every returned honest share carries a valid registry opening. For (ii), `winning_row` proves that every winning lottery slot of an honest signer actually contributes a share with a valid opening and two verifying signatures to the returned row. [Row coverage](proof/STMSOracleVCCoverage.eca)
+- The full bounds in (ii) and (iii) still use oracle-free VC operations with deterministic auxiliary data and openings, plus oracle-free MS projection and message-space tests. In the oracle-aware construction, `signed_open` proves that every returned honest share carries a valid registry opening. For (ii), `winning_row` proves that every winning lottery slot of an honest signer actually contributes a share with a valid opening and two verifying signatures to the returned row. With those rows and no lottery shortfall, `covered_selection_accepts` proves that the selection used by the actual aggregator passes the executable proof relation. [Row coverage](proof/STMSOracleVCCoverage.eca) · [Selection and relation](proof/STMSOracleVCAggregation.eca)
 
 For (iii), `relation_opening_binding` bounds the probability that the actual proof relation accepts a registry discrepancy by VC binding, with coefficient one. This covers verification and projection using the shared oracle and accepts a witness from any source. Connecting all the signing hybrids and the extractor in (ii)–(iii) to these interfaces remains open. [Signing proof](proof/STMSOracleVCScheme.eca) · [Relation-to-binding proof](proof/STMSOracleVCOpening.eca)
 

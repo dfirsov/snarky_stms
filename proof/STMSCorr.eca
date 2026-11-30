@@ -82,28 +82,31 @@ op valid_share h (p : rpp) (a : avk) (m : msg) (g : share) =
   /\ ver_f h p.`1 g.`s_vk (enc_full m) g.`s_sig
   /\ share_ok g.
 
+abstract theory ShareSelection.
+op candidate_ok : (in_t -> out_t) -> rpp -> avk -> msg -> share -> bool.
+
 op scan_f h (p : rpp) (a : avk) (m : msg) (cs : share list) (sel : share list)
           (js : int fset) : share list =
   with cs = [] => sel
   with cs = g :: cs' =>
     if size sel < t then
-      if ! (g.`s_idx \in js) /\ valid_share h p a m g
+      if ! (g.`s_idx \in js) /\ candidate_ok h p a m g
       then scan_f h p a m cs' (sel ++ [g]) (js `|` fset1 g.`s_idx)
       else scan_f h p a m cs' sel js
     else sel.
 
 (* Lottery indices of the valid candidates.                             *)
 op vidx h p a m (cs : share list) =
-  oflist (map (fun (g : share) => g.`s_idx) (filter (valid_share h p a m) cs)).
+  oflist (map (fun (g : share) => g.`s_idx) (filter (candidate_ok h p a m) cs)).
 
 op idx_le (g1 g2 : share) = g1.`s_idx <= g2.`s_idx.
 op idx_lt (g1 g2 : share) = g1.`s_idx < g2.`s_idx.
 
 lemma scan_valid h p a m cs sel js :
-  all (valid_share h p a m) sel => all (valid_share h p a m) (scan_f h p a m cs sel js).
+  all (candidate_ok h p a m) sel => all (candidate_ok h p a m) (scan_f h p a m cs sel js).
 proof.
 elim: cs sel js => //= g cs ih sel js hs.
-case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ candidate_ok h p a m g).
 - by move=> [_ hv]; apply ih; rewrite all_cat hs /= hv.
 by move=> _; apply ih.
 qed.
@@ -113,14 +116,14 @@ lemma scan_mem h p a m cs sel js g :
 proof.
 elim: cs sel js => //= g' cs ih sel js.
 case: (size sel < t) => _; last by move=> ->.
-by case: (! (g'.`s_idx \in js) /\ valid_share h p a m g') => _ /ih; rewrite ?mem_cat /=; smt().
+by case: (! (g'.`s_idx \in js) /\ candidate_ok h p a m g') => _ /ih; rewrite ?mem_cat /=; smt().
 qed.
 
 lemma scan_size h p a m cs sel js :
   size sel <= t => size (scan_f h p a m cs sel js) <= t.
 proof.
 elim: cs sel js => //= g cs ih sel js hs.
-case: (size sel < t) => // hlt; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+case: (size sel < t) => // hlt; case: (! (g.`s_idx \in js) /\ candidate_ok h p a m g).
 - by move=> _; apply ih; rewrite size_cat /=; smt().
 by move=> _; apply ih.
 qed.
@@ -135,11 +138,11 @@ elim: cs sel js => /= [| g cs ih] sel js hs.
 - by rewrite /vidx /= -set0E fset0D fcards0; smt().
 case: (size sel < t) => hlt; last by smt().
 have hv : vidx h p a m (g :: cs)
-          = (if valid_share h p a m g then fset1 g.`s_idx else fset0) `|` vidx h p a m cs.
-- rewrite /vidx /=; case: (valid_share h p a m g) => _ /=.
+          = (if candidate_ok h p a m g then fset1 g.`s_idx else fset0) `|` vidx h p a m cs.
+- rewrite /vidx /=; case: (candidate_ok h p a m g) => _ /=.
   + by rewrite oflist_cons.
   by rewrite fset0U.
-case: (! (g.`s_idx \in js) /\ valid_share h p a m g) => [[hn hvg] | hng].
+case: (! (g.`s_idx \in js) /\ candidate_ok h p a m g) => [[hn hvg] | hng].
 - have := ih (sel ++ [g]) (js `|` fset1 g.`s_idx) _; 1: by rewrite size_cat /=; smt().
   rewrite size_cat /=.
   have : card (vidx h p a m (g :: cs) `\` js)
@@ -154,7 +157,7 @@ case: (! (g.`s_idx \in js) /\ valid_share h p a m g) => [[hn hvg] | hng].
 have := ih sel js hs.
 have : card (vidx h p a m (g :: cs) `\` js) <= card (vidx h p a m cs `\` js).
 - rewrite hv; apply subset_leq_fcard => x; rewrite !(in_fsetU, in_fsetD, in_fset1).
-  case: (valid_share h p a m g) => hvg; rewrite ?in_fset1 ?in_fset0; smt().
+  case: (candidate_ok h p a m g) => hvg; rewrite ?in_fset1 ?in_fset0; smt().
 smt().
 qed.
 
@@ -184,7 +187,7 @@ have hcs' : sorted idx_le cs by apply (path_sorted _ g).
 have hgcs : forall g'', g'' \in cs => g.`s_idx <= g''.`s_idx.
 - have := order_path_min idx_le _ g cs hcs; 1: by rewrite /idx_le; smt().
   by move/allP => hh g'' /hh.
-case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ valid_share h p a m g).
+case: (size sel < t) => // _; case: (! (g.`s_idx \in js) /\ candidate_ok h p a m g).
 - move=> [hn _]; apply ih => //.
   + apply sorted_lt_rcons => //; apply/allP => y hy.
     have := hle y g hy _ => //; have := hjs y hy; rewrite /idx_lt; smt().
@@ -213,7 +216,7 @@ proof. by have := cand_sorted_idx sigma; rewrite /idx_le. qed.
 lemma scan_full h p a m cs :
   sorted idx_le cs => t <= card (vidx h p a m cs) =>
   let s = scan_f h p a m cs [] fset0 in
-  size s = t /\ all (valid_share h p a m) s /\ sorted idx_lt s
+  size s = t /\ all (candidate_ok h p a m) s /\ sorted idx_lt s
   /\ (forall g, g \in s => g \in cs).
 proof.
 move=> hs hc /=; split.
@@ -240,6 +243,22 @@ apply subset_leq_fcard => x; rewrite mem_oflist => /mapP [j [hj' ->]].
 move: hj'; rewrite mem_filter mem_range => -[hc hr].
 by apply hj.
 qed.
+
+lemma scan_step h p a m (cs : share list) sel js :
+  cs <> [] => size sel < t =>
+  scan_f h p a m cs sel js =
+  let g = head witness cs in
+  if ! (g.`s_idx \in js) /\ candidate_ok h p a m g
+  then scan_f h p a m (behead cs) (sel ++ [g]) (js `|` fset1 g.`s_idx)
+  else scan_f h p a m (behead cs) sel js.
+proof. by case: cs => //= g cs; rewrite ltzNge => ->. qed.
+
+lemma scan_stop h p a m cs sel js :
+  t <= size sel => scan_f h p a m cs sel js = sel.
+proof. by case: cs => //= g cs hs; rewrite ltzNge hs. qed.
+
+end ShareSelection.
+clone include ShareSelection with op candidate_ok <- valid_share.
 
 lemma lrow_nth h pms hk s v x j :
   1 <= j <= n =>
@@ -382,15 +401,6 @@ have hl : l = head witness l :: behead l by apply/eq_sym/head_behead.
 by move: hni hneq; rewrite {1}hl /=; smt().
 qed.
 
-lemma scan_step h p a m (cs : share list) sel js :
-  cs <> [] => size sel < t =>
-  scan_f h p a m cs sel js =
-  let g = head witness cs in
-  if ! (g.`s_idx \in js) /\ valid_share h p a m g
-  then scan_f h p a m (behead cs) (sel ++ [g]) (js `|` fset1 g.`s_idx)
-  else scan_f h p a m (behead cs) sel js.
-proof. by case: cs => //= g cs; rewrite ltzNge => ->. qed.
-
 lemma vc_pos_fail pvc vks ws (tt : int fset) :
   vc_bad pvc vks ws tt => vc_fail pvc (registry vks ws) (vc_pos pvc vks ws tt).
 proof. by rewrite /vc_bad /vc_pos => h; apply (nth_find 0 (vc_fail pvc (registry vks ws)) (elems tt) h). qed.
@@ -414,10 +424,6 @@ have := subset_leq_fcard S (oflist (range 1 (nn + 1))) _.
 - by move=> i /hS hi; rewrite mem_oflist mem_range /#.
 by rewrite uniq_card_oflist ?range_uniq size_range /#.
 qed.
-
-lemma scan_stop h p a m cs sel js :
-  t <= size sel => scan_f h p a m cs sel js = sel.
-proof. by case: cs => //= g cs hs; rewrite ltzNge hs. qed.
 
 (* ==================================================================== *)
 (* The coverage tail ([eq:stms-honest-coverage-tail] of the paper and   *)

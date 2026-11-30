@@ -1,0 +1,246 @@
+(* The witness the actual aggregator passes to the proof system. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCCoverage.
+clone include STMSOracleVCCoverage.
+clone ShareSelection as RegistryScan with op candidate_ok <- acceptable.
+
+op terminal_rows h (p:rpp) a m (skm:(int,sk) fmap) (vkm:(int,vk) fmap) ws
+ (tt:int fset) (sigma:(int,(vk * share option) list) fmap) =
+ forall i, i \in tt => forall j, 1<=j<=n =>
+ wins h p (oget skm.[i]) (oget vkm.[i]) m ws i j =>
+ exists rw g, sigma.[i]=Some rw /\ (oget vkm.[i],Some g) \in rw /\
+ acceptable h p a m g /\ g.`s_idx=j.
+
+lemma sufficient_coverage h (p:rpp) a m skm vkm ws tt sigma :
+ terminal_rows h p a m skm vkm ws tt sigma =>
+ !short_real h p.`1 p.`2 skm vkm ws (wtotal ws) m tt =>
+ let s=RegistryScan.scan_f h p a m (candidates sigma) [] fset0 in
+ size s=t /\ all (acceptable h p a m) s /\ sorted RegistryScan.idx_lt s.
+proof.
+move=> hr hs /=.
+have hc : t<=card (RegistryScan.vidx h p a m (candidates sigma)).
++ have := RegistryScan.cover_vidx h p a m (candidates sigma) (ths_of ws (wtotal ws) tt)
+   (map (fun i => lrow h p.`1 p.`2 (oget skm.[i]) (oget vkm.[i]) (enc_top m.`1)) (elems tt)) _.
+  - move=> j hj hcov.
+    have [i [hi hlt]] := covered_pos _ ws (wtotal ws) tt j _ hj hcov; first by move=> i; apply size_lrow.
+    have [rw g [#] hrow hg hv hidx] := hr i hi (j+1) _ _; first smt().
+    * by rewrite /wins /=.
+    rewrite /RegistryScan.vidx mem_oflist -hidx; apply map_f.
+    rewrite mem_filter hv /=; apply (cand_mem _ i rw (oget vkm.[i])) => //.
+    by move: hv; rewrite /acceptable.
+  by move: hs; rewrite /short_real; smt().
+by have := RegistryScan.scan_full h p a m (candidates sigma) (RegistryScan.cand_sorted sigma) hc; smt().
+qed.
+
+op relation_at h (p : rpp) (x : avk * msg) (z : share list) =
+  let a  = x.`1 in
+  let m  = x.`2 in
+  let ak = akey_f h p.`1 (map (fun g => g.`s_vk) z) in
+  let tt = asig_f h p.`1 (top_list z) in
+  let tb = asig_f h p.`1 (full_list z) in
+     mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
+  /\ ak <> None /\ tt <> None
+  /\ aver_f h p.`1 (oget ak) (enc_top m.`1) (oget tt)
+  /\ all (eligible_at h p a m) z
+  /\ tb <> None
+  /\ aver_f h p.`1 (oget ak) (enc_full m) (oget tb).
+
+module SelectedRelation (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (RO : MS.Oracle) = {
+ proc check(p:rpp, a:avk, m:msg, sigma:STMS.family) : bool = {
+   var sel,b;
+   sel <@ AggregateSelection(V,J,MSc,H,RO).select(p,a,m,sigma);
+   b <@ OracleRS(V,J,MSc,H,RO).eval(p,(a,m),sel);
+   return b;
+ }
+}.
+
+section Selection.
+declare module V <: OracleVC {-FO}.
+declare module J <: OracleProjection {-FO,-V}.
+declare module MSc <: MS.Scheme {-FO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-V,-J,-MSc}.
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom ver_value h p k m s : hoare [MSc(FO).ver : arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s].
+
+lemma eligible_value h (p0:rpp) a0 m0 g0 :
+ hoare [OracleRS(V,J,MSc,H,FO).eligible :
+ arg=(p0,a0,m0,g0) /\ FO.h=h ==> res=eligible_at h p0 a0 m0 g0].
+proof.
+proc; seq 3 : (p=p0 /\ a=a0 /\ m=m0 /\ g=g0 /\ FO.h=h /\ !b /\
+ ok=(g0.`s_pos<=a0.`2 /\ verifies h p0.`3 a0.`1 g0.`s_pos (claimed g0) g0.`s_open)).
++ sp; if; last by auto => /> /#.
+  call (verify_value h p0.`3 a0.`1 g0.`s_pos (claimed g0) g0.`s_open); by auto => /> /#.
+if; last by auto => />; rewrite /eligible_at; smt().
+seq 1 : (#pre /\ zf=project_at h p0.`1 g0.`s_stop).
++ call (proj_value h p0.`1 g0.`s_stop); by auto => /> /#.
+if; last by auto => />; rewrite /eligible_at; smt().
+sp; if; last by auto => />; rewrite /eligible_at; smt().
+wp; ecall (hash_value h p0.`2 (oget l)).
+by skip => />; rewrite /eligible_at; smt().
+qed.
+
+local lemma passes_value h (p0:rpp) a0 m0 g0 :
+ hoare [AggregateSelection(V,J,MSc,H,FO).passes :
+ arg=(p0,a0,m0,g0) /\ FO.h=h /\ share_ok g0 ==> res=acceptable h p0 a0 m0 g0].
+proof.
+proc.
+seq 1 : (p=p0 /\ a=a0 /\ m=m0 /\ g=g0 /\ FO.h=h /\ share_ok g0 /\ ok=eligible_at h p0 a0 m0 g0).
++ call (eligible_value h p0 a0 m0 g0); by auto => /> /#.
+seq 1 : (p=p0 /\ m=m0 /\ g=g0 /\ FO.h=h /\ share_ok g0 /\
+ ok=(eligible_at h p0 a0 m0 g0 /\ ver_f h p0.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop)).
++ if; last by auto => /> /#.
+  call (ver_value h p0.`1 g0.`s_vk (enc_top m0.`1) g0.`s_stop); by auto => /> /#.
+if; last by auto => />; rewrite /acceptable; smt().
+call (ver_value h p0.`1 g0.`s_vk (enc_full m0) g0.`s_sig); by auto => />; rewrite /acceptable; smt().
+qed.
+
+lemma selection_value h (p0:rpp) a0 m0 sg0 :
+ hoare [AggregateSelection(V,J,MSc,H,FO).select :
+ arg=(p0,a0,m0,sg0) /\ FO.h=h ==>
+ res=RegistryScan.scan_f h p0 a0 m0 (candidates sg0) [] fset0].
+proof.
+proc; while (p=p0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ all share_ok cands /\
+ RegistryScan.scan_f h p0 a0 m0 cands sel js=
+ RegistryScan.scan_f h p0 a0 m0 (candidates sg0) [] fset0).
++ exlim (head witness cands) => g0; sp; if.
+  - seq 1 : (p=p0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ all share_ok cands /\ g=g0 /\
+    ok=acceptable h p0 a0 m0 g0 /\ (if acceptable h p0 a0 m0 g0 then
+    RegistryScan.scan_f h p0 a0 m0 cands (sel++[g0]) (js `|` fset1 g0.`s_idx)
+    else RegistryScan.scan_f h p0 a0 m0 cands sel js)=
+    RegistryScan.scan_f h p0 a0 m0 (candidates sg0) [] fset0).
+    * call (passes_value h p0 a0 m0 g0).
+      auto => /> &hr c0 hok hsc hne hsz hidx.
+      have hc : c0=head witness c0 :: behead c0 by rewrite head_behead.
+      have [hh hb] : share_ok (head witness c0) /\ all share_ok (behead c0)
+        by move: hok; rewrite {1}hc.
+      by move: hsc; rewrite (RegistryScan.scan_step _ _ _ _ c0) //= hidx => ->; smt().
+    by if; auto => /> /#.
+  auto => /> &hr c0 hok hsc hne hsz hidx.
+  have hc : c0=head witness c0 :: behead c0 by rewrite head_behead.
+  have [_ hb] : share_ok (head witness c0) /\ all share_ok (behead c0)
+    by move: hok; rewrite {1}hc.
+  by move: hsc; rewrite (RegistryScan.scan_step _ _ _ _ c0) //= hidx.
+auto => />; split; first by apply/allP => g /cand_ok.
+move=> c0 js0 sel hex hok <-.
+case: (c0=[]) => [-> // | hne]; rewrite RegistryScan.scan_stop //; smt().
+qed.
+
+lemma selected_witness h (p:rpp) a m skm vkm ws tt sigma :
+ terminal_rows h p a m skm vkm ws tt sigma =>
+ !short_real h p.`1 p.`2 skm vkm ws (wtotal ws) m tt =>
+ hoare [AggregateSelection(V,J,MSc,H,FO).select :
+ arg=(p,a,m,sigma) /\ FO.h=h ==>
+ size res=t /\ all (acceptable h p a m) res /\ sorted RegistryScan.idx_lt res].
+proof.
+move=> hr hs; have hf := sufficient_coverage h p a m skm vkm ws tt sigma hr hs.
+by conseq (selection_value h p a m sigma); smt().
+qed.
+declare axiom akey_value h p ks : hoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+declare axiom asig_value h p l : hoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l].
+declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
+
+lemma relation_value h p0 x0 z0 :
+ hoare [OracleRS(V,J,MSc,H,FO).eval :
+ arg=(p0,x0,z0) /\ FO.h=h ==> res=relation_at h p0 x0 z0].
+proof.
+proc; sp; if; last by auto => />; rewrite /relation_at; smt().
+seq 2 : (akms = akey_f h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f h p0.`1 (top_list z0)
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0 /\ !b
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
+         /\ FO.h = h).
+- ecall (asig_value h p0.`1 (top_list z0)).
+  ecall (akey_value h p0.`1 (map (fun g => g.`s_vk) z0)).
+  by skip => /> /#.
+if; last by auto => />; rewrite /relation_at; smt().
+seq 3 : (b = (aver_f h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+              /\ all (eligible_at h p0 a m) z)
+         /\ akms = akey_f h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
+         /\ FO.h = h).
+- while (0 <= i <= t
+         /\ b = (aver_f h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+                 /\ all (eligible_at h p0 a m) (take i z))
+         /\ akms = akey_f h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
+         /\ FO.h = h).
+  + wp; ecall (eligible_value h p a m (nth witness z i)).
+    skip => &hr [#] hi0 hit hb hak htt hakn httn hx hp hz hm hsz hok hs hh hbb hlt.
+    split; first by rewrite hh.
+    move=> _ r -> /=.
+    rewrite (take_nth witness) 1:/# -cats1 all_cat /=.
+    smt().
+  wp; ecall (aver_value h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)).
+  skip => /> &hr _ _ hsz _ _ _ _; split; 1: by rewrite take0; smt(ge1_t).
+  move=> i0 hn hi0 hit.
+  have := cat_take_drop i0 z0; smt(all_cat take_size).
+if; last by auto => />; rewrite /relation_at; smt().
+seq 2 : (tbod = asig_f h p0.`1 (full_list z0) /\ !b
+         /\ aver_f h p0.`1 (oget akms) (enc_top m.`1) (oget ttop)
+         /\ all (eligible_at h p0 a m) z
+         /\ akms = akey_f h p0.`1 (map (fun g => g.`s_vk) z0)
+         /\ ttop = asig_f h p0.`1 (top_list z0)
+         /\ akms <> None /\ ttop <> None
+         /\ (a, m) = x0 /\ p = p0 /\ z = z0
+         /\ mdom a m /\ size z = t /\ all share_ok z /\ idx_sorted z
+         /\ FO.h = h).
+- wp; ecall (asig_value h p0.`1 (full_list z0)).
+  by skip => /> /#.
+if; last by auto => />; rewrite /relation_at; smt().
+ecall (aver_value h p0.`1 (oget akms) (enc_full m) (oget tbod)).
+by skip => />; rewrite /relation_at; smt().
+qed.
+
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+lemma witness_relation h (p : rpp) a m sel :
+  pp_ok h p.`1 => mdom a m => size sel = t => all (acceptable h p a m) sel => sorted RegistryScan.idx_lt sel =>
+  relation_at h p (a, m) sel.
+proof.
+move=> hpp hmd hsz hall hsort.
+have hne : sel <> [] by smt(ge1_t).
+have htop := agg_ok h p.`1 (enc_top m.`1) (top_list sel) hpp _ _.
+- by rewrite /top_list; smt(size_map).
+- rewrite /top_list all_map; apply/allP => g hg /=.
+  by move/allP: hall => /(_ g hg); rewrite /acceptable.
+have hfull := agg_ok h p.`1 (enc_full m) (full_list sel) hpp _ _.
+- by rewrite /full_list; smt(size_map).
+- rewrite /full_list all_map; apply/allP => g hg /=.
+  by move/allP: hall => /(_ g hg); rewrite /acceptable.
+move: htop hfull; rewrite /listver_f /=.
+have -> : map fst (top_list sel) = map (fun g => g.`s_vk) sel by rewrite /top_list -map_comp.
+have -> : map fst (full_list sel) = map (fun g => g.`s_vk) sel by rewrite /full_list -map_comp.
+move=> [#] hak htt hav [#] _ htb hab.
+rewrite /relation_at /= hmd hsz /= hak htt hav htb hab /=.
+split; 1: by apply/allP => g hg; move/allP: hall => /(_ g hg); rewrite /acceptable.
+split; 1: by move: hsort; rewrite /idx_sorted /RegistryScan.idx_lt.
+by apply/allP => g hg; move/allP: hall => /(_ g hg); rewrite /acceptable.
+qed.
+
+lemma covered_selection_accepts h (p0:rpp) a0 m0 skm vkm ws tt sg0 :
+ pp_ok h p0.`1 => mdom a0 m0 =>
+ terminal_rows h p0 a0 m0 skm vkm ws tt sg0 =>
+ !short_real h p0.`1 p0.`2 skm vkm ws (wtotal ws) m0 tt =>
+ hoare [SelectedRelation(V,J,MSc,H,FO).check : arg=(p0,a0,m0,sg0) /\ FO.h=h ==> res].
+proof.
+move=> hp hm hr hs; proc.
+ecall (relation_value h p0 (a0,m0) sel).
+call (selected_witness h p0 a0 m0 skm vkm ws tt sg0 hr hs).
+auto => />; smt(witness_relation).
+qed.
+end section Selection.

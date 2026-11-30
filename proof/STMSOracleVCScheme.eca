@@ -15,6 +15,35 @@ module Components (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
    return (pms,k,q);
  }
 }.
+module AggregateSelection (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
+ (H : LH.Scheme) (RO : MS.Oracle) = {
+  proc passes(p : rpp, a : avk, m : msg, g : share) : bool = {
+    var ok;
+    ok <@ OracleRS(V,J,MSc,H,RO).eligible(p,a,m,g);
+    if (ok) { ok <@ MSc(RO).ver(p.`1,g.`s_vk,enc_top m.`1,g.`s_stop); }
+    if (ok) { ok <@ MSc(RO).ver(p.`1,g.`s_vk,enc_full m,g.`s_sig); }
+    return ok;
+  }
+
+  proc select(p : rpp, a : avk, m : msg, sigma : (int, (vk * share option) list) fmap) : share list = {
+    var cands,sel,js,g,ok;
+    cands <- candidates sigma;
+    sel <- [];
+    js <- fset0;
+    while (cands <> [] /\ size sel < t) {
+      g <- head witness cands;
+      cands <- behead cands;
+      if (! (g.`s_idx \in js)) {
+        ok <@ passes(p,a,m,g);
+        if (ok) {
+          sel <- sel ++ [g];
+          js <- js `|` fset1 g.`s_idx;
+        }
+      }
+    }
+    return sel;
+  }
+}.
 module SignatureAlgorithms (V : OracleVC) (J : OracleProjection) (MSc : MS.Scheme)
  (H : LH.Scheme) (P : PS.PS) (RO : MS.Oracle) = {
   proc kgen = STMSc(MSc,H,P,RO).kgen
@@ -58,30 +87,11 @@ module SignatureAlgorithms (V : OracleVC) (J : OracleProjection) (MSc : MS.Schem
   (* ASig(pp, avk, m, Sigma).                                           *)
   proc asig(pp : rpp * ps_pp, a : avk, m : msg,
             sigma : (int, (vk * share option) list) fmap) : prf option = {
-    var cands, sel, js, g, e, b1, b2, pi, r;
+    var sel, pi, r;
 
     r <- None;
     if (mdom a m) {
-      cands <- candidates sigma;
-      sel   <- [];
-      js    <- fset0;
-      while (cands <> [] /\ size sel < t) {
-        g     <- head witness cands;
-        cands <- behead cands;
-        if (! (g.`s_idx \in js)) {
-          e <@ OracleRS(V,J,MSc,H,RO).eligible(pp.`1, a, m, g);
-          if (e) {
-            b1 <@ MSc(RO).ver(pp.`1.`1, g.`s_vk, enc_top m.`1, g.`s_stop);
-            if (b1) {
-              b2 <@ MSc(RO).ver(pp.`1.`1, g.`s_vk, enc_full m, g.`s_sig);
-              if (b2) {
-                sel <- sel ++ [g];
-                js  <- js `|` fset1 g.`s_idx;
-              }
-            }
-          }
-        }
-      }
+      sel <@ AggregateSelection(V,J,MSc,H,RO).select(pp.`1,a,m,sigma);
       if (size sel = t) {
         pi <@ P(OracleRS(V,J,MSc,H,RO), RO).prove(pp.`2, (a, m), sel);
         r  <- Some pi;
