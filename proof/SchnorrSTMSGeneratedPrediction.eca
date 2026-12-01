@@ -1,0 +1,85 @@
+(* The sampled lottery driver's prediction reduction in the generated DDH game. *)
+require import AllCore List FSet FMap Distr Finite RealExp.
+require SchnorrSTMSGeneratedCanonicity.
+clone include SchnorrSTMSGeneratedCanonicity.
+clone Schedule.CoreLimits as Limits.
+module DDHPrediction = N.NativePred(N.ProjPredBudget.Capped(N.ProjPredBudget.Stopped(PaperPrediction))).
+module PredRO (R:N.MS.Oracle) = T.OmW(T.OmR(Route(R))).
+
+section Prediction.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+lemma paper_prediction_ll (R <: N.MS.Oracle {-PaperPrediction})
+ (G <: N.MS.GOracles {-PaperPrediction}) :
+ 1<=T.nN => 1<=T.qlot => islossless R.get => islossless G.gen =>
+ islossless G.corrupt => islossless G.sign => islossless PaperPrediction(R,G).run.
+proof.
+move=> hn hq hr hg hc hs.
+have ho := route_ll R hr.
+have hi : islossless T.OmR(Route(R)).get by proc; wp; call ho; auto.
+have hu : islossless PredRO(R).get by proc; sp; match; [auto | wp; call hi; auto].
+have hgen : islossless N.Guard(G).gen by proc; seq 1 : true => //; [call hg | if]; auto.
+have hcor : islossless N.Guard(G).corrupt by proc; wp; call hc; auto.
+have hsig : islossless N.Guard(G).sign by proc; sp; if; [call hs | ]; auto.
+have [hcap [ha [hp hx]]] := scheduler_budget.
+have hlo := Limits.oracle_prediction_lossless Native (Route(R)) (N.Guard(G)) ho hgen hcor hsig
+ keys_ll (compiled_start_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll)
+ (compiled_step_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll)
+ pstart_ll pstep_ll xstart_ll xstep_ll hcap ha hp hx
+ (native_setup_ll (PredRO(R))) (native_akey_ll (PredRO(R))) (native_asig_ll (PredRO(R)))
+ (native_aver_ll (PredRO(R)) hu) (native_ver_ll (PredRO(R)) hu) (native_gen_ll (PredRO(R)))
+ (native_sig_ll (PredRO(R)) hu) hn hq.
+proc; inline PredictionWithSide(Prediction,R,N.Guard(G)).run N.Handles.init.
+wp; call hlo; call side_ll; by auto.
+qed.
+
+declare axiom injective_encoding d u v : N.member d u => N.member d v => N.encode d u=N.encode d v => u=v.
+lemma sampled_lottery_prediction &m :
+ is_finite (support N.grpgen) => 0<=N.qchal => 0<=N.qsign_pred => 1<=T.nN => 1<=T.qlot =>
+ Pr[N.PaperProjPred(N.Native,N.UniformRO,PaperPrediction).main() @ &m : res] <=
+ (N.qsign_pred*(N.qchal+N.qsign_pred))%r/N.F.p%r +
+ `|Pr[N.Generated(N.RealDH(DDHPrediction)).main() @ &m : res]-
+   Pr[N.Generated(N.RandomDH(DDHPrediction)).main() @ &m : res]| + 3%r/N.F.p%r +
+ Pr[N.ProjPredBudget.PaperSession(PaperPrediction).main() @ &m :
+  !N.ProjPredBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns].
+proof.
+move=> hf hq hs hn hl.
+have h := N.generated_pred_overflow PaperPrediction injective_encoding _ hq hs _ &m hf.
++ move=> R G; exact (paper_prediction_ll R G hn hl).
++ by rewrite /N.qgen_pred.
+move: h; rewrite /N.qgen_pred /=; smt().
+qed.
+declare axiom lottery_encoding k x : T.hpar (T.hq k x)=Some(k,x).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+lemma sampled_driver_ddh &m c :
+ is_finite (support N.grpgen) => 0<=N.qchal => 0<=N.qsign_pred => 0<=c =>
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ 7*Schedule.budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res] <=
+ sqrt (T.qlot%r * Pr[T.VC.Binding(BindingVC).main() @ &m : res]) +
+ (c+max 0 T.t)%r/N.F.p%r +
+ Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m : c<N.CanonicalRun.used] +
+ (T.nN*T.qlot)%r * ((N.qsign_pred*(N.qchal+N.qsign_pred))%r/N.F.p%r +
+  `|Pr[N.Generated(N.RealDH(DDHPrediction)).main() @ &m : res]-
+    Pr[N.Generated(N.RandomDH(DDHPrediction)).main() @ &m : res]| + 3%r/N.F.p%r +
+  Pr[N.ProjPredBudget.PaperSession(PaperPrediction).main() @ &m :
+    !N.ProjPredBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns]) +
+ T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hf hq hs hc hd hw hv hl hn.
+have [hcap _] := scheduler_budget.
+have hlo : 1<=T.qlot by smt(Schedule.budget_stride_positive).
+have hn1 : 1<=T.nN by smt(T.ge1_nmax).
+have h := sampled_driver_targets keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ lottery_encoding topic_domain &m hd hw hv hl hn.
+have hp := sampled_lottery_prediction &m hf hq hs hn1 hlo.
+have hb := sampled_canonicity_challenges &m c hc.
+have hpos : 0%r <= (T.nN*T.qlot)%r by smt().
+smt().
+qed.
+end section Prediction.
