@@ -73,6 +73,9 @@ module Reference = {
  }
 }.
 
+op row_encoding h p x = forall s v j, kp_valid h p s v => domain_at h p x => 1<=j<=n =>
+ projf h p s x<>None /\ enc_lot x j (oget (projf h p s x))<>None.
+
 section Challenge.
 declare module D <: MessageSpace {-FO,-REO}.
 declare module J <: OracleProjection {-FO,-REO,-D}.
@@ -88,18 +91,16 @@ declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
  project_at h p res=projf h p sk0 x]=1%r.
 declare axiom hash_value h k l : phoare [H(FO).eval :
  arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
 
 local lemma challenge_cell h p k sk0 vk0 x0 j0 jj0 b0 :
- kp_valid h p sk0 vk0 => domain_at h p x0 => 1<=j0<=n => j0 \notin jj0 =>
+ row_encoding h p x0 => kp_valid h p sk0 vk0 => domain_at h p x0 => 1<=j0<=n => j0 \notin jj0 =>
  equiv [Q.challenge ~ Reference.cell :
  arg{1}=(x0,j0) /\ arg{2}=(b0,cell h p k sk0 x0 j0) /\ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\
  REO.b{1}=b0 /\ !REO.fl{1} /\ REO.jj{1}=jj0 /\ target_cache h p sk0 x0 REO.mstar{1} REO.zstar{1} ==>
  res{1}=Some res{2} /\ !REO.fl{1} /\ REO.jj{1}=jj0 `|` fset1 j0 /\
  REO.mstar{1}=Some x0 /\ REO.zstar{1}=projf h p sk0 x0].
 proof.
-move=> hk hd hj hf; have [hz he] := encoded h p sk0 vk0 x0 j0 hk hd hj.
+move=> encoding hk hd hj hf; have [hz he] := encoding sk0 vk0 j0 hk hd hj.
 proc; sp; rcondt{1} 1; first by auto.
 seq 1 0 : (#pre /\ ok{1}); first by call{1} (membership h p x0); auto => /> /#.
 rcondt{1} 1; first by auto => /> /#.
@@ -115,13 +116,13 @@ seq 1 0 : (#pre /\ v{1}=cell h p k sk0 x0 j0).
 if; [by auto => /> /# | by wp; rnd; auto => /> /# | by auto => /> /#].
 qed.
 lemma challenge_row h p k sk0 vk0 x0 b0 :
- kp_valid h p sk0 vk0 => domain_at h p x0 =>
+ row_encoding h p x0 => kp_valid h p sk0 vk0 => domain_at h p x0 =>
  equiv [ChallengeRow(OracleRE(D,J,MSc,H,FO)).run ~ Reference.row :
  x{1}=x0 /\ arg{2}=(b0,lrow h p k sk0 vk0 x0) /\ FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\
  REO.b{1}=b0 /\ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None ==>
  ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ REO.zstar{1}=projf h p sk0 x0].
 proof.
-move=> hk hd; proc.
+move=> encoding hk hd; proc.
 while (={rw,j} /\ 1<=j{1} /\ x{1}=x0 /\ b{2}=b0 /\ values{2}=lrow h p k sk0 vk0 x0 /\
  FO.h{1}=h /\ REO.pms{1}=p /\ REO.hk{1}=k /\ REO.sk{1}=sk0 /\ REO.b{1}=b0 /\ !REO.fl{1} /\
  target_cache h p sk0 x0 REO.mstar{1} REO.zstar{1} /\ (1<j{1} => REO.mstar{1}=Some x0) /\
@@ -129,8 +130,8 @@ while (={rw,j} /\ 1<=j{1} /\ x{1}=x0 /\ b{2}=b0 /\ values{2}=lrow h p k sk0 vk0 
 + exlim j{1},REO.jj{1} => j0 jj0.
 have [hh|hh] : (1<=j0<=n /\ j0 \notin jj0) \/ !(1<=j0<=n /\ j0 \notin jj0) by smt().
 - have [hj hn] := hh.
-  wp; call (challenge_cell h p k sk0 vk0 x0 j0 jj0 b0 hk hd hj hn).
-  have [hz he] := encoded h p sk0 vk0 x0 j0 hk hd hj.
+  wp; call (challenge_cell h p k sk0 vk0 x0 j0 jj0 b0 encoding hk hd hj hn).
+  have [hz he] := encoding sk0 vk0 j0 hk hd hj.
 have hc : nth M (lrow h p k sk0 vk0 x0) (j0-1)=cell h p k sk0 x0 j0 by rewrite (lrow_nth _ _ _ _ _ _ _ hj) /cell; smt().
 auto => />; rewrite /target_cache; smt(in_fsetU in_fset1).
 by exfalso => &1 &2 /> /#.

@@ -103,13 +103,11 @@ declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
  project_at h p res=projf h p sk0 x]=1%r.
 declare axiom hash_value h k l : phoare [H(FO).eval :
  arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
 
 
 lemma native_modes order0 h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
  (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (value:int->int list) :
- domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
+ row_encoding h p0 x0 => domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
  value ri=lrow h p0 hk0 sk0 vk0 x0 =>
  (forall i, i \in tt0 => i<>ri => kp_valid h p0 (oget skm.[i]) (oget vkm.[i]) /\
    value i=lrow h p0 hk0 (oget skm.[i]) (oget vkm.[i]) x0) =>
@@ -122,7 +120,7 @@ lemma native_modes order0 h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
  GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
  ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1}].
 proof.
-move=> hd hkey hv others hit ranks0.
+move=> encoding hd hkey hv others hit ranks0.
 transitivity ReferenceMatrix.run
  (arg{1}=(p0,hk0,x0,tt0) /\ arg{2}=(b0,elems tt0,ranks,cutoff,ri,value) /\
  FO.h{1}=h /\ REO.pms{1}=p0 /\ REO.sk{1}=sk0 /\ REO.hk{1}=hk0 /\ REO.b{1}=b0 /\
@@ -131,8 +129,8 @@ transitivity ReferenceMatrix.run
  ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1})
  (arg{1}=(b0,elems tt0,ranks,cutoff,ri,value) /\ arg{2}=(cutoff-1+b2i b0,order0,elems tt0,value) ==> ={res}) => //.
 + by move=> &1 &2 [-> [-> *]]; smt().
-+ exact (native_rows D J MSc H membership projection honest_signature hash_value encoded
-   h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri skm vkm value hd hkey hv others).
++ exact (native_rows D J MSc H membership projection honest_signature hash_value
+   h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri skm vkm value encoding hd hkey hv others).
 apply matrix_modes => //; first by apply uniq_elems.
 by rewrite hv size_lrow.
 qed.

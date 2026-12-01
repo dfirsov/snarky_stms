@@ -27,13 +27,11 @@ declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
  project_at h p res=projf h p sk0 x]=1%r.
 declare axiom hash_value h k l : phoare [H(FO).eval :
  arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
 
 
 lemma native_rows h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
  (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (value:int->int list) :
- domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
+ row_encoding h p0 x0 => domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
  value ri=lrow h p0 hk0 sk0 vk0 x0 =>
  (forall i, i \in tt0 => i<>ri => kp_valid h p0 (oget skm.[i]) (oget vkm.[i]) /\
    value i=lrow h p0 hk0 (oget skm.[i]) (oget vkm.[i]) x0) =>
@@ -44,17 +42,17 @@ lemma native_rows h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
  GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
  ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1}].
 proof.
-move=> hd hkey hrow others; proc; sp.
+move=> encoding hd hkey hrow others; proc; sp.
 seq 1 1 : (={challenge,ids} /\ ids{1}=elems tt0 /\
  (p,k,x,tt){1}=(p0,hk0,x0,tt0) /\ (b,ord,k,target,actual){2}=(b0,ranks,cutoff,ri,value) /\
  FO.h{1}=h /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1} /\
  GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm).
-+ call (challenge_row D J MSc H membership projection honest_signature hash_value encoded
-   h p0 hk0 sk0 vk0 x0 b0 hkey hd); by auto => /> /#.
++ call (challenge_row D J MSc H membership projection honest_signature hash_value
+   h p0 hk0 sk0 vk0 x0 b0 encoding hkey hd); by auto => /> /#.
 seq 2 2 : (#pre /\ ={coins}); first by wp; rnd; auto => /> /#.
 exlim coins{1} => cs.
-call{1} (assembled_rows J MSc H projection honest_signature hash_value encoded h p0 hk0 x0
- (elems tt0) cs ranks cutoff ri skm vkm hd _).
+call{1} (assembled_rows J MSc H projection honest_signature hash_value h p0 hk0 x0
+ (elems tt0) cs ranks cutoff ri skm vkm encoding hd _).
 + move=> i; rewrite -memE; smt().
 auto => />; move=> *.
 apply eq_in_map => j; rewrite mem_range => hj; rewrite /row_at /=.

@@ -20,8 +20,7 @@ declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
  project_at h p res=projf h p sk0 x]=1%r.
 declare axiom hash_value h k l : phoare [H(FO).eval :
  arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+declare axiom encoded h p tp : row_encoding h p (enc_top tp).
 
 
 

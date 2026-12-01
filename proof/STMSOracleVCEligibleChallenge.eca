@@ -27,8 +27,7 @@ declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
  project_at h p res=projf h p sk0 x]=1%r.
 declare axiom hash_value h k l : phoare [H(FO).eval :
  arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+declare axiom encoded h p tp : row_encoding h p (enc_top tp).
 
 
 
@@ -62,8 +61,8 @@ transitivity MatrixGame.whole
  (arg{1}=(kk-1+b2i b0,order,elems tt0,row) /\ arg{2}=(b0,p,v,tt0) /\
  FO.h{2}=h /\ GR.gid{2}=ranks /\ GR.kk{2}=kk /\ STMS.STMSO.sk{2}=restored_keys skm ri sk0 /\ STMS.STMSO.vk{2}=vkm ==> ={res}) => //.
 + by move=> &1 &2 /> *; smt().
-+ apply (native_modes D J MSc H membership projection honest_signature hash_value encoded
- order h p.`1 p.`2 sk0 vk0 (enc_top v.`3.`1) tt0 b0 ranks kk ri skm vkm row hd hk) => //.
++ apply (native_modes D J MSc H membership projection honest_signature hash_value
+ order h p.`1 p.`2 sk0 vk0 (enc_top v.`3.`1) tt0 b0 ranks kk ri skm vkm row (encoded h p.`1 v.`3.`1) hd hk) => //.
   - by rewrite /row /real_row keyat rv.
   - move=> i he ne; have hsk : (restored_keys skm ri sk0).[i]=skm.[i] by rewrite /restored_keys ifF 1:/# get_setE /#.
     have hi := keys i (elig i he); move: hi; rewrite /row /real_row hsk; smt().

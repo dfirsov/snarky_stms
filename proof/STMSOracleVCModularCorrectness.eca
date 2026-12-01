@@ -54,8 +54,7 @@ declare axiom agg_ok h pms x (l : (vk * sig) list) :
 
 declare axiom membership h p x : phoare [D(FO).contains :
  arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
-declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
- projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+declare axiom encoded h p tp : row_encoding h p (enc_top tp).
 
 
 
@@ -108,7 +107,7 @@ local lemma commit h p y : phoare [V(FO).commit :
 proof. by conseq commit_ll (commit_valid h p y) => />. qed.
 local lemma topic_defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
  projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
-proof. exact (encoded h p s v (enc_top tp) j). qed.
+proof. have he := encoded h p tp; exact (he s v j). qed.
 local lemma vv : islossless V(FO).verify.
 proof. by proc*; exlim (glob V) => g; call (vc_read g); auto. qed.
 
