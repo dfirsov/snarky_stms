@@ -21,6 +21,19 @@ qed.
 lemma native_gen_ll (O <: T.MS.Oracle) : islossless Native(O).gen.
 proof. by proc; auto => />; apply N.native_nz_ll. qed.
 
+module BindingVC = T.RegistryBindingVC(T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))).
+module Prediction = T.BPPOracle(Native,Hash,T.BlotScheduler).
+module Canonical = T.BCanOracle(Native,Hash,T.BlotScheduler).
+module PaperPrediction = N.GuardProjPred(PredictionWithSide(Prediction)).
+
+lemma sampled_prediction_target &m :
+ Pr[T.MS.ProjPred(Native,T.FO,T.BPP(Native,Hash,T.BlotScheduler)).main() @ &m : res]=
+ Pr[N.PaperProjPred(N.Native,N.UniformRO,PaperPrediction).main() @ &m : res].
+proof.
+rewrite -(paper_projpred Prediction &m).
+by byequiv (T.bpp_oracle_game Native Hash T.BlotScheduler).
+qed.
+
 section Lottery.
 declare axiom keys_ll : is_lossless T.lottery_keys.
 declare axiom astart_ll x : is_lossless (T.RawAM.start x).
@@ -97,5 +110,26 @@ apply (T.lottery_ro_bounds Native Hash T.BlotScheduler).
    (native_akey_ll (T.OmW(T.OmO))) (native_asig_ll (T.OmW(T.OmO))) (native_aver_ll (T.OmW(T.OmO)) hw)
    (native_ver_ll (T.OmW(T.OmO)) hw) (native_gen_ll (T.OmW(T.OmO))) (native_sig_ll (T.OmW(T.OmO)) hw)
    keys_ll ca cs pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+lemma sampled_driver_targets &m : T.phi_exp =>
+ T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ 7*Schedule.budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res]
+ <= sqrt (T.qlot%r * Pr[T.VC.Binding(BindingVC).main() @ &m : res])
+  + Pr[T.ProjCanon(Native,Canonical).main() @ &m : res]
+  + (T.nN*T.qlot)%r * Pr[N.PaperProjPred(N.Native,N.UniformRO,PaperPrediction).main() @ &m : res]
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hd hw hv hq hn; have h := sampled_driver_lottery &m hd hq hn.
+rewrite (sampled_prediction_target &m) in h.
+have he : Pr[T.ProjCanon(Native,T.BCan(Native,Hash,T.BlotScheduler)).main() @ &m : res]=
+ Pr[T.ProjCanon(Native,Canonical).main() @ &m : res] by byequiv (T.bcan_oracle_game Native Hash T.BlotScheduler).
+move: h; rewrite he => h.
+have hb := T.registry_binding_vc (T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))) &m hd hw hv.
+have h0 : 0<=T.qlot by have [hc _] := scheduler_budget; smt(Schedule.budget_stride_positive).
+have hs : sqrt (T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res]) <=
+ sqrt (T.qlot%r * Pr[T.VC.Binding(BindingVC).main() @ &m : res]).
++ apply sqrt_mono; smt(mu_bounded).
+smt().
 qed.
 end section Lottery.

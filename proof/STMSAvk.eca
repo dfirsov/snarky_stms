@@ -370,3 +370,29 @@ have : 0%r <= Pr[STMS.AvkCorr(STMSc(MSc, H, P), RO, A).main() @ &m : res]
 smt().
 qed.
 end section AvkCorr.
+
+(* Any registry commitment collision supplies a VC position-binding witness. *)
+module RegistryBindingVC (B:Adv_ComBinding) = {
+ proc find(pvc:vc_pp) = {
+  var vks,ws,vks',ws';
+  (vks,ws,vks',ws') <@ B.find(pvc);
+  return bind_wit pvc vks ws vks' ws';
+ }
+}.
+section RegistryBinding.
+declare module B <: Adv_ComBinding.
+lemma registry_binding_vc &m :
+ phi_exp => wmax%r<=f*(1%r-f)*M%r => VC.perfectly_correct =>
+ Pr[ComBinding(B).main() @ &m : res]
+ <= Pr[VC.Binding(RegistryBindingVC(B)).main() @ &m : res].
+proof.
+move=> hphi hwm hpc.
+byequiv (: ={glob B} ==> res{1} => res{2}) => //.
+proc; inline RegistryBindingVC(B).find.
+wp; call (: true); wp; rnd; skip => /> pvc hpvc [vks ws vks' ws'] /= hc heq hne.
+have ha : acheck pvc vks ws (oget (akey pvc vks ws)) by rewrite /acheck; smt().
+have ha' : acheck pvc vks' ws' (oget (akey pvc vks ws)) by rewrite /acheck; smt().
+have := bind_wit_ok pvc vks ws vks' ws' (oget (akey pvc vks ws)) hphi hwm hpc hpvc ha ha' hne.
+by case: (bind_wit pvc vks ws vks' ws').
+qed.
+end section RegistryBinding.
