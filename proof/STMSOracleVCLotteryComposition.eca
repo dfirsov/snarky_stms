@@ -1,0 +1,121 @@
+(* Modular (iii) with its actual lottery term on the sampled ordinary
+   source, for separate public MS membership and projection algorithms. *)
+require import AllCore Distr List FMap FSet.
+require STMSOracleVCLotteryExtracted.
+clone include STMSOracleVCLotteryExtracted.
+import M.
+
+module type AuxMember (O:B.A.C.FOracle) = { proc contains(p:R.ms_pp,x:R.ms_msg) : bool }.
+module type AuxProject (O:B.A.C.FOracle) = { proc project(p:R.ms_pp,s:R.sig) : R.sproj option }.
+module Both (Dm:AuxMember) (Jp:AuxProject) (O:B.A.C.FOracle) = {
+ proc contains = Dm(O).contains
+ proc project = Jp(O).project
+}.
+module IndividualMember (Dm:AuxMember) (O:M.MS.Oracle) = { proc contains = Dm(B.A.C.OmR(O)).contains }.
+module IndividualProject (Jp:AuxProject) (O:M.MS.Oracle) = { proc proj = Jp(B.A.C.OmR(O)).project }.
+
+section Composition.
+declare module V <: M.OracleVC {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO}.
+declare module Dm <: AuxMember {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V}.
+declare module Jp <: AuxProject {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm}.
+declare module MSc <: M.MS.Scheme {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm,-Jp}.
+declare module H <: M.LH.Scheme {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm,-Jp,-MSc}.
+declare module P <: M.PS.PS {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm,-Jp,-MSc,-H}.
+declare module X <: M.PS.Extractor {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm,-Jp,-MSc,-H,-P}.
+declare module A <: M.STMS.Adv_UF {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
+ -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
+ -B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-Dm,-Jp,-MSc,-H,-P,-X}.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,IndividualProject(Jp),MSc,H,FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob IndividualProject(Jp),glob MSc,glob H,glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob IndividualProject(Jp),glob MSc,glob H,glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,IndividualProject(Jp),MSc,H,PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,IndividualProject(Jp),MSc,H,FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> commitment_parameters (auxiliary FO.h) res].
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ commitment_parameters (auxiliary h) p /\ admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ commitment_parameters (auxiliary h) p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+declare axiom ms_setup_trace : equiv [MSc(PS.Traced(FO)).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom ver_value h p k m s : phoare [MSc(FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=verify (auxiliary h) p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom proj_value h p s : phoare [IndividualProject(Jp,FO).proj : arg=(p,s) /\ FO.h=h ==> res=projection (auxiliary h) p s]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=R.hval h (R.hq k l)]=1%r.
+declare axiom sign_trace : equiv [MSc(PS.Traced(FO)).sig ~ MSc(FO).sig :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [MSc(PS.Traced(FO)).gen ~ MSc(FO).gen :
+ ={arg,glob MSc,FO.h,PS.Traced.tr} ==> ={res,glob MSc,FO.h,PS.Traced.tr}].
+
+declare axiom hash_gen_trace : equiv [H(PS.Traced(FO)).gen ~ H(FO).gen :
+ ={glob H,FO.h,PS.Traced.tr} ==> ={res,glob H,FO.h,PS.Traced.tr}].
+
+declare axiom membership h pm x : phoare [IndividualMember(Dm,FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=member (auxiliary h) pm x]=1%r.
+declare axiom ms_parameters : hoare [MSc(FO).setup : true ==> parameters (auxiliary FO.h) res].
+declare axiom app_domain h pm (m:msg) : parameters (auxiliary h) pm => R.app_msp m =>
+ member (auxiliary h) pm (R.enc_top m.`1) /\ member (auxiliary h) pm (R.enc_full m).
+
+
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+
+lemma modular_iii_sampled_lottery &m :
+ Pr[PaperUF(OracleSTMS(V,IndividualProject(Jp),MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,IndividualProject(Jp),MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,IndividualProject(Jp),MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,IndividualProject(Jp),MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,IndividualProject(Jp),MSc,H,P),FO,CollisionSearch(V,IndividualProject(Jp),MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ 2%r * Pr[DomainPaperBatch(IndividualMember(Dm),MSc,ExtractedBatch(V,IndividualProject(Jp),MSc,H,P,X,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[DomainPaperAggUF(IndividualMember(Dm),MSc,HandleAggregate(ExtractedAggregate(V,IndividualProject(Jp),MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[B.A.NativeSource(Both(Dm,Jp),MSc,H,B.A.L.PaperUGAdapter(HandleUG(
+    ExtractedSlots(V,Project(Both(Dm,Jp)),MSc,H,P,X,PaperUFAdapter(A))))).main(R.dO) @ &m : res].
+proof.
+have bound := M.paper_oracle_domain_modular_iii V (IndividualProject(Jp)) MSc H P X A
+ augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open
+ positive_position open_registry setup_trace ms_setup_trace ver_value akey_value asig_value aver_value
+ proj_value hash_value sign_trace gen_trace hash_gen_trace (IndividualMember(Dm)) membership ms_parameters app_domain &m.
+have eqv := extracted_lottery_source V (Both(Dm,Jp)) MSc H P X A setup_law commitment &m.
+have same : Pr[DomainPaperUnGrind(IndividualMember(Dm),V,IndividualProject(Jp),MSc,H,
+ HandleUG(ExtractedSlots(V,IndividualProject(Jp),MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] =
+ Pr[DomainPaperUnGrind(Domain(Both(Dm,Jp)),V,Project(Both(Dm,Jp)),MSc,H,
+ HandleUG(ExtractedSlots(V,Project(Both(Dm,Jp)),MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res].
++ byequiv (: ={glob V,glob Dm,glob Jp,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,
+ glob PS.Traced,glob SlotContext,glob Registry,glob Stop,glob Public} ==> ={res}) => //.
+  proc; by sim.
+by rewrite -eqv -same.
+qed.
+end section Composition.
