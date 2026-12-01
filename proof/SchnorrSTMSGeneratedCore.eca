@@ -1,0 +1,151 @@
+(* A single challenge bound for the canonicity and prediction drivers. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedScheduler.
+clone include SchnorrSTMSGeneratedScheduler.
+module type Registry (R:N.MS.Oracle) = {
+ proc init():unit
+ proc gen(p:N.pp,nn:int,i:int):N.elem option
+ proc corrupt(nn:int,i:int):N.scalar option
+ proc reveal(p:N.pp,i:int,x:N.msg):N.sig option
+}.
+module Runner (R:N.MS.Oracle) (HO:T.HOr) (U:Registry) =
+ T.UCore(T.BlotScheduler,T.OmR(Route(N.Count(R))),T.ALI(Native,Hash,T.OmR(Route(N.Count(R)))),HO,U(N.Count(R))).
+op core_query_potential (s:T.blot_state) (ph:int) = Schedule.budget_potential s +
+ (if ph=0 \/ ph=1 then 2 else if ph=2 then 1 else 0).
+op peek_query_potential (s:T.blot_state) (ph:int) = Schedule.budget_potential s + (if ph=3 then 0 else 2).
+op lottery_challenge_bound = query_step_cost*(7*Schedule.budget_stride+2).
+section Work.
+declare module R <: N.MS.Oracle {-N.Count,-T.BlotScheduler,-T.UCore}.
+declare module HO <: T.HOr {-N.Count,-T.BlotScheduler,-T.UCore}.
+declare module U <: Registry {-N.Count,-T.BlotScheduler,-T.UCore.ph,-T.UCore.st}.
+declare axiom init_cost c : hoare [U(N.Count(R)).init : N.Count.c<=c ==> N.Count.c<=c].
+declare axiom gen_cost c : hoare [U(N.Count(R)).gen : N.Count.c=c ==> N.Count.c=c].
+declare axiom corrupt_cost c : hoare [U(N.Count(R)).corrupt : N.Count.c=c ==> N.Count.c=c].
+declare axiom reveal_cost c : hoare [U(N.Count(R)).reveal : N.Count.c<=c ==> N.Count.c<=c+2].
+lemma core_scheduler_next (base:T.blot_state) (c:int) :
+ hoare [QSched(Route(N.Count(R))).next : T.BlotScheduler.s=base /\ Schedule.budget_state base /\
+ relation_size_state base /\ N.Count.c=c ==>
+ (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ N.Count.c+query_step_cost*Schedule.budget_potential T.BlotScheduler.s<=c+query_step_cost*Schedule.budget_potential base
+ -(if T.run_waiting base.`mb_pc then query_step_cost else 0)) /\ T.run_ready T.BlotScheduler.s res].
+proof.
+have [cap_nonnegative [abudget_cap [pbudget_cap xbudget_cap]]] := scheduler_budget.
+proc*; hoare split.
++ call (T.next_run (T.ALI(Native,Hash,T.OmR(Route(N.Count(R))))) (T.OmR(Route(N.Count(R)))) base); auto.
+call (scheduler_next_credit R cap_nonnegative abudget_cap pbudget_cap xbudget_cap base c); auto.
+qed.
+lemma core_scheduler_init (c:int) :
+ hoare [QSched(Route(N.Count(R))).init : N.Count.c<=c ==>
+ (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ N.Count.c+query_step_cost*Schedule.budget_potential T.BlotScheduler.s<=c+query_step_cost*(7*Schedule.budget_stride)) /\
+ T.run_ready T.BlotScheduler.s res].
+proof.
+have [cap_nonnegative [abudget_cap [pbudget_cap xbudget_cap]]] := scheduler_budget.
+proc*; hoare split.
++ inline QSched(Route(N.Count(R))).init.
+  wp; call (_ : true ==> T.run_ready T.BlotScheduler.s res).
+  - proc*; exlim T.BlotScheduler.s => base.
+    call (T.advance_run (T.ALI(Native,Hash,T.OmR(Route(N.Count(R))))) (T.OmR(Route(N.Count(R)))) base); auto.
+  auto.
+call (scheduler_init_credit R cap_nonnegative abudget_cap pbudget_cap xbudget_cap c); auto.
+qed.
+lemma core_fin_queries (c:int) :
+ hoare [Runner(R,HO,U).fin : N.Count.c<=c ==> N.Count.c<=c+2*max 0 T.t].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; while (N.Count.c<=c+2*k /\ 0<=k<=max 0 T.t).
++ wp; sp; if; last by auto => />; smt().
+  seq 2 : (N.Count.c<=c+2*k+2 /\ 0<=k<T.t).
+  - sp; if; [ecall (ver_cost R (c+2*k)) | ]; auto => />; smt().
+  wp; conseq (_ : true ==> true); auto => />; smt().
+auto => />; smt().
+qed.
+lemma core_fq_queries (c:int) :
+ hoare [Runner(R,HO,U).fq : N.Count.c<=c ==> N.Count.c<=c+2].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+sp; if; last by auto => />; smt().
+wp; call (ver_cost R c); auto.
+qed.
+lemma core_complete_credit (limit:int) :
+ hoare [Runner(R,HO,U).complete : Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; if.
++ exlim T.BlotScheduler.s,N.Count.c => base c.
+  wp; ecall (core_scheduler_next base N.Count.c); sp; match.
+  - conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [call (gen_cost c) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [call (corrupt_cost c) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+  - wp; sp; if; [call (reveal_cost c) | ]; auto => />; rewrite /core_query_potential /T.run_ready /T.run_waiting /T.run_phase; smt(query_step_cost_bound).
+if; last by auto => />; rewrite /core_query_potential; smt().
+exlim N.Count.c => c; wp; call (core_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma core_peek_credit (limit:int) :
+ hoare [Runner(R,HO,U).peek : Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof.
+proc; seq 1 : (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\ T.UCore.ph<>2 /\
+ (T.UCore.ph=0 => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ if; last by auto => />; smt().
+  if; last by auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+  exlim T.BlotScheduler.s,N.Count.c => base c.
+  wp; call (core_scheduler_next base c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+seq 1 : (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*peek_query_potential T.BlotScheduler.s T.UCore.ph<=limit).
++ auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+sp; if.
++ conseq (_ : true ==> true); auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+wp; if; last by auto => />; rewrite /core_query_potential /peek_query_potential; smt().
+seq 3 : (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=2 /\
+ N.Count.c+query_step_cost*(Schedule.budget_potential T.BlotScheduler.s+1)<=limit).
++ exlim N.Count.c => c.
+  inline Runner(R,HO,U).decl; wp; call (core_fq_queries c); auto => />;
+  rewrite /peek_query_potential; smt(query_step_cost_bound).
+if; first by auto => />; rewrite /core_query_potential; smt().
+exlim N.Count.c => c; wp; call (core_fin_queries c); auto => />; rewrite /core_query_potential; smt(query_step_cost_bound).
+qed.
+lemma core_next_credit (limit:int) :
+ hoare [Runner(R,HO,U).next : Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit ==>
+ Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=limit].
+proof. proc; call (core_peek_credit limit); call (core_complete_credit limit); auto. qed.
+lemma core_init_credit (c:int) :
+ hoare [Runner(R,HO,U).init2 : N.Count.c<=c ==>
+ Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound].
+proof.
+proc; seq 17 : (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ T.UCore.ph=0 /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=c+lottery_challenge_bound).
++ wp; call (core_scheduler_init c).
+  seq 15 : (N.Count.c<=c /\ T.UCore.ph=0).
+  - wp; conseq (_ : true ==> true); auto.
+  call (init_cost c); auto => />; rewrite /core_query_potential /lottery_challenge_bound; smt().
+call (core_peek_credit (c+lottery_challenge_bound)); auto => />; smt().
+qed.
+end section Work.
