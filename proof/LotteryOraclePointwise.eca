@@ -258,5 +258,90 @@ apply (B.lottery_fixing_at FS FH FA FC FP fixed_setup fixed_eval hpar_hq eval_ro
 + by move=> h p k v x; exact (honesty point p k v x).
 by move=> p tp; exact (contexts point p tp).
 qed.
+declare axiom As_rew : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState.
+local lemma point_rewind : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As), phoare [FA(B.C.OmO,AL(B.C.OmO)).getState :
+    (glob As)=g ==> (glob As)=g /\ res=fA g]=1%r) /\
+  (forall (g : glob As), phoare [FA(B.C.OmO,AL(B.C.OmO)).setState :
+    arg=fA g ==> (glob As)=g]=1%r) /\
+  islossless FA(B.C.OmO,AL(B.C.OmO)).setState.
+proof.
+move: As_rew => [f [hget [hset hll]]]; exists f.
+have get : equiv [FA(B.C.OmO,AL(B.C.OmO)).getState ~
+ As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState : ={glob As} ==> ={res,glob As}] by proc true.
+have set : equiv [FA(B.C.OmO,AL(B.C.OmO)).setState ~
+ As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState : ={arg,glob As} ==> ={glob As}] by proc true.
+split; last split.
++ move=> g; conseq get (hget g) => //; by move=> &1 ->; exists g.
++ move=> g; conseq set (hset g) => //; by move=> &1 />; smt().
+conseq set hll => //; by move=> &1 />; smt().
+qed.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(MS(S),Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com))).loop.
+local module Actual = A.C.FRun(A.C.ALI(MS(S),Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com))).
+local module BN = B.C.FRun(AL,B.MachineOn(B.C.OmO,AL,B.LiveFix(FD,FA,FC))).
+local module BR = B.C.FRun(AL,B.MachineOn(B.C.OmO,AL,B.SharedFix(FA,FC))).
+local module Original = B.C.FRun(AL,B.C.BFix(FA)).
+local lemma point_termination : islossless Original.loop.
+proof.
+have installed : A.C.omega (A.L.combine witness point)=point by rewrite A.C.omega_combine.
+have bn : phoare [BN.loop : B.C.omega B.L.FO.h=point ==> true]=1%r.
++ have eqv : equiv [BN.loop ~ Actual.loop :
+   ={glob S,glob G,glob D,glob As,glob Com} /\ (glob B.LiveCore){1}=(glob A.LiveCore){2} /\
+   (glob B.C.UOL){1}=(glob A.C.UOL){2} /\ (glob B.C.Fix){1}=(glob A.C.Fix){2} /\
+   (glob B.C.FRun){1}=(glob A.C.FRun){2} /\ A.C.omega A.L.FO.h{2}=point ==> true].
+  - symmetry; conseq (native_loop_at D S G As Com) => />.
+  conseq eqv replay_ll => //; by move=> &1 />; rewrite omega_eq; smt().
+have br : phoare [BR.loop : B.C.omega B.L.FO.h=point ==> true]=1%r.
++ have eqv : equiv [BR.loop ~ BN.loop :
+   ={glob AL,glob B.L.FO,glob FC,glob FA,glob B.C.UOL,glob B.C.FRun,glob B.C.Fix} /\
+   (glob B.SharedCore){1}=(glob B.LiveCore){2} /\ B.C.omega B.L.FO.h{2}=point ==> true].
+  - symmetry; conseq (B.native_replay_loop FD AL FA FC point (fixed_member point) (fixed_projection point)) => />.
+  conseq eqv bn => //; move=> &1 /> hp.
+  exists (glob As){1} (glob Com){1} (glob G){1} (glob S){1}
+    B.SharedCore.dc{1} B.SharedCore.fo{1} B.SharedCore.hk{1} B.SharedCore.kd{1} B.SharedCore.lt{1} B.SharedCore.lw{1} B.SharedCore.nn{1} B.SharedCore.ok1{1} B.SharedCore.ph{1} B.SharedCore.pms{1} B.SharedCore.pvc{1} B.SharedCore.st{1} B.SharedCore.wn{1} B.SharedCore.ws{1} B.SharedCore.ww{1} B.SharedCore.yw{1}
+    B.C.FRun.r{1} B.C.FRun.s{1}
+    B.C.Fix.decl{1} B.C.Fix.fl{1} B.C.Fix.k{1} B.C.Fix.pre{1} B.C.Fix.pvc{1} B.C.Fix.tr{1}
+    B.C.UOL.cor{1} B.C.UOL.hon{1} B.C.UOL.rvld{1} B.C.UOL.sk{1} B.C.UOL.vk{1}
+    B.L.FO.h{1}; by auto.
+have orig : phoare [Original.loop : B.C.omega B.L.FO.h=point ==> true]=1%r.
++ have eqv : equiv [Original.loop ~ BR.loop :
+   ={glob FA,glob AL,glob B.C.Fix,glob B.C.FRun,glob B.C.UOL,glob B.L.FO} /\
+   (glob B.C.UCore){1}=(glob B.SharedCore){2} /\ B.C.omega B.L.FO.h{2}=point ==> true].
+  - symmetry; conseq (B.original_replay_loop AL FA FC fixed_eval) => />.
+  conseq eqv br => //; move=> &1 /> hp.
+  exists (glob As){1} (glob G){1} (glob S){1}
+    B.C.UCore.dc{1} B.C.UCore.fo{1} B.C.UCore.hk{1} B.C.UCore.kd{1} B.C.UCore.lt{1} B.C.UCore.lw{1} B.C.UCore.nn{1} B.C.UCore.ok1{1} B.C.UCore.ph{1} B.C.UCore.pms{1} B.C.UCore.pvc{1} B.C.UCore.st{1} B.C.UCore.wn{1} B.C.UCore.ws{1} B.C.UCore.ww{1} B.C.UCore.yw{1}
+    B.C.FRun.r{1} B.C.FRun.s{1}
+    B.C.Fix.decl{1} B.C.Fix.fl{1} B.C.Fix.k{1} B.C.Fix.pre{1} B.C.Fix.pvc{1} B.C.Fix.tr{1}
+    B.C.UOL.cor{1} B.C.UOL.hon{1} B.C.UOL.rvld{1} B.C.UOL.sk{1} B.C.UOL.vk{1}
+    B.L.FO.h{1}; by auto.
+have installedB : B.C.omega (B.L.combine witness point)=point by rewrite B.C.omega_combine.
+have same : equiv [Original.loop ~ Original.loop : ={glob S,glob G,glob As,glob B.C.UCore,glob B.C.UOL,B.C.Fix.pvc,B.C.Fix.k,B.C.Fix.tr,B.C.Fix.decl,B.C.Fix.pre,B.C.Fix.fl,B.C.FRun.s,B.C.FRun.r} ==> true].
++ proc; inline *; by sim.
+conseq same orig => //; by move=> &1 />; smt().
+qed.
+lemma uniform_bounds_at &m :
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(point) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at(point) @ &m : res])
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (source_score &m) (binding_score &m) (canonicity_score &m) (prediction_score &m).
+apply (B.lottery_bounds_at FS FH FA FC FP fixed_setup fixed_eval hpar_hq eval_ro
+ _ _ _ _ _ _ _ _ _ _ _ fixed_ver fixed_pp fixed_gen fixed_sign _ _
+ point_ms_sign_ll point_ms_setup_ll point_ms_gen_ll point_ms_verify_ll point_hash_gen_ll
+ qlot_ge0 positions_ge0 point_queries point_positions phi_exp point_snapshot point_rewind point_termination &m);
+1..9: (by proc true => //; proc; auto).
++ by move=> O st; exact (ms_st Fixed st).
++ by move=> O st; exact (gen_st Fixed st).
++ by move=> h p k v x; exact (honesty point p k v x).
+by move=> p tp; exact (contexts point p tp).
+qed.
 end section Primitives.
 end Pointwise.

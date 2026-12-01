@@ -86,4 +86,45 @@ apply (LotteryExpectation.lottery_average environment_law _ _ _ _ _ _ law_ll).
 + by move=> x; smt(mu_bounded).
 by move=> x hx; exact (fixing_each x e &m hx).
 qed.
+declare axiom As_rew : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(MS(S),Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com))).loop.
+section BindingConditional.
+declare op chosen : A.environment.
+local clone Pointwise as P with op point <- chosen.
+lemma binding_each &m : chosen \in environment_law =>
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(chosen) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at(chosen) @ &m : res])
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(chosen) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(chosen) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+move=> hg.
+apply (P.uniform_bounds_at D S G As Com Setup member projection com_eval com_setup honest_setup honest_gen honest_sign verify
+ hpar_hq honesty contexts phi_exp qlot_ge0 positions_ge0 ms_st gen_st snapshot ms_setup_ll ms_gen_ll ms_sign_ll ms_verify_ll hash_gen_ll _ _ As_rew replay_ll &m).
++ exact (support_positions D S G As environment_law chosen positions_bound hg).
+exact (support_queries D S G As environment_law chosen queries_bound hg).
+qed.
+end section BindingConditional.
+lemma lottery_ro_bounds &m :
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main(environment_law) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).main(environment_law) @ &m : res])
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(environment_law) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(environment_law) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (source_mixture D S G As environment_law &m) (binding_mixture D S G As Com environment_law &m)
+ (canonical_mixture D S G As Com Setup environment_law &m) (prediction_mixture D S G As Com Setup environment_law &m).
+apply (LotteryExpectation.binding_average environment_law _ _ _ _ _ _ _ law_ll).
++ by smt(qlot_ge0).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
+by move=> x hx; exact (binding_each x &m hx).
+qed.
 end section Bounds.

@@ -35,7 +35,8 @@ proc; seq 8 8 : ((glob LiveCore){1}=(glob SharedCore){2} /\
 + wp; call (init_at D Algorithms As Com C.HL point member projection); by auto => />.
 inline FixN.answer FixF.answer N.getState F.getState; by sim.
 qed.
-local lemma loop : equiv [RunN.loop ~ RunF.loop :
+lemma native_replay_loop : equiv [C.FRun(Algorithms,MachineOn(C.OmO,Algorithms,LiveFix(D,As,Com))).loop ~
+ C.FRun(Algorithms,MachineOn(C.OmO,Algorithms,SharedFix(As,Com))).loop :
  (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL} /\ ={glob C.FRun,glob C.Fix} /\ C.omega FO.h{1}=point ==>
  (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL} /\ ={glob C.FRun,glob C.Fix}].
 proof.
@@ -49,14 +50,14 @@ proof.
 proc; seq 1 1 : (={g,e,glob Algorithms,glob Com,glob As,glob FO} /\ C.omega FO.h{1}=point); first by inline Install.init; wp; rnd; auto => />.
 seq 2 2 : ((glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix} /\ ={p,e} /\ C.omega FO.h{1}=point).
 + call start; by rnd; auto => /> /#.
-wp; call loop; by auto => /> /#.
+wp; call native_replay_loop; by auto => /> /#.
 qed.
 local lemma replay : equiv [B.find ~ B0.find :
  ={arg,glob Algorithms,glob FO,glob Com,glob As} /\ C.omega FO.h{1}=point ==> ={res}].
 proof.
 proc; seq 1 1 : ((glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix} /\ ={pvc} /\ C.omega FO.h{1}=point); first by call start; auto => /> /#.
 inline N.setState F.setState.
-sim (RunN.loop ~ RunF.loop : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix}) / (C.omega FO.h{1}=point); conseq loop => /> /#.
+sim (RunN.loop ~ RunF.loop : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix}) / (C.omega FO.h{1}=point); conseq native_replay_loop => /> /#.
 qed.
 lemma binding_at_point : equiv [Binding(SharedReplay(Algorithms,LiveFix(D,As,Com),Com)).at ~ Binding(SharedReplay(Algorithms,SharedFix(As,Com),Com)).at :
  ={arg,glob Algorithms,glob Com,glob As} /\ arg{1}=point ==> ={res}].
@@ -65,3 +66,28 @@ proc; seq 1 1 : (={g,glob Algorithms,glob Com,glob As,glob FO} /\ C.omega FO.h{1
 wp; call replay; by rnd; auto => /> /#.
 qed.
 end section Replay.
+
+section OriginalLoop.
+declare module Alg <: C.FAlg {-FO,-C.Fix,-C.FRun,-C.UCore,-C.UOL,-SharedCore}.
+declare module As <: C.Adv_UGS {-FO,-C.Fix,-C.FRun,-C.UCore,-C.UOL,-SharedCore,-Alg}.
+declare module Com <: CommitEval {-FO,-C.Fix,-C.FRun,-C.UCore,-C.UOL,-SharedCore,-Alg,-As}.
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega FO.h=g ==> res=evaluate g p ks ws]=1%r.
+local module SF = SharedFix(As,Com).
+local module BF = C.BFix(As).
+local module Routed = MachineOn(C.OmO,Alg,SF).
+local module AL = Alg(C.OmO).
+local lemma original_answer : equiv [C.Fix(Alg,Routed).answer ~ C.Fix(Alg,BF).answer :
+ ={arg,glob As,glob C.Fix,glob C.UOL} /\ (glob SharedCore){1}=(glob C.UCore){2} ==>
+ ={res,glob As,glob C.Fix,glob C.UOL} /\ (glob SharedCore){1}=(glob C.UCore){2}].
+proof. proc; inline SF(C.OmO,AL).getState BF(C.OmO,AL).getState; by sim. qed.
+lemma original_replay_loop : equiv [C.FRun(Alg,MachineOn(C.OmO,Alg,SharedFix(As,Com))).loop ~ C.FRun(Alg,C.BFix(As)).loop :
+ ={glob As,glob Alg,glob C.Fix,glob C.FRun,glob C.UOL,glob FO} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega FO.h{1}=fixed ==> true].
+proof.
+proc; while (={glob As,glob Alg,glob C.Fix,glob C.FRun,glob C.UOL,glob FO} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega FO.h{1}=fixed); last by auto.
+seq 1 1 : (={glob As,glob Alg,glob C.Fix,glob C.FRun,glob C.UOL,glob FO} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega FO.h{1}=fixed); last first.
++ if; [by auto => /> | | by auto => />].
+  call original_answer; by auto => />.
+call (shared_next As Com Alg C.HL evaluate_public); by auto => />.
+qed.
+end section OriginalLoop.

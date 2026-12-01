@@ -299,6 +299,48 @@ sim (AT.init ~ BT.init : ={glob As,glob S})
  (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
  (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
 qed.
+lemma native_loop_at : equiv [A.C.FRun(A.C.ALI(MS(S),Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com))).loop ~ B.C.FRun(B.C.ALI(FrozenMS(S),FrozenHash(G)),B.MachineOn(B.C.OmO,B.C.ALI(FrozenMS(S),FrozenHash(G)),B.LiveFix(FrozenTests(D),FrozenAdversary(As),FrozenCom(Com)))).loop :
+ ={glob S,glob G,glob D,glob As,glob Com} /\
+ (glob A.LiveCore){1}=(glob B.LiveCore){2} /\ (glob A.C.UOL){1}=(glob B.C.UOL){2} /\
+ (glob A.C.Fix){1}=(glob B.C.Fix){2} /\ (glob A.C.FRun){1}=(glob B.C.FRun){2} /\
+ A.C.omega A.L.FO.h{1}=point ==> true].
+proof.
+proc; inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim (AT.init ~ BT.init : ={glob As,glob S})
+    (AT.next ~ BT.next : ={glob As,glob S})
+    (AT.getState ~ BT.getState : ={glob As})
+    (AT.setState ~ BT.setState : ={glob As})
+    (S(AP).setup ~ S(Fixed).setup : ={glob S})
+    (S(AP).gen ~ S(Fixed).gen : ={glob S})
+    (S(AP).sig ~ S(Fixed).sig : ={glob S})
+    (S(AP).ver ~ S(Fixed).ver : ={glob S})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+    (G(AP).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (Com(AQ).eval ~ Com(Fixed).eval : ={glob Com})
+    (Setup(AQ).run ~ Setup(Fixed).run : ={glob Setup}) / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
+ (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
+qed.
 end section Games.
 section FinishedSource.
 declare module S <: A.L.MS.Scheme {-B.L.FO,-B.L.UGO,-B.C.Drive}.
