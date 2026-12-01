@@ -1,0 +1,64 @@
+(* The entire reserved signing row forwards both multisignatures through
+   the RandExt reveal port and records the real registry even on a loss. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCReserved.
+clone include STMSOracleVCReserved.
+
+module ReservedSigning (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (O:MS.Oracle) (Q:REOracles) = {
+ proc sign(i:int,m:msg,vks:vk option list) : STMS.row option = {
+   var r,rw,j,s;
+   r <- None;
+   if (i \in STMS.STMSO.hon /\ STMS.nth1 vks i=STMS.STMSO.vk.[i] /\ app_msp m) {
+     rw <- []; j <- 1;
+     while (j<=n) {
+       s <@ ReservedShare(V,J,MSc,H,P,O,Q).sig(STMS.STMSO.pp,vks,STMS.STMSO.ws,i,witness,j,m);
+       rw <- rw++[(oget STMS.STMSO.vk.[i],s)]; j <- j+1;
+     }
+     STMS.STMSO.sgnd.[(m.`1,vks)] <- STMS.signers STMS.STMSO.sgnd m.`1 vks `|` fset1 i;
+     r <- Some rw;
+   }
+   return r;
+ }
+}.
+
+lemma start_reveals h pv ws sg i tp ks qs : known_topics h pv ws sg i qs =>
+ consistent_reveals (allowed_topic h pv ws sg i tp ks) qs.
+proof. rewrite /known_topics /consistent_reveals /allowed_topic; smt(). qed.
+
+section Row.
+declare module V <: OracleVC {-FO,-REO,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-REO,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-REO,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-REO,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-REO,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-REO,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+
+lemma reserved_signing_row h (par:rpp*ps_pp) ks0 ws0 i0 m0 sg :
+ equiv [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).sign ~
+ ReservedSigning(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).sign :
+ ={arg,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\
+ arg{1}=(i0,m0,ks0) /\ STMS.STMSO.pp{1}=par /\ STMS.STMSO.ws{1}=ws0 /\ STMS.STMSO.sgnd{1}=sg /\
+ FO.h{1}=h /\ setup_ok h par.`1.`3 /\ oget STMS.STMSO.sk{1}.[i0]=REO.sk{2} /\ REO.pms{2}=par.`1.`1 /\
+ !REO.fl{2} /\ known_topics h par.`1.`3 ws0 sg i0 REO.q{2} ==>
+ ={res,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\ !REO.fl{2} /\
+ known_topics h par.`1.`3 ws0 STMS.STMSO.sgnd{2} i0 REO.q{2}].
+proof.
+proc; sp; if; [by auto => /> | | by auto => />].
+wp; while (={i,m,vks,j,rw,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\
+ (i,m,vks){1}=(i0,m0,ks0) /\ STMS.STMSO.pp{1}=par /\ STMS.STMSO.ws{1}=ws0 /\ STMS.STMSO.sgnd{1}=sg /\
+ FO.h{1}=h /\ setup_ok h par.`1.`3 /\ oget STMS.STMSO.sk{1}.[i0]=REO.sk{2} /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
+ consistent_reveals (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) REO.q{2}).
++ exlim j{1} => j0; wp; call (reserved_signing_share V D J MSc H P membership app_domain commit_value h par ks0 ws0 i0 j0 m0 sg).
+  by auto => /> /#.
+auto => />; smt(start_reveals finish_reveals).
+qed.
+end section Row.
