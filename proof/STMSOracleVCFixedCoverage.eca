@@ -1,0 +1,138 @@
+(* The fixed challenge bit and reserved rank are scored on the same
+   eager experiment as the two neighboring real hybrids. *)
+require import AllCore List FSet FMap Distr DBool DInterval.
+require STMSOracleVCCoverageConclusion.
+clone include STMSOracleVCCoverageConclusion.
+
+module SourceCoverage (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc main(bit:bool,rank:int) : bool = {
+   var pp,r,b;
+   FO.init(); pp <@ OracleSTMS(V,J,MSc,H,P,FO).setup();
+   GR.kk <- rank; GR.gc <- 0; GR.gid <- empty; GR.ri <- 0;
+   Reservation.ReservedDraw.kr <@ GenD.gen(pp.`1.`1);
+   r <@ ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.EagerGeneration(MSc)).run(pp);
+   b <@ ScoredGuess.guess(bit,pp,r);
+   return b=bit;
+ }
+}.
+
+section FixedGame.
+declare module V <: OracleVC {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-REO,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H,-P}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom gen_ll : islossless MSc(FO).gen.
+declare axiom sig_ll : islossless MSc(FO).sig.
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom proj_ll : islossless J(FO).proj.
+declare axiom eval_ll : islossless H(FO).eval.
+declare axiom find_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt =>
+ islossless O.sign => islossless A(R,O).find.
+
+
+declare axiom gen_dist : equiv [MSc(FO).gen ~ GenD.gen :
+ ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}].
+declare axiom setup_ms : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom setup_vc : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom pairs_valid h p pair : pp_ok h p => pair \in dgen h p => kp_valid h p pair.`1 pair.`2.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module Q = OracleRE(D,J,MSc,H,FO).
+local module Native = FixedCoverage(D,V,J,MSc,H,P,A).
+local module Source = SourceCoverage(V,J,MSc,H,P,A).
+
+local lemma generated_valid h p : hoare [MSc(FO).gen :
+ arg=p /\ FO.h=h /\ pp_ok h p ==> kp_valid h p res.`1 res.`2].
+proof.
+bypr => &m [-> [hh hp]].
+have -> : Pr[MSc(FO).gen(p) @ &m : !kp_valid h p res.`1 res.`2] =
+ Pr[GenD.gen(p) @ &m : !kp_valid h p res.`1 res.`2] by byequiv gen_dist.
+byphoare (: arg=p /\ FO.h=h ==> _) => //; proc; rnd; skip => />; rewrite mu0_false; smt(pairs_valid).
+qed.
+
+local lemma setup_parameters : equiv [MSc(FO).setup ~ MSc(FO).setup :
+ ={glob MSc,FO.h} ==> ={res,glob MSc,FO.h} /\ pp_ok FO.h{1} res{1}].
+proof. conseq (: ={glob MSc,FO.h} ==> ={res,glob MSc,FO.h}) setup_ms _ => //; by sim. qed.
+local lemma setup_commitment : equiv [V(FO).setup ~ V(FO).setup :
+ ={glob V,FO.h} ==> ={res,glob V,FO.h} /\ setup_ok FO.h{1} res{1}].
+proof. conseq (: ={glob V,FO.h} ==> ={res,glob V,FO.h}) setup_vc _ => //; by sim. qed.
+local lemma reserved_pair h p : equiv [GenD.gen ~ GenD.gen :
+ ={arg,FO.h} /\ arg{1}=p /\ FO.h{1}=h /\ pp_ok h p ==> ={res} /\ kp_valid h p res{1}.`1 res{1}.`2].
+proof. proc; rnd; skip => />; smt(pairs_valid). qed.
+
+lemma fixed_score k0 b0 &m : 1<=k0 =>
+ Pr[SourceCoverage(V,J,MSc,H,P,A).main(b0,k0) @ &m : res] =
+ Pr[FixedCoverage(D,V,J,MSc,H,P,A).main(b0,k0) @ &m : res].
+proof.
+move=> hk.
+byequiv (: ={glob V,glob D,glob J,glob MSc,glob H,glob P,glob A} /\ arg{1}=(b0,k0) /\ arg{2}=(b0,k0) ==> ={res}) => //.
+proc; inline{2} ConditionalRandExt(D,V,J,MSc,H,P,A).main CoverageAt(V,J,MSc,H,P,A,FO,Q).guess.
+inline{1} S(FO).setup Components(V,J,MSc,H,P,FO).complete.
+rewrite equiv[{2} 12 gen_dist].
+swap{2} 23 -13.
+swap{2} 12 -1.
+swap{2} [15..16] -2.
+swap{2} 24 -9.
+seq 13 24 : (={glob V,glob J,glob MSc,glob H,glob A,FO.h,GR.gc,GR.gid,GR.ri,GR.kk} /\
+ pp{1}=((pms,hk,pvc),q){2} /\ bit{1}=b0 /\ REO.b{2}=b0 /\
+ REO.pms{2}=pms{2} /\ REO.hk{2}=hk{2} /\ !REO.fl{2} /\ REO.q{2}=fset0 /\
+ REO.jj{2}=fset0 /\ REO.mstar{2}=None /\ !GR.bad{2} /\
+ GR.gc{1}=0 /\ GR.ri{1}=0 /\ GR.gid{1}=empty /\ GR.kk{1}=k0 /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\
+ setup_ok FO.h{1} pp{1}.`1.`3 /\ pp_ok FO.h{1} pp{1}.`1.`1 /\
+ kp_valid FO.h{1} pp{1}.`1.`1 Reservation.ReservedDraw.kr{1}.`1 Reservation.ReservedDraw.kr{1}.`2).
++ wp; ecall (reserved_pair FO.h{1} pp{1}.`1.`1).
+  wp; call (: ={glob V,glob J,glob MSc,glob H,glob FO}); try by sim.
+  wp; call (: ={glob FO}); first by sim.
+  call setup_parameters; wp; call setup_commitment; inline FO.init; auto => /> /#.
+
+exlim FO.h{1}, pp{1} => h par.
+have hc_all : forall g p y, hoare [V(FO).commit : arg=(p,y) /\ FO.h=g /\ setup_ok g p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv g p y] by move=> g p y; conseq (commitment g p y).
+have [hs | impossible] : setup_ok h par.`1.`3 \/ !setup_ok h par.`1.`3 by smt().
++ wp; symmetry; call (fixed_conclusion V D J MSc H membership projection honest_signature hash_value encoded commitment app_domain h par b0 hs).
+  symmetry; call (_ : ={arg,FO.h,glob A,glob V,glob J,glob MSc,glob H,GR.kk,GR.ri,GR.gc,GR.gid} /\
+   arg{2}=par /\ FO.h{2}=h /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\ REO.q{2}=fset0 /\
+   GR.ri{2}=0 /\ GR.gc{2}=0 /\ GR.gid{2}=empty /\ 1<=GR.kk{2} /\ !GR.bad{2} /\
+   Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\ pp_ok h par.`1.`1 /\
+   kp_valid h par.`1.`1 Reservation.ReservedDraw.kr{1}.`1 Reservation.ReservedDraw.kr{1}.`2 ==>
+   (!GR.bad{2} => ={res,GR.ri,GR.kk,GR.gid,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.sgnd} /\
+    STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+    (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+    known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}) /\
+    (GR.bad{2} => GR.ri{1} \notin STMS.STMSO.hon{1}) /\ !REO.fl{2} /\
+    (rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri){1} /\
+    honest_keys h par.`1.`1 STMS.STMSO.sk{1} STMS.STMSO.vk{1} STMS.STMSO.hon{1}).
+  - conseq (coverage_prefix V D J MSc H P A membership app_domain hc_all gen_ll sig_ll commit_ll open_ll proj_ll eval_ll find_ll h par hs)
+      (eager_history V J MSc H P A generated_valid h par) _ => />; smt().
+  by auto => /> /#.
+exfalso; auto => /> /#.
+call (: ={FO.h}); first by sim.
+call (: ={FO.h}); first by sim.
+by inline FO.init; auto => />.
+qed.
+end section FixedGame.
