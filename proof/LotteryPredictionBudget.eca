@@ -1,0 +1,269 @@
+(* Resource accounting for the prediction adversary of the paper lottery
+   bound. Count Reveal requests when the source emits them and Gen and
+   Sign calls when they reach the target handle oracles. *)
+require import AllCore FSet FMap Distr.
+require LotteryPaperBounds.
+clone include LotteryPaperBounds.
+import A.L.
+
+module Queries = {
+ var generations, signatures, reveals, terminal : int
+ proc init() = {
+   generations <- 0; signatures <- 0; reveals <- 0; terminal <- 0;
+ }
+}.
+
+op is_reveal (q:A.C.uq) =
+ with q = A.C.UQRev _ => true
+ with q = A.C.UQGen _ => false
+ with q = A.C.UQCor _ => false
+ with q = A.C.UQH _ => false.
+
+op reveal_step (s:A.C.ustep) =
+ with s = A.C.UAsk q => is_reveal q
+ with s = A.C.USetW _ => false
+ with s = A.C.UForge _ => false.
+
+(* The stopping adapter may discard an invalid request. Every Reveal it
+   passes to the driver is the attacker's own request, with the same arguments. *)
+lemma accepted_reveal (step:A.C.ustep) :
+ hoare [Weights.accept : arg=step ==> reveal_step res => res=step].
+proof. proc; sp; match; auto => /> /#. qed.
+
+(* Prediction runs forward. The observer leaves the source snapshot interface
+   available and collects counters outside the adversary state. *)
+module Observe (As:A.C.Adv_UGS) (O:A.C.FOracle) (AL:A.L.MSAlg) = {
+ proc init(p:ms_pp,v:vc_pp,k:hk) = {
+   var s; s <@ As(O,AL).init(p,v,k);
+   Queries.reveals <- Queries.reveals + b2i (reveal_step s); return s;
+ }
+ proc next(r:A.C.ur) = {
+   var s; s <@ As(O,AL).next(r);
+   Queries.reveals <- Queries.reveals + b2i (reveal_step s); return s;
+ }
+ proc getState = As(O,AL).getState
+ proc setState = As(O,AL).setState
+}.
+module CountMS (MO:A.L.MS.GOracles) = {
+ proc gen(i:int) = {
+   var v; Queries.generations <- Queries.generations+1; v <@ MO.gen(i); return v;
+ }
+ proc corrupt = MO.corrupt
+ proc sign(i:int,x:ms_msg) = {
+   var s; Queries.signatures <- Queries.signatures+1; s <@ MO.sign(i,x); return s;
+ }
+}.
+module Measured (D:A.Tests) (Alg:A.C.FAlg) (As:A.C.Adv_UGS)
+ (Setup:A.CommitSetup) (Com:A.CommitEval) (O:A.C.FOracle) (MO:A.L.MS.GOracles) = {
+ proc run(pp:ms_pp) = {
+   var out; Queries.init();
+   out <@ A.LivePredictionReduction(D,Alg,Observe(As),Setup,Com,O,CountMS(MO)).run(pp);
+   return out;
+ }
+}.
+
+pred gen_ok n g (h c:int fset) = n<=1 /\ (0<n => g \in h \/ g \in c).
+pred within (ng ns nr:int) = ng<=1 /\ ns<=nr.
+
+section Run.
+declare module D <: A.Tests {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module Alg <: A.C.FAlg {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module As <: A.C.Adv_UGS {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module Setup <: A.CommitSetup {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module Com <: A.CommitEval {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module O <: A.C.FOracle {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+declare module MO <: A.L.MS.GOracles {-Queries,-A.C.UOP,-A.C.UOL,-A.LiveCore}.
+local module AL = Alg(O).
+local module B = Observe(As,O,AL).
+local module U = A.PredictionHandles(D,O,AL,CountMS(MO)).
+local module N = A.LiveCore(D,Observe(As),Com,O,AL,A.C.HPP,U).
+
+local lemma gen : hoare [U.gen :
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\ Queries.signatures<=Queries.reveals ==>
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\ Queries.signatures<=Queries.reveals].
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+if.
++ inline CountMS(MO).gen; wp; call (_: true ==> true); first by trivial.
+  auto => />; smt(in_fsetU in_fset1).
+wp; call (_: true ==> true); first by trivial.
+auto => />; smt(in_fsetU).
+qed.
+local lemma corrupt : hoare [U.corrupt :
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\ Queries.signatures<=Queries.reveals ==>
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\ Queries.signatures<=Queries.reveals].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto => />; smt(in_fsetD in_fsetU in_fset1).
+wp; call (_: true ==> true); first by trivial.
+auto => />; smt(in_fsetD in_fsetU in_fset1).
+qed.
+local lemma reveal : hoare [U.reveal : (gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\ Queries.signatures<Queries.reveals) ==>
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures<=Queries.reveals].
+proof.
+proc; inline CountMS(MO).sign.
+seq 2 : (#pre); first by wp; call (_: true ==> true); [trivial | auto].
+if; last by auto => /> /#.
+sp; if; wp; call (_: true ==> true); try by trivial.
++ by auto => /> /#.
+by auto => /> /#.
+qed.
+(* Reserve one signing call for a pending Reveal as soon as the source
+   emits it. Ending a run early can only leave this allowance unused. *)
+local lemma peek : hoare [N.peek : gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals ==>
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals /\
+ ((A.LiveCore.ph=0 \/ A.LiveCore.ph=1) => A.C.is_uask A.LiveCore.st)].
+proof.
+proc; inline B.next.
+seq 1 : (gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals /\
+ (A.LiveCore.ph=0 => A.C.is_uask A.LiveCore.st)).
++ if; last by auto => /> /#.
+  if; last by auto => /> /#.
+  wp; call (_: true ==> true); [trivial | by auto => />; smt(b2i_ge0)].
+seq 1 : (gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals /\
+ ((A.LiveCore.ph=0 \/ A.LiveCore.ph=1) => A.C.is_uask A.LiveCore.st)); first by auto => /> /#.
+sp; if; first by conseq (_: true ==> true); trivial.
+if; last by auto => /> /#.
+seq 3 : (#pre); first by conseq (_: true ==> true); trivial.
+if; first by auto => /> /#.
+wp; call (_: true ==> true); [trivial | by auto => /> /#].
+qed.
+local lemma reveal_from_step s : A.C.is_uask s => reveal_step s = is_reveal (A.C.uask_of s).
+proof. by case: s. qed.
+local lemma complete : hoare [N.complete :
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals /\
+ ((A.LiveCore.ph=0 \/ A.LiveCore.ph=1) => A.C.is_uask A.LiveCore.st) ==>
+ gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals].
+proof.
+proc; if; last by conseq (_: true ==> true); trivial.
+inline B.next; wp; call (_: true ==> true); first by trivial.
+sp; match; wp; sp.
++ call (_: true ==> true); [trivial | by auto => />; smt(b2i_ge0)].
++ if; last by auto => />; smt(b2i_ge0).
+  call gen; by auto => />; smt(b2i_ge0).
++ if; last by auto => />; smt(b2i_ge0).
+  call corrupt; by auto => />; smt(b2i_ge0).
+if; last by auto => />; smt(b2i_ge0).
+call reveal; by auto => />; smt(reveal_from_step b2i_ge0).
+qed.
+lemma prediction_query_counts :
+ hoare [Measured(D,Alg,As,Setup,Com,O,MO).run : true ==>
+ within Queries.generations Queries.signatures Queries.reveals /\ Queries.terminal=0].
+proof.
+proc; inline Queries.init A.LivePredictionReduction(D,Alg,Observe(As),Setup,Com,O,CountMS(MO)).run.
+wp; while (gen_ok Queries.generations A.C.UOP.g A.C.UOL.hon A.C.UOL.cor /\
+ Queries.signatures + b2i (reveal_step A.LiveCore.st) <= Queries.reveals /\
+ ((A.LiveCore.ph=0 \/ A.LiveCore.ph=1) => A.C.is_uask A.LiveCore.st) /\ Queries.terminal=0).
++ inline N.next; wp; call peek; wp; call complete; by auto.
+inline N.init2 U.init; wp; call peek; inline B.init; wp; call (_: true ==> true); first by trivial.
+wp; call (_: true ==> true); first by trivial.
+wp; call (_: true ==> true); first by trivial.
+by auto => />; smt(b2i_ge0).
+qed.
+end section Run.
+
+(* Count only the call made by the Proj-Pred finalizer here. Local
+   signing within the simulated lottery does not use a target Sign query. *)
+module MeasuredBody (D:A.Tests) (S:A.L.MS.Scheme) (B:A.PredictionAux) =
+ A.NativePredictionBody(D,S,B) with {
+ proc main [ ^if.^s<@ + ^ { Queries.terminal <- Queries.terminal+1; } ]
+}.
+module MeasuredGame (D:A.Tests) (S:A.L.MS.Scheme) (B:A.PredictionAux) =
+ A.NativePrediction(D,S,B) with {
+ proc at [ ^b<@ ~ { b <@ MeasuredBody(D,S,B).main(); } ]
+}.
+
+section PaperTarget.
+declare module D <: A.Tests {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights}.
+declare module S <: A.L.MS.Scheme {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights,-D}.
+declare module H <: A.L.LH.Scheme {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights,-D,-S}.
+declare module As <: Attacker {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights,-D,-S,-H}.
+declare module Setup <: A.CommitSetup {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights,-D,-S,-H,-As}.
+declare module Com <: A.CommitEval {-Queries,-A.C.UOP,-A.C.UOL,-A.L.MS.MSO,-A.L.FO,-A.LiveCore,-A.C.HPP,-Weights,-D,-S,-H,-As,-Setup}.
+local module Alg = A.C.ALI(S,H).
+local module MO = A.SigningHandles(D,S).
+local module Plain = A.LivePredictionReduction(D,Alg,Checked(As),Setup,Com).
+local module Meter = Measured(D,Alg,Checked(As),Setup,Com).
+local module Game = MeasuredGame(D,S,Meter).
+
+local lemma finalizer_counts :
+ hoare [MeasuredBody(D,S,Meter).main : true ==>
+  within Queries.generations Queries.signatures Queries.reveals /\
+  0<=Queries.terminal<=1 /\ Queries.signatures+Queries.terminal<=Queries.reveals+1].
+proof.
+proc; seq 3 : (within Queries.generations Queries.signatures Queries.reveals /\ Queries.terminal=0).
++ call (prediction_query_counts D Alg (Checked(As)) Setup Com A.C.OmO MO).
+  by conseq (_: true ==> true); trivial.
+seq 1 : (#pre); first by call (_: true ==> true); [trivial | auto].
+if; last by auto => />; smt().
+wp; call (_: true ==> true); first by trivial.
+wp; call (_: true ==> true); [trivial | by auto => />; smt()].
+qed.
+lemma paper_prediction_query_counts :
+ hoare [MeasuredGame(D,S,Measured(D,A.C.ALI(S,H),Checked(As),Setup,Com)).main : true ==>
+  within Queries.generations Queries.signatures Queries.reveals /\
+  0<=Queries.terminal<=1 /\ Queries.signatures+Queries.terminal<=Queries.reveals+1].
+proof.
+proc; inline Game.at; wp; call finalizer_counts; by conseq (_: true ==> true); trivial.
+qed.
+(* A numerical bound on this invocation of the source adversary suffices.
+   The same inequality also applies when that bound has an overflow term. *)
+lemma paper_prediction_query_overflow (limit:int) law &m :
+ Pr[MeasuredGame(D,S,Measured(D,A.C.ALI(S,H),Checked(As),Setup,Com)).main(law) @ &m :
+    1<Queries.generations \/ limit<Queries.signatures \/ limit+1<Queries.signatures+Queries.terminal] <=
+ Pr[MeasuredGame(D,S,Measured(D,A.C.ALI(S,H),Checked(As),Setup,Com)).main(law) @ &m :
+    limit<Queries.reveals].
+proof.
+rewrite Pr[mu_split (limit<Queries.reveals)].
+have -> : Pr[Game.main(law) @ &m : (1<Queries.generations \/ limit<Queries.signatures \/ limit+1<Queries.signatures+Queries.terminal) /\ !(limit<Queries.reveals)] = 0%r.
++ byphoare => //; hoare; conseq paper_prediction_query_counts => />; smt().
+by rewrite RField.addr0 Pr[mu_sub] /#.
+qed.
+local module RO = A.C.OmO.
+local module AL = Alg(RO).
+local module LoggedAs = Observe(Checked(As),RO,AL).
+local module UM = A.PredictionHandles(D,RO,AL,CountMS(MO)).
+local module UP = A.PredictionHandles(D,RO,AL,MO).
+local module CM = A.LiveCore(D,Observe(Checked(As)),Com,RO,AL,A.C.HPP,UM).
+local module CP = A.LiveCore(D,Checked(As),Com,RO,AL,A.C.HPP,UP).
+
+local module LoggedReduction = A.LivePredictionReduction(D,Alg,Observe(Checked(As)),Setup,Com,RO,CountMS(MO)).
+local lemma same_reduction : equiv [LoggedReduction.run ~ Plain(RO,MO).run :
+ ={arg,glob Plain,glob MO,glob RO} ==> ={res,glob Plain,glob MO,glob RO}].
+proof.
+proc.
+inline CM.init2 CP.init2 CM.next CP.next CM.peek CP.peek CM.complete CP.complete.
+inline CM.fq CP.fq CM.fin CP.fin CM.decl CP.decl CM.hv CP.hv.
+inline UM.reveal UP.reveal UM.gen UP.gen UM.corrupt UP.corrupt UM.init UP.init.
+sim (LoggedAs.init ~ Checked(As,RO,AL).init : ={glob As,glob Weights,glob S,glob FO})
+    (LoggedAs.next ~ Checked(As,RO,AL).next : ={glob As,glob Weights,glob S,glob FO})
+    (CountMS(MO).gen ~ MO.gen : ={glob MO,glob FO})
+    (CountMS(MO).sign ~ MO.sign : ={glob MO,glob FO}).
++ proc*; inline LoggedAs.init; wp; call (: ={glob As,glob Weights,glob S,glob FO}); [sim | by auto => /> /#].
++ proc*; inline CountMS(MO).sign; wp; call (: ={glob MO,glob FO}); [sim | by auto => /> /#].
++ proc*; inline CountMS(MO).gen; wp; call (: ={glob MO,glob FO}); [sim | by auto => /> /#].
++ proc*; inline LoggedAs.next; wp; call (: ={glob As,glob Weights,glob S,glob FO}); [sim | by auto => /> /#].
+qed.
+local lemma same_run : equiv [Meter(RO,MO).run ~ Plain(RO,MO).run :
+ ={arg,glob Plain,glob MO,glob RO} ==> ={res,glob Plain,glob MO,glob RO}].
+proof.
+proc*; inline Meter(RO,MO).run Queries.init; wp; call same_reduction; by auto.
+qed.
+lemma paper_prediction_budget_score law &m :
+ Pr[MeasuredGame(D,S,Measured(D,A.C.ALI(S,H),Checked(As),Setup,Com)).main(law) @ &m : res] =
+ Pr[A.NativePrediction(D,S,A.LivePredictionReduction(D,A.C.ALI(S,H),Checked(As),Setup,Com)).main(law) @ &m : res].
+proof.
+byequiv (: ={arg,glob Plain,glob MO,glob RO} ==> ={res}) => //.
+proc; inline Game.at A.NativePrediction(D,S,Plain).at MeasuredBody(D,S,Meter).main A.NativePredictionBody(D,S,Plain).main.
+sim (Meter(RO,MO).run ~ Plain(RO,MO).run : ={glob Plain,glob MO,glob RO}).
+by conseq same_run => /> /#.
+qed.
+end section PaperTarget.
