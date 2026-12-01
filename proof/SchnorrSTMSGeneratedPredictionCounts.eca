@@ -1,0 +1,229 @@
+(* The actual paper prediction reduction uses only the guessed key handle. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedPrediction.
+clone include SchnorrSTMSGeneratedPrediction.
+module PredGO = N.Guard(N.ProjPredBudget.MeterPaperO).
+module PredCore = T.UCore(T.BlotScheduler,T.OmR(RO),T.ALI(Native,Hash,T.OmR(RO)),T.HPP,
+ T.UOP(T.ALI(Native,Hash,T.OmR(RO)),PredGO)).
+op one_key (ng:int) (seen:int fset) = ng<=b2i (T.h0 \in seen).
+lemma pred_gen_credit :
+ hoare [T.UOP(T.ALI(Native,Hash,T.OmR(RO)),PredGO).gen :
+  one_key N.MeterKeys.ng N.MeterKeys.seen ==> one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+if.
++ inline PredGO.gen N.ProjPredBudget.MeterPaperO.gen N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).gen; sp; if; last by auto.
+  wp; call (_ : true ==> true); first by hoare.
+  auto => />;
+  rewrite /one_key; smt(in_fsetU1).
++ wp; call (_ : true); auto.
+qed.
+lemma pred_corrupt_credit :
+ hoare [T.UOP(T.ALI(Native,Hash,T.OmR(RO)),PredGO).corrupt :
+  one_key N.MeterKeys.ng N.MeterKeys.seen ==> one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+inline PredGO.corrupt N.ProjPredBudget.MeterPaperO.corrupt N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).corrupt; sp; if; last by auto.
+wp; call (_ : true ==> true); first by hoare.
+  auto => />;
+ rewrite /one_key; smt(in_fsetU1).
+qed.
+lemma pred_reveal_credit :
+ hoare [T.UOP(T.ALI(Native,Hash,T.OmR(RO)),PredGO).reveal :
+  one_key N.MeterKeys.ng N.MeterKeys.seen ==> one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma pred_complete_credit :
+ hoare [PredCore.complete : one_key N.MeterKeys.ng N.MeterKeys.seen ==>
+  one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof.
+proc; if; last by conseq (_ : true ==> true); auto.
+seq 3 : (one_key N.MeterKeys.ng N.MeterKeys.seen).
++ sp; match.
+  - conseq (_ : true ==> true); auto.
+  - wp; sp; if; [call pred_gen_credit | ]; auto.
+  - wp; sp; if; [call pred_corrupt_credit | ]; auto.
+  - wp; sp; if; [call pred_reveal_credit | ]; auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma pred_peek_credit :
+ hoare [PredCore.peek : one_key N.MeterKeys.ng N.MeterKeys.seen ==>
+  one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma pred_next_credit :
+ hoare [PredCore.next : one_key N.MeterKeys.ng N.MeterKeys.seen ==>
+  one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof. proc; call pred_peek_credit; call pred_complete_credit; auto. qed.
+lemma pred_init_credit :
+ hoare [PredCore.init2 : one_key N.MeterKeys.ng N.MeterKeys.seen ==>
+  one_key N.MeterKeys.ng N.MeterKeys.seen].
+proof. conseq (_ : true ==> true); auto. qed.
+lemma prediction_reduction_one_key :
+ hoare [T.BPPOracle(Native,Hash,T.BlotScheduler,RO,PredGO).run :
+  N.MeterKeys.ng=0 /\ N.MeterKeys.seen=fset0 ==> N.MeterKeys.ng<=1].
+proof.
+proc; inline T.BPFOracle(Native,Hash,T.BlotScheduler,RO,PredGO).run.
+wp; while (one_key N.MeterKeys.ng N.MeterKeys.seen).
++ call pred_next_credit; auto.
+call pred_init_credit; auto => />; rewrite /one_key; smt().
+qed.
+
+module MeasuredPrediction = N.ProjPredBudget.PaperSession(PaperPrediction).
+lemma sampled_prediction_keys : hoare [MeasuredPrediction.main : true ==> N.MeterKeys.ng<=1].
+proof.
+proc; inline PaperPrediction(N.PaperRO(N.Count(N.UniformRO)),N.ProjPredBudget.MeterPaperO).run
+ PredictionWithSide(Prediction,N.PaperRO(N.Count(N.UniformRO)),PredGO).run.
+wp; call prediction_reduction_one_key; inline Side.init N.Handles.init; wp.
+do 2! (rnd; wp).
+conseq (_ : true ==> true); auto.
+qed.
+
+lemma pred_scheduler_next_potential (base:T.blot_state) :
+ hoare [T.BlotScheduler(T.OmR(RO),T.ALI(Native,Hash,T.OmR(RO))).next :
+   T.BlotScheduler.s=base /\ Schedule.budget_state base ==>
+   Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
+   Schedule.budget_potential T.BlotScheduler.s<=Schedule.budget_potential base /\
+   (T.run_waiting base.`mb_pc => Schedule.budget_potential T.BlotScheduler.s<Schedule.budget_potential base)].
+proof.
+have [hcap [ha [hp hx]]] := scheduler_budget.
+conseq (_ : T.BlotScheduler.s=base /\ Schedule.budget_state base ==>
+ Schedule.budget_state T.BlotScheduler.s /\ T.run_le base T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s res /\
+ (T.run_waiting base.`mb_pc => T.run_lt base T.BlotScheduler.s)).
++ smt(Schedule.budget_potential_le Schedule.budget_potential_lt).
+proc*; hoare split.
++ call (T.next_run (T.ALI(Native,Hash,T.OmR(RO))) (T.OmR(RO)) base); auto.
+call (Schedule.next_budget (T.OmR(RO)) (T.ALI(Native,Hash,T.OmR(RO))) hcap ha hp hx); auto.
+qed.
+lemma pred_scheduler_advance_ready :
+ hoare [T.BlotScheduler(T.OmR(RO),T.ALI(Native,Hash,T.OmR(RO))).advance : true ==>
+   T.run_ready T.BlotScheduler.s res].
+proof.
+proc*; exlim T.BlotScheduler.s => base.
+call (T.advance_run (T.ALI(Native,Hash,T.OmR(RO))) (T.OmR(RO)) base); auto.
+qed.
+lemma pred_scheduler_init_potential :
+ hoare [T.BlotScheduler(T.OmR(RO),T.ALI(Native,Hash,T.OmR(RO))).init : true ==>
+   Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
+   Schedule.budget_potential T.BlotScheduler.s<=7*Schedule.budget_stride].
+proof.
+have [hcap [ha [hp hx]]] := scheduler_budget.
+conseq (_ : true ==> Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res).
++ smt(Schedule.budget_potential_bound).
+proc*; hoare split.
++ inline T.BlotScheduler(T.OmR(RO),T.ALI(Native,Hash,T.OmR(RO))).init.
+  wp; call pred_scheduler_advance_ready; auto.
+call (Schedule.init_budget (T.OmR(RO)) (T.ALI(Native,Hash,T.OmR(RO))) hcap ha hp hx); auto.
+qed.
+
+lemma pred_reveal_count (c:int) :
+ hoare [T.UOP(T.ALI(Native,Hash,T.OmR(RO)),PredGO).reveal : N.MeterKeys.ns<=c ==> N.MeterKeys.ns<=c+1].
+proof.
+proc; sp; if; last by auto => />; smt().
+sp; if.
++ inline PredGO.sign N.ProjPredBudget.MeterPaperO.sign N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).sign.
+  sp; if; last by auto => /> /#.
+  sp; if; last by auto => /> /#.
+  wp; call (_ : true ==> true); first by hoare.
+  auto => /> /#.
++ wp; call (_ : true); auto => />; smt().
+qed.
+lemma pred_complete_signing (limit:int) :
+ hoare [PredCore.complete :
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) ==>
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit].
+proof.
+proc; if; last by conseq (_ : true ==> true); auto.
+exlim T.BlotScheduler.s,N.MeterKeys.ns => base c.
+wp; call (pred_scheduler_next_potential base); sp; match.
++ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (_ : true) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (_ : true) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
++ wp; sp; if; [call (pred_reveal_count c) | ]; auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
+qed.
+lemma pred_peek_signing (limit:int) :
+ hoare [PredCore.peek :
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit ==>
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof.
+proc; seq 1 : (Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\ (T.UCore.ph=0 => T.is_uask T.UCore.st)).
++ if; last by auto => />; smt().
+  if; last by auto => />; smt().
+  exlim T.BlotScheduler.s => base.
+  wp; call (pred_scheduler_next_potential base); auto => />; smt().
+seq 1 : (Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)).
++ auto => />; smt().
+sp; if.
++ conseq (_ : true ==> true); auto.
+wp; if; last by auto.
+seq 3 : (Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+ N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\ T.UCore.ph=2).
++ conseq (_ : true ==> true); auto.
+if; first by auto => />; smt().
+wp; call (_ : true); auto => />; smt().
+qed.
+lemma pred_next_signing (limit:int) :
+ hoare [PredCore.next :
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) ==>
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=limit /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof. proc; call (pred_peek_signing limit); call (pred_complete_signing limit); auto. qed.
+lemma pred_init_signing :
+ hoare [PredCore.init2 : N.MeterKeys.ns=0 ==>
+  Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=7*Schedule.budget_stride /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)].
+proof.
+proc; call (pred_peek_signing (7*Schedule.budget_stride)); wp; call pred_scheduler_init_potential.
+conseq (_ : true ==> true); auto => />; smt().
+qed.
+lemma prediction_reduction_signing_count :
+ hoare [T.BPPOracle(Native,Hash,T.BlotScheduler,RO,PredGO).run :
+  N.MeterKeys.ns=0 ==> N.MeterKeys.ns<=7*Schedule.budget_stride].
+proof.
+proc; inline T.BPFOracle(Native,Hash,T.BlotScheduler,RO,PredGO).run.
+wp; while (Schedule.budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.UCore.st /\
+  N.MeterKeys.ns+Schedule.budget_potential T.BlotScheduler.s<=7*Schedule.budget_stride /\
+  ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st)).
++ call (pred_next_signing (7*Schedule.budget_stride)); auto.
+have [hcap _] := scheduler_budget.
+call pred_init_signing; auto => />; smt(Schedule.budget_potential_positive).
+qed.
+lemma sampled_prediction_signing : hoare [MeasuredPrediction.main : true ==> N.MeterKeys.ns<=7*Schedule.budget_stride].
+proof.
+proc; inline PaperPrediction(N.PaperRO(N.Count(N.UniformRO)),N.ProjPredBudget.MeterPaperO).run
+ PredictionWithSide(Prediction,N.PaperRO(N.Count(N.UniformRO)),PredGO).run.
+wp; call prediction_reduction_signing_count; inline Side.init N.Handles.init; wp.
+do 2! (rnd; wp).
+conseq (_ : true ==> true); auto.
+qed.
+
+lemma prediction_challenge_overflow &m : 7*Schedule.budget_stride<=N.qsign_pred =>
+ Pr[MeasuredPrediction.main() @ &m : !N.ProjPredBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns] =
+ Pr[MeasuredPrediction.main() @ &m : N.qchal<N.Count.c].
+proof.
+move=> hs.
+have bounds : hoare [MeasuredPrediction.main : true ==>
+ N.MeterKeys.ng<=1 /\ N.MeterKeys.ns<=7*Schedule.budget_stride].
++ proc*; hoare split.
+  - call sampled_prediction_signing; auto.
+  call sampled_prediction_keys; auto.
+byequiv (: ={glob PaperPrediction} ==> (!N.ProjPredBudget.within N.Count.c{1} N.MeterKeys.ng{1} N.MeterKeys.ns{1}
+ <=> N.qchal<N.Count.c{2})) => //.
+conseq (_ : ={glob PaperPrediction} ==> ={N.Count.c}) bounds _ => />;
+ first by rewrite /N.ProjPredBudget.within /N.qgen_pred /#.
+by sim.
+qed.
