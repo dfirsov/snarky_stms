@@ -1,0 +1,98 @@
+(* The native aggregate reduction only generates keys for actual registry
+   positions. Corruption may mark an unused position seen but cannot increase
+   the number of generated keys. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedDDH.
+clone include SchnorrSTMSGeneratedDDH.
+
+op counted_positions (seen:int fset) generated =
+ generated<=card seen /\ forall i, i \in seen => 1<=i<=T.nmax.
+lemma generation_limit seen generated : counted_positions seen generated => generated<=T.nmax.
+proof. rewrite /counted_positions; smt(T.card_le_range T.ge1_nmax). qed.
+lemma counted_new seen n i : counted_positions seen n => 1<=i<=T.nmax =>
+ counted_positions (seen `|` fset1 i) (n+b2i (i \notin seen)).
+proof. rewrite /counted_positions fcardU1; smt(in_fsetU in_fset1). qed.
+lemma counted_corruption seen n i : counted_positions seen n => 1<=i<=T.nmax =>
+ counted_positions (seen `|` fset1 i) n.
+proof. rewrite /counted_positions fcardU1; smt(in_fsetU in_fset1). qed.
+
+module RO = Route(N.PaperRO(N.Count(N.UniformRO))).
+module GO = N.Guard(N.AggUFBudget.MeterPaperO).
+module Forward = T.FwdO(Hash,RO,GO).
+
+lemma native_count_gen : hoare [Forward.gen :
+ T.STMS.STMSO.nn<=T.nmax /\ counted_positions N.MeterKeys.seen N.MeterKeys.ng ==>
+ counted_positions N.MeterKeys.seen N.MeterKeys.ng].
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+inline GO.gen N.AggUFBudget.MeterPaperO.gen N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).gen.
+sp; if; last by auto.
+wp; call (_ : true ==> true); first by hoare.
+auto; smt(counted_new).
+qed.
+lemma native_count_corrupt : hoare [Forward.corrupt :
+ T.STMS.STMSO.nn<=T.nmax /\ counted_positions N.MeterKeys.seen N.MeterKeys.ng ==>
+ counted_positions N.MeterKeys.seen N.MeterKeys.ng].
+proof.
+proc; sp; if; last by auto.
+inline GO.corrupt N.AggUFBudget.MeterPaperO.corrupt N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).corrupt.
+sp; if; last by auto.
+wp; call (_ : true ==> true); first by hoare.
+auto; smt(counted_corruption).
+qed.
+
+section Registry.
+declare module A <: T.STMS.Adv_UF {-T.STMS.STMSO,-N.MeterKeys,-N.AggUFBudget.MeterPaperO,-N.MS.MSO,-N.Handles,-N.Abort,-Side,-N.UniformRO,-N.Count,-T.PS.Traced,-T.GV}.
+lemma native_aggregate_keys :
+ hoare [T.BMS(Native,Hash,T.MachinePS,T.Extractor,A,RO,GO).run :
+ counted_positions N.MeterKeys.seen N.MeterKeys.ng ==> counted_positions N.MeterKeys.seen N.MeterKeys.ng].
+proof.
+proc; seq 4 : (counted_positions N.MeterKeys.seen N.MeterKeys.ng); last by conseq (_ : true ==> true); auto.
+call (_ : counted_positions N.MeterKeys.seen N.MeterKeys.ng ==> counted_positions N.MeterKeys.seen N.MeterKeys.ng).
++ proc; seq 14 : (T.STMS.STMSO.nn<=T.nmax /\ counted_positions N.MeterKeys.seen N.MeterKeys.ng).
+  - inline T.STMS.STMSO(T.STMSc(Native,Hash,T.MachinePS),T.PS.Traced(RO)).setw.
+    wp; call (_ : true ==> true); first by hoare.
+    wp; call (_ : true ==> true); first by hoare.
+    auto => />; smt(T.ge1_nmax).
+  if; last by auto.
+  seq 1 : (counted_positions N.MeterKeys.seen N.MeterKeys.ng); last by conseq (_ : true ==> true); auto.
+  call (: T.STMS.STMSO.nn<=T.nmax /\ counted_positions N.MeterKeys.seen N.MeterKeys.ng).
+  - proc*; call native_count_gen; auto.
+  - proc*; call native_count_corrupt; auto.
+  - conseq (_ : true ==> true); auto.
+  - conseq (_ : true ==> true); auto.
+  by auto.
+conseq (_ : true ==> true); auto.
+qed.
+end section Registry.
+
+lemma sampled_key_count :
+ hoare [N.AggUFBudget.PaperSession(PaperAggregate).main : true ==> N.MeterKeys.ng<=T.nmax].
+proof.
+proc; inline PaperAggregate(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+ AggregateWithSide(Aggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run.
+wp; call (native_aggregate_keys T.Adversary); inline N.Handles.init Side.init; wp.
+do 2! (rnd; wp).
+call (_ : true ==> true); first by hoare.
+call (_ : true ==> true); first by hoare.
+auto; smt(generation_limit fcards0 in_fset0).
+qed.
+
+module MeasuredAggregate = N.AggUFBudget.PaperSession(PaperAggregate).
+pred input_overflow c ns = N.qchal<c \/ N.qsign<ns.
+
+lemma sampled_overflow_inputs &m : T.nmax<=N.qgen =>
+ Pr[MeasuredAggregate.main() @ &m : !N.AggUFBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns] =
+ Pr[MeasuredAggregate.main() @ &m : input_overflow N.Count.c N.MeterKeys.ns].
+proof.
+move=> hg.
+have hz : Pr[MeasuredAggregate.main() @ &m : N.qgen<N.MeterKeys.ng]=0%r.
++ byphoare => //; hoare; conseq sampled_key_count => /> /#.
+have hu : Pr[MeasuredAggregate.main() @ &m : !N.AggUFBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns] =
+ Pr[MeasuredAggregate.main() @ &m : input_overflow N.Count.c N.MeterKeys.ns \/ N.qgen<N.MeterKeys.ng]
+ by rewrite Pr[mu_eq] /N.AggUFBudget.within /input_overflow /#.
+have hi : Pr[MeasuredAggregate.main() @ &m : input_overflow N.Count.c N.MeterKeys.ns /\ N.qgen<N.MeterKeys.ng] <=
+ Pr[MeasuredAggregate.main() @ &m : N.qgen<N.MeterKeys.ng] by rewrite Pr[mu_sub].
+rewrite hu Pr[mu_or]; smt(mu_bounded).
+qed.
