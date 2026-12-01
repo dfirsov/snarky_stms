@@ -1,0 +1,271 @@
+(* The paper returns the optional verification-key table entry from Gen.
+   The reconstruction below sees only answers available to the adversary. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrPaperPerfect.
+clone include SchnorrPaperPerfect.
+
+module type OptionKeys = {
+  proc gen(i : int) : elem option
+  proc corrupt(i : int) : scalar option
+  proc sign(i : int, m : msg) : sig option
+}.
+
+module TableKeys = {
+  proc gen(i : int) : elem option = {
+    var v;
+    v <@ PaperO(Native,UniformRO).gen(i);
+    return if Abort.failed then None else MS.MSO.vk.[i];
+  }
+  proc corrupt = PaperO(Native,UniformRO).corrupt
+  proc sign = PaperO(Native,UniformRO).sign
+}.
+
+module View = {
+  var missing : int fset
+  var stopped : bool
+  proc init() = { missing <- fset0; stopped <- false; }
+}.
+module PublicKeys (O : MS.GOracles) = {
+  proc gen(i : int) = {
+    var v; v <@ O.gen(i);
+    return if View.stopped \/ i \in View.missing then None else Some v;
+  }
+  proc corrupt(i : int) = {
+    var s; s <@ O.corrupt(i);
+    if (!View.stopped /\ s = None) { View.missing <- View.missing `|` fset1 i; }
+    return s;
+  }
+  proc sign(i : int, m : msg) = {
+    var s; s <@ O.sign(i,m);
+    if (s = None) { View.stopped <- true; }
+    return s;
+  }
+}.
+
+(* oget None = witness, including after a failed signing check. *)
+module ErasedKeys (O : OptionKeys) = {
+  proc gen(i : int) = { var v; v <@ O.gen(i); return oget v; }
+  proc corrupt = O.corrupt
+  proc sign = O.sign
+}.
+
+pred history (missing hon cor : int fset) (sk : (int,scalar) fmap) (vk : (int,elem) fmap) =
+ (forall i, (i \in missing) = (i \in cor /\ vk.[i] = None)) /\
+ (forall i, i \in hon => vk.[i] <> None) /\
+ (forall i, (sk.[i] = None) = (vk.[i] = None)).
+
+module BaseKeys = PaperO(Native,UniformRO).
+lemma public_gen : equiv [TableKeys.gen ~ PublicKeys(BaseKeys).gen :
+ ={arg,glob MS.MSO,glob Abort,glob UniformRO} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}
+ ==> ={res,glob MS.MSO,glob Abort,glob UniformRO} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}].
+proof.
+proc; inline BaseKeys.gen; sp; if => //.
++ inline MS.MSO(Native,UniformRO).gen; sp; if => //.
+  - wp; call (: true); first by sim.
+    auto => />; smt(get_setE in_fsetU in_fset1).
+  by auto => />; smt(some_oget).
+by auto => /> /#.
+qed.
+lemma public_corrupt : equiv [TableKeys.corrupt ~ PublicKeys(BaseKeys).corrupt :
+ ={arg,glob MS.MSO,glob Abort,glob UniformRO} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}
+ ==> ={res,glob MS.MSO,glob Abort,glob UniformRO} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}].
+proof. proc*; inline *; auto => />; smt(in_fsetU in_fset1 in_fsetD). qed.
+
+abstract theory OptionalGame.
+type answer.
+module type Player (R : MS.Oracle) (O : OptionKeys) = { proc run(p:pp) : answer }.
+module type CorePlayer (R : MS.Oracle) (O : MS.GOracles) = { proc run(p:pp) : answer }.
+module ToCore (A:Player) (R:MS.Oracle) (O:MS.GOracles) = {
+  proc run(p:pp) = { var a; View.init(); a <@ A(R,PublicKeys(O)).run(p); return a; }
+}.
+module FromCore (A:CorePlayer) (R:MS.Oracle) (O:OptionKeys) = {
+  proc run(p:pp) = { var a; a <@ A(R,ErasedKeys(O)).run(p); return a; }
+}.
+module TableSession (A:Player) = {
+  proc main() = {
+    var a; Abort.failed <- false; UniformRO.init(); MS.MSO(Native,UniformRO).init();
+    a <@ A(PaperRO(UniformRO),TableKeys).run(MS.MSO.pp); return a;
+  }
+}.
+module CoreSession (A:CorePlayer) = {
+  proc main() = {
+    var a; Abort.failed <- false; UniformRO.init(); MS.MSO(Native,UniformRO).init();
+    a <@ A(PaperRO(UniformRO),PaperO(Native,UniformRO)).run(MS.MSO.pp); return a;
+  }
+}.
+
+lemma to_core_session (A <: Player {-View,-MS.MSO,-Abort,-UniformRO}) :
+ equiv [TableSession(A).main ~ CoreSession(ToCore(A)).main :
+ ={glob A} ==> ={res,glob A,glob MS.MSO,glob Abort,glob UniformRO}].
+proof.
+proc; inline ToCore(A,PaperRO(UniformRO),BaseKeys).run View.init; wp.
+call (: ={glob MS.MSO,glob Abort,glob UniformRO} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}).
++ by conseq public_gen => /> /#.
++ by conseq public_corrupt => /> /#.
++ proc*; inline PublicKeys(BaseKeys).sign BaseKeys.sign MS.MSO(Native,UniformRO).sign.
+case: (Abort.failed{1}).
++ sp; rcondf{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto => /> /#.
+  by auto => /> /#.
+case: (i{1} \in MS.MSO.hon{1} /\ msp_dom m{1}).
++ do ! (sp; rcondt{1} 1; first by auto => /> /#).
+  do ! (sp; rcondt{2} 1; first by auto => /> /#).
+  wp; call (: ={glob UniformRO}); first by sim.
+  by auto => /> /#.
+sp; rcondt{1} 1; first by auto => /> /#.
+sp; rcondt{2} 1; first by auto => /> /#.
+sp; rcondf{1} 1; first by auto => /> /#.
+rcondf{2} 1; first by auto => /> /#.
+by auto => /> /#.
++ proc*; call (: ={glob UniformRO,glob Abort}); [sim | by auto => /> /#].
+by inline *; auto => />; smt(in_fset0 emptyE).
+qed.
+
+lemma from_core_session (A <: CorePlayer {-MS.MSO,-Abort,-UniformRO}) :
+ equiv [CoreSession(A).main ~ TableSession(FromCore(A)).main :
+ ={glob A} ==> ={res,glob A,glob MS.MSO,glob Abort,glob UniformRO}].
+proof.
+proc; inline FromCore(A,PaperRO(UniformRO),TableKeys).run; wp.
+call (: ={glob MS.MSO,glob Abort,glob UniformRO}).
+ + proc*; inline ErasedKeys(TableKeys).gen TableKeys.gen BaseKeys.gen MS.MSO(Native,UniformRO).gen.
+  sp; if; first by auto => /> /#.
+  - sp; if; first by auto => /> /#.
+    + wp; call (: true); first by sim.
+      by auto => /> /#.
+    by auto => /> /#.
+  by auto => />; smt(oget_none).
++ by sim.
++ by sim.
++ by sim.
+by inline *; auto.
+qed.
+end OptionalGame.
+
+clone OptionalGame as HandleForgery with type answer <- int * msg * sig.
+
+
+clone OptionalGame as TwoSignatures with type answer <- elem * msg * sig * sig.
+
+module OptionProjUF (A : HandleForgery.Player) = {
+ proc main() = {
+   var r,b; b <- false; r <@ HandleForgery.TableSession(A).main();
+   if (!Abort.failed) { b <@ ProjUFFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+module CoreProjUF (A : HandleForgery.CorePlayer) = {
+ proc main() = {
+   var r,b; b <- false; r <@ HandleForgery.CoreSession(A).main();
+   if (!Abort.failed) { b <@ ProjUFFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+lemma core_ProjUF (A <: HandleForgery.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[CoreProjUF(A).main() @ &m : res] = Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res].
+proof. byequiv (: ={glob A} ==> ={res}) => //; proc; inline HandleForgery.CoreSession(A).main; by sim. qed.
+lemma option_ProjUF (A <: HandleForgery.Player {-View,-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[OptionProjUF(A).main() @ &m : res] = Pr[PaperProjUF(Native,UniformRO,HandleForgery.ToCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_ProjUF (HandleForgery.ToCore(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (HandleForgery.to_core_session A); by auto.
+by sim.
+qed.
+lemma erased_ProjUF (A <: HandleForgery.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res] = Pr[OptionProjUF(HandleForgery.FromCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_ProjUF A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (HandleForgery.from_core_session A); by auto.
+by sim.
+qed.
+
+module OptionIndvUF (A : HandleForgery.Player) = {
+ proc main() = {
+   var r,b; b <- false; r <@ HandleForgery.TableSession(A).main();
+   if (!Abort.failed) { b <@ IndvUFFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+module CoreIndvUF (A : HandleForgery.CorePlayer) = {
+ proc main() = {
+   var r,b; b <- false; r <@ HandleForgery.CoreSession(A).main();
+   if (!Abort.failed) { b <@ IndvUFFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+lemma core_IndvUF (A <: HandleForgery.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[CoreIndvUF(A).main() @ &m : res] = Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res].
+proof. byequiv (: ={glob A} ==> ={res}) => //; proc; inline HandleForgery.CoreSession(A).main; by sim. qed.
+lemma option_IndvUF (A <: HandleForgery.Player {-View,-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[OptionIndvUF(A).main() @ &m : res] = Pr[PaperIndvUF(Native,UniformRO,HandleForgery.ToCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_IndvUF (HandleForgery.ToCore(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (HandleForgery.to_core_session A); by auto.
+by sim.
+qed.
+lemma erased_IndvUF (A <: HandleForgery.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperIndvUF(Native,UniformRO,A).main() @ &m : res] = Pr[OptionIndvUF(HandleForgery.FromCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_IndvUF A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (HandleForgery.from_core_session A); by auto.
+by sim.
+qed.
+
+module OptionProjUnique (A : TwoSignatures.Player) = {
+ proc main() = {
+   var r,b; b <- false; r <@ TwoSignatures.TableSession(A).main();
+   if (!Abort.failed) { b <@ ProjUniqueFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+module CoreProjUnique (A : TwoSignatures.CorePlayer) = {
+ proc main() = {
+   var r,b; b <- false; r <@ TwoSignatures.CoreSession(A).main();
+   if (!Abort.failed) { b <@ ProjUniqueFinish(Native,UniformRO).run(r); }
+   return b;
+ }
+}.
+lemma core_ProjUnique (A <: TwoSignatures.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[CoreProjUnique(A).main() @ &m : res] = Pr[PaperProjUnique(Native,UniformRO,A).main() @ &m : res].
+proof. byequiv (: ={glob A} ==> ={res}) => //; proc; inline TwoSignatures.CoreSession(A).main; by sim. qed.
+lemma option_ProjUnique (A <: TwoSignatures.Player {-View,-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[OptionProjUnique(A).main() @ &m : res] = Pr[PaperProjUnique(Native,UniformRO,TwoSignatures.ToCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_ProjUnique (TwoSignatures.ToCore(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (TwoSignatures.to_core_session A); by auto.
+by sim.
+qed.
+lemma erased_ProjUnique (A <: TwoSignatures.CorePlayer {-MS.MSO,-Abort,-UniformRO}) &m :
+ Pr[PaperProjUnique(Native,UniformRO,A).main() @ &m : res] = Pr[OptionProjUnique(TwoSignatures.FromCore(A)).main() @ &m : res].
+proof.
+rewrite -(core_ProjUnique A &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 2 2 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (TwoSignatures.from_core_session A); by auto.
+by sim.
+qed.
+
+
+lemma option_projection_split (A <: HandleForgery.Player {-View,-MS.MSO,-CUL,-Handles,-Abort,-Stop,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[OptionProjUF(A).main() @ &m : res] <=
+ Pr[OptionIndvUF(HandleForgery.FromCore(GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A))))).main() @ &m : res] +
+ Pr[OptionProjUnique(TwoSignatures.FromCore(GuardProjUnique(CU(ProjUFAdapter(HandleForgery.ToCore(A)))))).main() @ &m : res].
+proof.
+rewrite (option_ProjUF A &m) -(erased_IndvUF (GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A)))) &m)
+ -(erased_ProjUnique (GuardProjUnique(CU(ProjUFAdapter(HandleForgery.ToCore(A))))) &m).
+exact (uniform_proj_uf (HandleForgery.ToCore(A)) &m).
+qed.
