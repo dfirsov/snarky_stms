@@ -1,0 +1,118 @@
+(* State shared by the real correctness execution and the public coverage
+   reduction before corruption of the reserved signer. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCMatrixGame.
+clone include STMSOracleVCMatrixGame.
+
+op reserved_slot (hon cor:int fset) (gid:(int,int) fmap) (gc kk ri:int) =
+ if gc<kk then ri=0 else
+  1<=ri /\ (ri \in hon \/ ri \in cor) /\ gid.[ri]=Some kk.
+
+op restored_keys (skm:(int,sk) fmap) ri secret =
+ if ri=0 then skm else skm.[ri<-secret].
+
+lemma slot_new hon cor gid gc kk ri i : reserved_slot hon cor gid gc kk ri =>
+ 1<=i => i \notin hon => i \notin cor =>
+ reserved_slot (hon `|` fset1 i) cor gid.[i<-gc+1] (gc+1) kk (if gc+1=kk then i else ri).
+proof.
+rewrite /reserved_slot in_fsetU in_fset1 get_setE; smt().
+qed.
+lemma slot_corrupt hon cor gid gc kk ri i : reserved_slot hon cor gid gc kk ri =>
+ reserved_slot (hon `\` fset1 i) (cor `|` fset1 i) gid gc kk ri.
+proof. rewrite /reserved_slot in_fsetD in_fsetU in_fset1; smt(). qed.
+
+lemma topics_log_other h pv ws sg ri qs tp ks i : known_topics h pv ws sg ri qs =>
+ known_topics h pv ws sg.[(tp,ks)<-STMS.signers sg tp ks `|` fset1 i] ri qs.
+proof.
+move=> hist t /hist [ks' [hi hv]]; exists ks'; split => //.
+move: hi; rewrite /STMS.signers get_setE; case: ((t,ks')=(tp,ks)) => //= -[->> ->>].
+smt(in_fsetU).
+qed.
+
+section Ports.
+declare module V <: OracleVC {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module Q = OracleRE(D,J,MSc,H,FO).
+local module F = CoverageForward(V,J,MSc,H,P,FO,Q).
+
+lemma coverage_register :
+ equiv [Reservation.EagerGeneration(MSc).gen ~ CoverageForward(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).gen :
+ ={arg,FO.h,glob MSc,STMS.STMSO.nn,STMS.STMSO.pp,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.vk,GR.gc,GR.gid,GR.ri,GR.kk} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ 0 \notin STMS.STMSO.hon{2} /\ (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ known_topics FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2} ==>
+ ={res,FO.h,glob MSc,STMS.STMSO.vk,STMS.STMSO.hon,GR.gc,GR.gid,GR.ri} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ 0 \notin STMS.STMSO.hon{2} /\ (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ known_topics FO.h{2} STMS.STMSO.pp{2}.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}].
+proof.
+proc; sp 1 1; if => //; if => //.
+case (GR.gc{2}+1=GR.kk{2}).
++ rcondt{1} 3; first by auto => /> /#.
+  rcondt{2} 3; first by auto => /> /#.
+  auto => />; rewrite /restored_keys /reserved_slot /known_topics; smt(in_fset0 in_fsetU in_fset1 get_setE).
+rcondf{1} 3; first by auto => /> /#.
+rcondf{2} 3; first by auto => /> /#.
+wp; call (: ={FO.h}); first by sim.
+auto => />; rewrite /restored_keys /reserved_slot; smt(set_set_neqE get_setE in_fset1 in_fsetU).
+by auto.
+qed.
+
+lemma coverage_corrupt :
+ equiv [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).corrupt ~ CoverageForward(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).corrupt :
+ ={arg,STMS.STMSO.nn,STMS.STMSO.hon,STMS.STMSO.cor,GR.gc,GR.kk,GR.ri} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\ !GR.bad{2} /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} ==>
+ ={STMS.STMSO.hon,STMS.STMSO.cor} /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ (!GR.bad{2} => ={res}) /\ (GR.bad{2} => (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){2})].
+proof.
+proc; sp 1 1; if => //.
++ case (i{2}=GR.ri{2}); [rcondt{2} 3 | rcondf{2} 3]; auto => />; rewrite /reserved_slot /restored_keys; smt(get_setE in_fset1 in_fsetU in_fsetD).
+qed.
+
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+lemma coverage_sign h (par:rpp*ps_pp) :
+ equiv [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).sign ~ CoverageForward(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).sign :
+ ={arg,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ FO.h{2}=h /\ STMS.STMSO.pp{2}=par /\ setup_ok h par.`1.`3 /\ REO.pms{2}=par.`1.`1 /\
+ 0 \notin STMS.STMSO.hon{2} /\ !REO.fl{2} /\ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2} ==>
+ ={res,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\ !REO.fl{2} /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}].
+proof.
+proc*; inline{2} F.sign; sp; if{2}.
++ case (GR.ri{2}=0).
+  - inline STMS.STMSO(S,FO).sign ReservedSigning(V,J,MSc,H,P,FO,Q).sign.
+    sp; rcondf{1} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    by auto.
+  exlim i{2}, m{2}, vks{2}, STMS.STMSO.ws{2}, STMS.STMSO.sgnd{2} => i0 m0 ks ws sg.
+  wp; call (reserved_signing_row V D J MSc H P membership app_domain commit_value h par ks ws i0 m0 sg).
+  by auto => />; rewrite /restored_keys; smt(get_setE).
+inline STMS.STMSO(S,FO).sign; sp; if; [by auto => /> | | by auto => />].
+wp; while ((i0,m0,vks0){1}=(i1,m1,vks1){2} /\ ={j,rw,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,glob V,glob J,glob MSc,glob H,FO.h} /\
+ oget STMS.STMSO.sk{1}.[i0{1}]=oget STMS.STMSO.sk{2}.[i1{2}]).
++ wp; call (: ={glob V,glob J,glob MSc,glob H,FO.h}); [sim | auto => />].
+auto => />; rewrite /restored_keys; smt(get_setE topics_log_other).
+qed.
+end section Ports.
