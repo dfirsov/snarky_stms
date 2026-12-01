@@ -1,0 +1,150 @@
+(* Concrete challenge limits on both paper-facing lottery reductions. *)
+require import AllCore List FSet FMap Distr Finite RealExp.
+require SchnorrSTMSGeneratedCore.
+clone include SchnorrSTMSGeneratedCore.
+
+module Honest (R:N.MS.Oracle) = T.UOL(T.ALI(Native,Hash,T.OmR(Route(R)))).
+module Guessed (R:N.MS.Oracle) = T.UOP(T.ALI(Native,Hash,T.OmR(Route(R))),PredGO).
+module Allowed = N.PaperRO(N.UniformRO).
+section ReductionCosts.
+local lemma canonical_init c : hoare [Honest(N.Count(N.Lazy)).init : N.Count.c<=c ==> N.Count.c<=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma canonical_gen c : hoare [Honest(N.Count(N.Lazy)).gen : N.Count.c=c ==> N.Count.c=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma canonical_corrupt c : hoare [Honest(N.Count(N.Lazy)).corrupt : N.Count.c=c ==> N.Count.c=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma canonical_reveal c : hoare [Honest(N.Count(N.Lazy)).reveal : N.Count.c<=c ==> N.Count.c<=c+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; call (sig_cost N.Lazy c); auto.
+qed.
+lemma canonical_challenges : hoare [Canonical(Route(N.Count(N.Lazy)),N.MS.MSO(N.Native,N.Lazy)).run :
+ N.Count.c=0 ==> N.Count.c<=lottery_challenge_bound].
+proof.
+have hi := core_init_credit N.Lazy T.HE Honest canonical_init canonical_gen canonical_corrupt canonical_reveal.
+have hs := core_next_credit N.Lazy T.HE Honest canonical_init canonical_gen canonical_corrupt canonical_reveal.
+proc; wp; while (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=lottery_challenge_bound).
++ call (hs lottery_challenge_bound); auto.
+have [hcap _] := scheduler_budget.
+call (hi 0); auto => />; rewrite /core_query_potential;
+ smt(Schedule.budget_potential_positive query_step_cost_bound query_credit_monotone).
+qed.
+local lemma prediction_init c : hoare [Guessed(N.Count(Allowed)).init : N.Count.c<=c ==> N.Count.c<=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma prediction_gen c : hoare [Guessed(N.Count(Allowed)).gen : N.Count.c=c ==> N.Count.c=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma prediction_corrupt c : hoare [Guessed(N.Count(Allowed)).corrupt : N.Count.c=c ==> N.Count.c=c].
+proof. conseq (_ : true ==> true); auto. qed.
+local lemma prediction_reveal c : hoare [Guessed(N.Count(Allowed)).reveal : N.Count.c<=c ==> N.Count.c<=c+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+sp; if; first by conseq (_ : true ==> true); auto => /> /#.
+wp; call (sig_cost Allowed c); auto.
+qed.
+lemma prediction_challenges : hoare [Prediction(Route(N.Count(Allowed)),PredGO).run :
+ N.Count.c=0 ==> N.Count.c<=lottery_challenge_bound].
+proof.
+have hi := core_init_credit Allowed T.HPP Guessed prediction_init prediction_gen prediction_corrupt prediction_reveal.
+have hs := core_next_credit Allowed T.HPP Guessed prediction_init prediction_gen prediction_corrupt prediction_reveal.
+proc; inline T.BPFOracle(Native,Hash,T.BlotScheduler,Route(N.Count(Allowed)),PredGO).run.
+wp; while (Schedule.budget_state T.BlotScheduler.s /\ relation_size_state T.BlotScheduler.s /\
+ T.run_ready T.BlotScheduler.s T.UCore.st /\ 0<=T.UCore.ph<=3 /\
+ ((T.UCore.ph=0 \/ T.UCore.ph=1) => T.is_uask T.UCore.st) /\
+ N.Count.c+query_step_cost*core_query_potential T.BlotScheduler.s T.UCore.ph<=lottery_challenge_bound).
++ call (hs lottery_challenge_bound); auto.
+have [hcap _] := scheduler_budget.
+call (hi 0); auto => />; rewrite /core_query_potential;
+ smt(Schedule.budget_potential_positive query_step_cost_bound query_credit_monotone).
+qed.
+
+end section ReductionCosts.
+
+lemma sampled_canonicity_queries : hoare [N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main :
+ true ==> N.CanonicalRun.used<=lottery_challenge_bound].
+proof.
+proc; seq 7 : (N.CanonicalRun.used<=lottery_challenge_bound); last by conseq (_ : true ==> true); auto.
+wp; inline CanonWithSide(Canonical,N.Count(N.Lazy),N.MS.MSO(N.Native,N.Lazy)).run.
+wp; call canonical_challenges; wp; inline Side.init; wp; do 2! (rnd; wp).
+seq 2 : (N.Count.c=0); [auto | by conseq (_ : true ==> true); auto].
+qed.
+module CountBefore (A:N.MS.Adv_HMP) = {
+ proc main() : int * N.msg * N.sproj = {
+  var r;
+  N.UniformRO.init(); N.MS.MSO(N.Native,N.UniformRO).init(); N.Abort.failed <- false;
+  N.Count.c <- 0; N.MeterKeys.ng <- 0; N.MeterKeys.ns <- 0; N.MeterKeys.seen <- fset0;
+  r <@ A(N.Count(Allowed),N.ProjPredBudget.MeterPaperO).run(N.MS.MSO.pp);
+  return r;
+ }
+}.
+module CountFirst = CountBefore(PaperPrediction).
+lemma count_first_limit : hoare [CountFirst.main : true ==> N.Count.c<=lottery_challenge_bound].
+proof.
+proc; inline PaperPrediction(N.Count(Allowed),N.ProjPredBudget.MeterPaperO).run
+ PredictionWithSide(Prediction,N.Count(Allowed),PredGO).run.
+wp; call prediction_challenges; inline N.Handles.init Side.init; wp; do 2! (rnd; wp).
+conseq (_ : true ==> true); auto.
+qed.
+lemma count_before_gate (A <: N.MS.Adv_HMP {-N.Count,-N.UniformRO,-N.Abort,-N.MS.MSO,-N.MeterKeys}) :
+ equiv [N.ProjPredBudget.PaperSession(A).main ~ CountBefore(A).main :
+ ={glob A} ==> N.Count.c{1}<=N.Count.c{2}].
+proof.
+proc; wp; call (: ={glob N.Abort,glob N.MS.MSO,glob N.UniformRO,glob N.MeterKeys} /\
+ N.Count.c{1}<=N.Count.c{2}); 1..2: by conseq (_ : ={arg,glob N.Abort,glob N.MS.MSO,glob N.UniformRO,glob N.MeterKeys} ==>
+ ={res,glob N.Abort,glob N.MS.MSO,glob N.UniformRO,glob N.MeterKeys}) => />; sim.
++ by conseq (_ : ={i,m,glob N.Abort,glob N.MS.MSO,glob N.UniformRO,glob N.MeterKeys} ==>
+ ={res,glob N.Abort,glob N.MS.MSO,glob N.UniformRO,glob N.MeterKeys}) => />; sim.
++ proc*; inline N.PaperRO(N.Count(N.UniformRO)).get N.Count(Allowed).get Allowed.get N.Count(N.UniformRO).get.
+  sp; if; [by auto => /> /# | | by auto => /> /#].
+  wp; call (: ={glob N.UniformRO}); [by sim | by auto => /> /#].
+by inline *; auto => /> /#.
+qed.
+lemma sampled_prediction_queries : hoare [MeasuredPrediction.main : true ==> N.Count.c<=lottery_challenge_bound].
+proof.
+bypr => &m _; have hz : Pr[CountFirst.main() @ &m : lottery_challenge_bound<N.Count.c]=0%r
+ by byphoare => //; hoare; conseq count_first_limit => /> /#.
+have h : Pr[MeasuredPrediction.main() @ &m : !(N.Count.c<=lottery_challenge_bound)]<=
+ Pr[CountFirst.main() @ &m : lottery_challenge_bound<N.Count.c].
++ byequiv (count_before_gate PaperPrediction) => //; smt().
+smt(mu_bounded).
+qed.
+
+section DriverBound.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom injective_encoding d u v : N.member d u => N.member d v => N.encode d u=N.encode d v => u=v.
+declare axiom lottery_encoding k x : T.hpar (T.hq k x)=Some(k,x).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+lemma sampled_bounded_driver_ddh &m :
+ is_finite (support N.grpgen) => lottery_challenge_bound<=N.qchal => 7*Schedule.budget_stride<=N.qsign_pred =>
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ 7*Schedule.budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res] <=
+ sqrt (T.qlot%r * Pr[T.VC.Binding(BindingVC).main() @ &m : res]) +
+ (lottery_challenge_bound+max 0 T.t)%r/N.F.p%r +
+ (T.nN*T.qlot)%r * ((N.qsign_pred*(N.qchal+N.qsign_pred))%r/N.F.p%r +
+  `|Pr[N.Generated(N.RealDH(DDHPrediction)).main() @ &m : res]-
+    Pr[N.Generated(N.RandomDH(DDHPrediction)).main() @ &m : res]| + 3%r/N.F.p%r) +
+ T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hf hq hs hd hw hv hl hn.
+have [hcap _] := scheduler_budget.
+have hc : 0<=lottery_challenge_bound by rewrite /lottery_challenge_bound; smt(Schedule.budget_stride_positive query_step_cost_bound).
+have h := sampled_driver_ddh keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ injective_encoding lottery_encoding topic_domain &m lottery_challenge_bound hf _ _ hc hd hw hv hl hn;
+ first 2 by smt(Schedule.budget_stride_positive).
+have hz : Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m :
+ lottery_challenge_bound<N.CanonicalRun.used]=0%r
+ by byphoare => //; hoare; conseq sampled_canonicity_queries => /> /#.
+have hp : Pr[MeasuredPrediction.main() @ &m : N.qchal<N.Count.c]=0%r
+ by byphoare => //; hoare; conseq sampled_prediction_queries => /> /#.
+move: h; rewrite (prediction_challenge_overflow &m hs) hz hp; smt().
+qed.
+end section DriverBound.
