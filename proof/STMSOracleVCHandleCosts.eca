@@ -1,0 +1,100 @@
+(* The same handle forwarder is used by the aggregate-UF reduction and,
+   through RevealMS, by the lottery reduction. *)
+require import AllCore List FSet.
+require STMSOracleVCLottery.
+clone include STMSOracleVCLottery.
+
+module Use = { var gen, sign : int }.
+module CountHandles (G:MS.GOracles) = {
+ proc gen(i:int) : vk = { var k; Use.gen <- Use.gen+1; k <@ G.gen(i); return k; }
+ proc corrupt = G.corrupt
+ proc sign(i:int,x:ms_msg) : sig option = {
+   var r; Use.sign <- Use.sign+1; r <@ G.sign(i,x); return r;
+ }
+}.
+op generates nn (hon cor:int fset) i = 1<=i<=nn /\ i \notin hon /\ i \notin cor.
+module SourceUse = { var fresh, signing : int }.
+module CountForward (F:STMS.GOracles) = {
+ proc gen(i:int) : vk option = {
+   var r;
+   if (generates STMS.STMSO.nn STMS.STMSO.hon STMS.STMSO.cor i) { SourceUse.fresh <- SourceUse.fresh+1; }
+   r <@ F.gen(i); return r;
+ }
+ proc corrupt = F.corrupt
+ proc sign(i:int,m:msg,vks:vk option list) : STMS.row option = {
+   var r; SourceUse.signing <- SourceUse.signing+1; r <@ F.sign(i,m,vks); return r;
+ }
+}.
+section Forwarding.
+declare module V <: OracleVC {-Use,-SourceUse}.
+declare module J <: OracleProjection {-Use,-SourceUse}.
+declare module S <: MS.Scheme {-Use,-SourceUse}.
+declare module H <: LH.Scheme {-Use,-SourceUse}.
+declare module P <: PS.PS {-Use,-SourceUse}.
+declare module O <: MS.Oracle {-Use,-SourceUse}.
+declare module G <: MS.GOracles {-Use,-SourceUse}.
+local module CG = CountHandles(G).
+local module F = HandleOracles(V,J,S,H,P,O,CG).
+
+lemma handle_generation_calls g s : hoare [HandleOracles(V,J,S,H,P,O,CountHandles(G)).gen :
+ Use.gen=g /\ Use.sign=s ==> Use.gen<=g+1 /\ Use.sign=s].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; if; last by auto => /> /#.
+inline CG.gen; wp; call (_ : true) => //; by auto => /> /#.
+qed.
+
+local lemma by_handle_calls s : hoare [ByHandle(CG).sign : Use.sign=s ==> Use.sign<=s+1].
+proof.
+proc; sp; if; last by auto => /> /#.
+inline CG.sign; wp; call (_ : true) => //; by auto => /> /#.
+qed.
+
+local lemma share_calls s : hoare [HandleSig(V,J,S,H,P,O,CG).sig :
+ Use.sign=s ==> Use.sign<=s+2].
+proof.
+proc; sp; seq 1 : (Use.sign=s); first by if; [call (_ : true) => // | ]; auto.
+if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+seq 6 : (Use.sign<=s+1).
++ wp; call (_ : true) => //; call (by_handle_calls s); by auto.
+if; last by auto => /> /#.
+seq 1 : (Use.sign<=s+1); first by call (_ : true) => //; auto.
+if; last by auto => /> /#.
+seq 1 : (Use.sign<=s+1); first by call (_ : true) => //; auto.
+if; last by auto => /> /#.
+wp; exlim Use.sign => s0; call (by_handle_calls s0); by auto => /> /#.
+qed.
+
+lemma handle_signing_calls g s : hoare [HandleOracles(V,J,S,H,P,O,CountHandles(G)).sign :
+ Use.gen=g /\ Use.sign=s ==> Use.gen=g /\ Use.sign<=s+2*n].
+proof.
+proc; sp; if; last by auto => />; smt(ge1_t t_le_n).
+wp; while (1<=j<=n+1 /\ Use.gen=g /\ Use.sign<=s+2*(j-1)).
++ wp; exlim Use.sign => s0; call (share_calls s0); by auto => /> /#.
+by auto => />; smt(ge1_t t_le_n).
+qed.
+
+local lemma fresh_calls nn (hon cor:int fset) i0 g : hoare [F.gen :
+ i=i0 /\ STMS.STMSO.nn=nn /\ STMS.STMSO.hon=hon /\ STMS.STMSO.cor=cor /\ Use.gen=g ==>
+ Use.gen=g+(if generates nn hon cor i0 then 1 else 0)].
+proof.
+proc; sp; if; last by auto => />; rewrite /generates; smt().
+wp; if; last by auto => />; rewrite /generates; smt().
+inline CG.gen; wp; call (_ : true) => //; by auto => />; rewrite /generates; smt().
+qed.
+
+declare module A <: STMS.Adv_UF {-Use,-SourceUse}.
+lemma forgery_handle_calls : hoare [
+ A(PS.Traced(O),CountForward(HandleOracles(V,J,S,H,P,O,CountHandles(G)))).forge :
+ Use.gen=SourceUse.fresh /\ Use.sign<=2*n*SourceUse.signing ==>
+ Use.gen=SourceUse.fresh /\ Use.sign<=2*n*SourceUse.signing].
+proof.
+proc (Use.gen=SourceUse.fresh /\ Use.sign<=2*n*SourceUse.signing) => //.
++ proc; exlim STMS.STMSO.nn,STMS.STMSO.hon,STMS.STMSO.cor,i,Use.gen => nn hon cor i0 g.
+  call (fresh_calls nn hon cor i0 g); by auto => /> /#.
++ by proc*; call (_ : true) => //; auto.
++ proc; exlim Use.gen,Use.sign => g s0; call (handle_signing_calls g s0); by auto => /> /#.
+by proc*; call (_ : true) => //; auto.
+qed.
+end section Forwarding.
