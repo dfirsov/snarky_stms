@@ -1,0 +1,334 @@
+(* Calls made by the real coverage reduction to the RandExt challenger. *)
+require import AllCore Distr List FSet StdOrder.
+require STMSOracleVCCoverageReduction.
+clone include STMSOracleVCCoverageReduction.
+
+module Calls = { var signing, reveal, challenge : int }.
+module CountQ (Q:REOracles) = {
+ proc reveal(m:ms_msg) : sig option = {
+   var r; Calls.reveal <- Calls.reveal+1; r <@ Q.reveal(m); return r;
+ }
+ proc challenge(m:ms_msg,j:int) : int option = {
+   var r; Calls.challenge <- Calls.challenge+1; r <@ Q.challenge(m,j); return r;
+ }
+}.
+module SignRequests (O:STMS.GOracles) = {
+ proc gen = O.gen
+ proc corrupt = O.corrupt
+ proc sign(i:int,m:msg,vks:vk option list) : STMS.row option = {
+   var r; Calls.signing <- Calls.signing+1; r <@ O.sign(i,m,vks); return r;
+ }
+}.
+module ObserveCoverage (A:STMS.Adv_AggCorr) (O:MS.Oracle) (G:STMS.GOracles) = {
+ proc setw = A(O,SignRequests(G)).setw
+ proc find = A(O,SignRequests(G)).find
+}.
+
+module Terminal = { var signatures, hashes : int }.
+module ReferenceMS (S:MS.Scheme) (O:MS.Oracle) = {
+ proc setup = S(O).setup
+ proc gen = S(O).gen
+ proc check = S(O).check
+ proc sig(p:ms_pp,s:sk,x:ms_msg) : sig = {
+   var r; Terminal.signatures <- Terminal.signatures+1; r <@ S(O).sig(p,s,x); return r;
+ }
+ proc ver = S(O).ver
+ proc akey = S(O).akey
+ proc asig = S(O).asig
+ proc aver = S(O).aver
+}.
+module ReferenceHash (H:LH.Scheme) (O:MS.Oracle) = {
+ proc gen = H(O).gen
+ proc eval(k:hk,x:lin) : int = {
+   var r; Terminal.hashes <- Terminal.hashes+1; r <@ H(O).eval(k,x); return r;
+ }
+}.
+
+section Costs.
+declare module V <: OracleVC {-Calls}.
+declare module J <: OracleProjection {-Calls}.
+declare module S <: MS.Scheme {-Calls}.
+declare module H <: LH.Scheme {-Calls}.
+declare module P <: PS.PS {-Calls}.
+declare module A <: STMS.Adv_AggCorr {-Calls}.
+declare module O <: MS.Oracle {-Calls}.
+declare module Q <: REOracles {-Calls}.
+local module CQ = CountQ(Q).
+local module F = CoverageForward(V,J,S,H,P,O,CQ).
+
+local lemma full_reveal r : hoare [FullReveal(CQ).sign : Calls.reveal=r ==> Calls.reveal=r+1].
+proof. proc; inline CQ.reveal; wp; call (_ : true) => //; by auto. qed.
+
+local lemma share_cost r c : hoare [ReservedShare(V,J,S,H,P,O,CQ).sig :
+ Calls.reveal=r /\ Calls.challenge=c ==> Calls.reveal<=r+2 /\ Calls.challenge=c].
+proof.
+proc; sp; seq 1 : (Calls.reveal=r /\ Calls.challenge=c); first by if; [call (_ : true) => // | ]; auto.
+if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+seq 6 : (Calls.reveal=r+1 /\ Calls.challenge=c).
++ wp; call (_ : true) => //; call (full_reveal r); by auto.
+if; last by auto => /> /#.
+seq 1 : (Calls.reveal=r+1 /\ Calls.challenge=c); first by call (_ : true) => //; auto.
+if; last by auto => /> /#.
+seq 1 : (Calls.reveal=r+1 /\ Calls.challenge=c); first by call (_ : true) => //; auto.
+if; last by auto => /> /#.
+wp; call (full_reveal (r+1)); by auto => /> /#.
+qed.
+
+local lemma row_cost r c : hoare [ReservedSigning(V,J,S,H,P,O,CQ).sign :
+ Calls.reveal=r /\ Calls.challenge=c ==> Calls.reveal<=r+2*n /\ Calls.challenge=c].
+proof.
+proc; sp; if; last by auto => />; smt(ge1_t t_le_n).
+wp; while (1<=j<=n+1 /\ Calls.reveal<=r+2*(j-1) /\ Calls.challenge=c).
++ wp; exlim Calls.reveal => rr; call (share_cost rr c); by auto => /> /#.
+by auto => />; smt(ge1_t t_le_n).
+qed.
+
+local lemma sign_cost : hoare [SignRequests(F).sign :
+ Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0 ==>
+ Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0].
+proof.
+proc; inline F.sign; sp; if.
++ wp; exlim Calls.reveal => r; call (row_cost r 0); by auto => /> /#.
+wp; call (_ : true) => //; by auto => />; smt(ge1_t t_le_n).
+qed.
+
+local lemma prefix_cost : hoare [CoveragePrefix(V,J,S,H,P,ObserveCoverage(A),O,CQ).run :
+ Calls.reveal=0 /\ Calls.signing=0 /\ Calls.challenge=0 ==>
+ Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0].
+proof.
+proc; sp; seq 2 : (Calls.reveal=0 /\ Calls.signing=0 /\ Calls.challenge=0).
++ inline STMS.STMSO(OracleSTMS(V,J,S,H,P),O).setw; wp; call (_ : true) => //; by auto.
+if; last by auto.
+wp; call (_ : Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0).
++ by proc*; call (_ : true) => //; auto.
++ by proc*; call (_ : true) => //; auto.
++ exact sign_cost.
++ by proc*; call (_ : true) => //; auto.
+by auto.
+qed.
+
+local lemma challenge_row_calls c : hoare [ChallengeRow(CQ).run : Calls.challenge=c ==> Calls.challenge=c+n].
+proof.
+proc; while (1<=j<=n+1 /\ Calls.challenge=c+j-1).
++ inline CQ.challenge; wp; call (_ : true) => //; by auto => /> /#.
+by auto => />; smt(ge1_t t_le_n).
+qed.
+
+lemma coverage_randext_calls : hoare [CoverageReduction(V,J,S,H,P,ObserveCoverage(A),O,CountQ(Q)).guess :
+ Calls.reveal=0 /\ Calls.signing=0 /\ Calls.challenge=0 ==>
+ Calls.reveal<=2*n*Calls.signing /\ Calls.challenge<=n].
+proof.
+proc; seq 9 : (Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0).
++ call prefix_cost; do! (wp; call (_ : true) => //); by auto.
+inline CoverageConclusion(V,J,S,H,O,CQ).guess; sp; seq 1 : (Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0); first by auto.
+if; last by auto => />; smt(ge1_t t_le_n).
+sp; if; last by auto => />; smt(ge1_t t_le_n).
+seq 1 : (Calls.reveal<=2*n*Calls.signing /\ Calls.challenge=0); first by call (_ : true) => //; auto.
+if; last by auto => />; smt(ge1_t t_le_n).
+inline CoverageRows(J,S,H,O,CQ).run; wp; call (_ : true) => //.
+wp; rnd; call (challenge_row_calls 0); by auto => /> /#.
+qed.
+end section Costs.
+
+section Transparency.
+declare module O <: MS.Oracle {-Calls}.
+declare module Q <: REOracles {-Calls,-O}.
+declare module K <: Adv_RandExt {-Calls,-O,-Q}.
+
+lemma observe_randext : equiv [K(O,CountQ(Q)).guess ~ K(O,Q).guess :
+ ={arg,glob K,glob O,glob Q} ==> ={res,glob K,glob O,glob Q}].
+proof.
+proc (={glob O,glob Q}) => //.
++ proc*; inline{1} CountQ(Q).reveal; wp; call (: true); by auto.
++ proc*; inline{1} CountQ(Q).challenge; wp; call (: true); by auto.
+by sim.
+qed.
+end section Transparency.
+
+section SignTransparency.
+declare module O <: MS.Oracle {-Calls}.
+declare module G <: STMS.GOracles {-Calls,-O}.
+declare module A <: STMS.Adv_AggCorr {-Calls,-O,-G}.
+
+lemma observe_signs : equiv [ObserveCoverage(A,O,G).find ~ A(O,G).find :
+ ={glob A,glob O,glob G} ==> ={res,glob A,glob O,glob G}].
+proof.
+proc (={glob O,glob G}) => //.
++ by sim.
++ by sim.
++ proc*; inline{1} SignRequests(G).sign; wp; call (: true); by auto.
+by sim.
+qed.
+end section SignTransparency.
+
+module TerminalConclusion (V:OracleVC) (J:OracleProjection) (S:MS.Scheme) (H:LH.Scheme)
+ (O:MS.Oracle) (Q:REOracles) = CoverageConclusion(V,J,S,H,O,Q) with {
+ proc guess [ ^if.^if.^if.^rows<@ ~ { rows <@ CoverageRows(J,ReferenceMS(S),ReferenceHash(H),O,Q).run(pms,hk,enc_top v.`3.`1,tt); } ]
+}.
+module TerminalReduction (V:OracleVC) (J:OracleProjection) (S:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) = CoverageReduction(V,J,S,H,P,A,O,Q) with {
+ proc guess [ ^b<@ ~ { b <@ TerminalConclusion(V,J,S,H,O,Q).guess(pms,hk,pvc,r); } ]
+}.
+
+section TerminalCosts.
+declare module J <: OracleProjection {-Terminal}.
+declare module S <: MS.Scheme {-Terminal}.
+declare module H <: LH.Scheme {-Terminal}.
+declare module O <: MS.Oracle {-Terminal}.
+declare module Q <: REOracles {-Terminal,-GR}.
+local module MeasuredMS = ReferenceMS(S).
+local module RH = ReferenceHash(H).
+
+local lemma reference_row s v : hoare [EvaluatedRow(J,MeasuredMS,RH,O).run :
+ Terminal.signatures=s /\ Terminal.hashes=v ==> Terminal.signatures=s+1 /\ Terminal.hashes<=v+n].
+proof.
+proc; while (1<=j<=n+1 /\ Terminal.signatures=s+1 /\ Terminal.hashes<=v+j-1).
++ wp; sp; if; last by auto => /> /#.
+  inline RH(O).eval; wp; call (_ : true) => //; by auto => /> /#.
+wp; call (_ : true) => //; inline MeasuredMS(O).sig; wp; call (_ : true) => //.
+by auto => />; smt(ge1_t t_le_n).
+qed.
+
+local lemma remaining_rows_calls s v l : hoare [RemainingRows(J,MeasuredMS,RH,O).run :
+ Terminal.signatures=s /\ Terminal.hashes=v /\ size ids=l ==>
+ Terminal.signatures<=s+l /\ Terminal.hashes<=v+n*l].
+proof.
+proc; while (0<=j<=l /\ size ids=l /\ Terminal.signatures<=s+j /\ Terminal.hashes<=v+n*j).
++ wp; sp; if.
+  - by auto => />; smt(ge1_t t_le_n).
+  exlim Terminal.signatures,Terminal.hashes => s0 v0.
+  call (reference_row s0 v0); by auto => />; smt(ge1_t t_le_n).
+by auto => />; smt(size_ge0).
+qed.
+
+lemma coverage_terminal_calls s v limit : hoare [CoverageRows(J,ReferenceMS(S),ReferenceHash(H),O,Q).run :
+ Terminal.signatures=s /\ Terminal.hashes=v /\ card tt<=limit ==>
+ Terminal.signatures<=s+limit /\ Terminal.hashes<=v+n*limit].
+proof.
+proc; sp; exlim (size ids) => l; call (remaining_rows_calls s v l).
+wp; rnd; call (_ : true) => //; auto => />.
+move=> &hr; rewrite cardE => hl other ho hashes signatures hs hv.
+have hw := IntOrder.ler_wpmul2l n _ _ _ hl; first smt(ge1_t t_le_n).
+smt().
+qed.
+end section TerminalCosts.
+
+section GeneratedRows.
+declare module V <: OracleVC {-GR,-STMS.STMSO}.
+declare module J <: OracleProjection {-GR,-STMS.STMSO}.
+declare module S <: MS.Scheme {-GR,-STMS.STMSO}.
+declare module H <: LH.Scheme {-GR,-STMS.STMSO}.
+declare module P <: PS.PS {-GR,-STMS.STMSO}.
+declare module O <: MS.Oracle {-GR,-STMS.STMSO}.
+declare module Q <: REOracles {-GR,-STMS.STMSO}.
+declare module A <: STMS.Adv_AggCorr {-GR,-STMS.STMSO}.
+local module F = CoverageForward(V,J,S,H,P,O,Q).
+local lemma gen_card : hoare [F.gen :
+ card STMS.STMSO.hon<=GR.gc ==> card STMS.STMSO.hon<=GR.gc].
+proof.
+proc; sp; if; last by auto.
+wp; if; last by auto.
+sp; wp; if; first by auto => />; smt(fcardU1).
+wp; call (_ : true) => //; by auto => />; smt(fcardU1).
+qed.
+
+lemma coverage_honest_count : hoare [CoveragePrefix(V,J,S,H,P,A,O,Q).run :
+ GR.gc=0 ==> card STMS.STMSO.hon<=GR.gc].
+proof.
+proc; sp; seq 2 : (card STMS.STMSO.hon<=GR.gc).
++ inline STMS.STMSO(OracleSTMS(V,J,S,H,P),O).setw; wp; call (_ : true) => //.
+  by auto => />; smt(fcards0).
+if; last by auto.
+wp; call (_ : card STMS.STMSO.hon<=GR.gc) => //.
++ exact gen_card.
++ proc; by auto => />; smt(fcardD fcard_ge0).
++ by proc*; call (_ : true) => //; auto.
+by proc*; call (_ : true) => //; auto.
+qed.
+
+lemma coverage_selected_count hon vkm sg (out:corr_output) actual :
+ card hon<=actual => card (tset hon vkm sg out.`1 out.`3 out.`4)<=actual.
+proof.
+move=> hc; have ht : tset hon vkm sg out.`1 out.`3 out.`4 \subset hon.
++ by move=> i; rewrite /tset in_filter => /> /#.
+smt(subset_leq_fcard).
+qed.
+end section GeneratedRows.
+
+section TerminalReductionCosts.
+declare module V <: OracleVC {-Terminal,-GR,-STMS.STMSO}.
+declare module J <: OracleProjection {-Terminal,-GR,-STMS.STMSO}.
+declare module S <: MS.Scheme {-Terminal,-GR,-STMS.STMSO}.
+declare module H <: LH.Scheme {-Terminal,-GR,-STMS.STMSO}.
+declare module P <: PS.PS {-Terminal,-GR,-STMS.STMSO}.
+declare module A <: STMS.Adv_AggCorr {-Terminal,-GR,-STMS.STMSO}.
+declare module O <: MS.Oracle {-Terminal,-GR,-STMS.STMSO}.
+declare module Q <: REOracles {-Terminal,-GR,-STMS.STMSO}.
+
+lemma coverage_terminal_reduction s v :
+ hoare [TerminalReduction(V,J,S,H,P,A,O,Q).guess :
+ Terminal.signatures=s /\ Terminal.hashes=v ==>
+ Terminal.signatures<=s+GR.gc /\ Terminal.hashes<=v+n*GR.gc].
+proof.
+proc; seq 9 : (Terminal.signatures=s /\ Terminal.hashes=v /\ card STMS.STMSO.hon<=GR.gc).
++ call (coverage_honest_count V J S H P O Q A).
+  do! (wp; call (_ : true) => //); by auto.
+inline TerminalConclusion(V,J,S,H,O,Q).guess; sp.
+seq 1 : (Terminal.signatures=s /\ Terminal.hashes=v /\ card STMS.STMSO.hon<=GR.gc); first by auto.
+if; last by auto => />; smt(fcard_ge0 ge1_t t_le_n IntOrder.mulr_ge0).
+sp; if; last by auto => />; smt(fcard_ge0 ge1_t t_le_n IntOrder.mulr_ge0).
+seq 1 : (Terminal.signatures=s /\ Terminal.hashes=v /\ card tt<=GR.gc).
++ call (_ : true) => //; by auto => />; smt(coverage_selected_count).
+if; last by auto => />; smt(fcard_ge0 ge1_t t_le_n IntOrder.mulr_ge0).
+wp; exlim GR.gc => g; call (coverage_terminal_calls J S H O Q s v g); by auto.
+qed.
+end section TerminalReductionCosts.
+
+module Runs = { var weights, outputs : int }.
+module CountRuns (A:STMS.Adv_AggCorr) (O:MS.Oracle) (G:STMS.GOracles) = {
+ proc setw(pp:rpp*ps_pp) : int list = {
+   var w; Runs.weights <- Runs.weights+1; w <@ A(O,G).setw(pp); return w;
+ }
+ proc find() : corr_output = {
+   var x; Runs.outputs <- Runs.outputs+1; x <@ A(O,G).find(); return x;
+ }
+}.
+
+section Once.
+declare module V <: OracleVC {-Runs}.
+declare module J <: OracleProjection {-Runs}.
+declare module S <: MS.Scheme {-Runs}.
+declare module H <: LH.Scheme {-Runs}.
+declare module P <: PS.PS {-Runs}.
+declare module A <: STMS.Adv_AggCorr {-Runs}.
+declare module O <: MS.Oracle {-Runs}.
+declare module Q <: REOracles {-Runs}.
+declare module Scheme <: STMS.Scheme {-Runs}.
+local module F = CoverageForward(V,J,S,H,P,O,Q).
+local module G = STMS.STMSO(Scheme,O).
+
+lemma randext_single_run w a : hoare [CoverageReduction(V,J,S,H,P,CountRuns(A),O,Q).guess :
+ Runs.weights=w /\ Runs.outputs=a ==> Runs.weights=w+1 /\ Runs.outputs<=a+1].
+proof.
+proc; call (_ : true) => //; inline CoveragePrefix(V,J,S,H,P,CountRuns(A),O,Q).run.
+seq 21 : (Runs.weights=w+1 /\ Runs.outputs=a).
++ inline CountRuns(A,O,F).setw; wp; call (_ : true) => //; wp; call (_ : true) => //.
+  do! (wp; call (_ : true) => //); by auto.
+if; last by auto => /> /#.
+inline CountRuns(A,O,F).find; wp; call (_ : true) => //; by auto => /> /#.
+qed.
+
+lemma collision_single_run w a : hoare [CorrCollision(V,Scheme,CountRuns(A),O).find :
+ Runs.weights=w /\ Runs.outputs=a ==> Runs.weights=w+1 /\ Runs.outputs<=a+1].
+proof.
+proc; seq 1 : (Runs.weights=w+1 /\ Runs.outputs<=a+1).
++ inline CorrPrefix(Scheme,CountRuns(A),O).run; sp.
+  seq 2 : (Runs.weights=w+1 /\ Runs.outputs=a).
+  - call (_ : true) => //; inline CountRuns(A,O,G).setw; wp; call (_ : true) => //; by auto.
+  if; last by auto => /> /#.
+  inline CountRuns(A,O,G).find; wp; call (_ : true) => //; by auto => /> /#.
+sp; if; last by auto.
+wp; call (_ : true) => //; by auto.
+qed.
+end section Once.
