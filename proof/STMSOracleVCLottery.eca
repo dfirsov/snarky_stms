@@ -358,6 +358,29 @@ module ExtractedSlots (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Sc
    var r,e; r <@ Stages.candidate(); e <@ Stages.recover(r); return slot_submission e;
  }
 }.
+(* The reduction normalizes every rejected weight declaration to the empty
+   list before submitting it to the external lottery challenger. *)
+section DeclaredPositions.
+declare module V <: OracleVC.
+declare module J <: OracleProjection.
+declare module S <: MS.Scheme.
+declare module H <: LH.Scheme.
+declare module P <: PS.PS.
+declare module X <: PS.Extractor.
+declare module A <: STMS.Adv_UF.
+declare module O <: MS.Oracle.
+declare module U <: UGOracles.
+
+lemma extracted_positions : hoare [HandleUG(ExtractedSlots(V,J,S,H,P,X,A),O,U).setw :
+ true ==> size res <= nmax].
+proof.
+proc; inline ExtractedSlots(V,J,S,H,P,X,A,O,HandleUGO(U)).setw.
+inline STMS.STMSO(OracleSTMS(V,J,S,H,P),PS.Traced(O)).setw.
+wp; conseq (_ : true ==> true); first by move=> &m; smt(ge1_nmax).
+by trivial.
+qed.
+end section DeclaredPositions.
+
 module StagedLotteryTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
  (P:PS.PS) (X:PS.Extractor) (A:STMS.Adv_UF) = {
  module GO = STMS.STMSO(OracleSTMS(V,J,MSc,H,P),PS.Traced(FO))
