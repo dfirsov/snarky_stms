@@ -31,7 +31,7 @@ module HEvalCallRun (M:A.L.LH.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).eval
 
 section Proof.
 declare module MSc <: A.L.MS.Scheme {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore,
@@ -40,7 +40,7 @@ declare module MSc <: A.L.MS.Scheme {
  -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
  -Instance.SharedCore}.
 declare module H <: A.L.LH.Scheme {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore,
@@ -49,7 +49,7 @@ declare module H <: A.L.LH.Scheme {
  -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
  -Instance.SharedCore, -MSc}.
 declare module As <: A.C.Adv_UGS {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore,
@@ -58,7 +58,7 @@ declare module As <: A.C.Adv_UGS {
  -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
  -Instance.SharedCore, -MSc, -H}.
 declare module Com <: A.CommitEval {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore,
@@ -67,7 +67,7 @@ declare module Com <: A.CommitEval {
  -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
  -Instance.SharedCore, -MSc, -H, -As}.
 declare module Setup <: A.CommitSetup {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore,
@@ -314,6 +314,52 @@ apply (Instance.lottery_fixing_at MSc H As Com Setup public_setup public_eval
  point_ver_noH point_akey_noH point_asig_noH point_aver_noH _ _ point_verify
  point_setup_ok point_key_ok point_projection point_val ctx_msp point_msig_ll point_msetup_ll point_mgen_ll
  point_mver_ll point_hgen_ll ge0_qlot ge0_nN point_queries point_positions hphi point_get e &m) => RO st; [exact (ms_st RO st) | exact (h_st RO st)].
+qed.
+declare axiom As_rew : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).setState.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(MSc,H),A.SharedFix(As,ReplayEvaluation)).loop.
+
+local lemma point_rewind : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As), phoare [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).getState :
+    (glob As)=g ==> (glob As)=g /\ res=fA g]=1%r) /\
+  (forall (g : glob As), phoare [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).setState :
+    arg=fA g ==> (glob As)=g]=1%r) /\
+  islossless As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).setState.
+proof.
+move: As_rew => [f [hget [hset hll]]]; exists f.
+have get : equiv [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).getState ~
+ As(A.C.OmO,A.C.ALI(MSc,H,A.C.OmO)).getState : ={glob As} ==> ={res,glob As}] by proc true.
+have set : equiv [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).setState ~
+ As(A.C.OmO,A.C.ALI(MSc,H,A.C.OmO)).setState : ={arg,glob As} ==> ={glob As}] by proc true.
+split; last split.
++ move=> g; conseq get (hget g) => //; by move=> &1 ->; exists g.
++ move=> g; conseq set (hset g) => //; by move=> &1 />; smt().
+conseq set hll => //; by move=> &1 />; smt().
+qed.
+lemma uniform_bounds_at &m :
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(point) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MSc,H),A.SharedFix(As,Com),Com)).at(point) @ &m : res])
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+have -> : Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(point) @ &m : res] = Pr[Instance.Source(MSc,H,Instance.C.Drive(MSc,As)).at(point) @ &m : res]
+ by byequiv (source_at_point MSc H As) => //.
+have -> : Pr[A.Binding(A.SharedReplay(A.C.ALI(MSc,H),A.SharedFix(As,Com),Com)).at(point) @ &m : res] = Pr[Instance.Binding(Instance.SharedReplay(Instance.C.ALI(MSc,H),Instance.SharedFix(As,Com),Com)).at(point) @ &m : res]
+ by byequiv (binding_at_point MSc H As Com) => //.
+have -> : Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res] = Pr[Instance.ConditionalCanon(MSc,Instance.OnMS(Instance.CanonicalReduction(Instance.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ by byequiv (canonicity_at_point MSc H As Com Setup) => //.
+have -> : Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res] = Pr[Instance.ConditionalPrediction(MSc,Instance.OnPredictionMS(Instance.PredictionReduction(Instance.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ by byequiv (prediction_at_point MSc H As Com Setup) => //.
+apply (Instance.lottery_bounds_at MSc H As Com Setup public_setup public_eval
+ hpar_hq point_hash point_hgen_noH point_setup_noH point_gen_noH point_sig_noH point_check_noH
+ point_ver_noH point_akey_noH point_asig_noH point_aver_noH _ _ point_verify
+ point_setup_ok point_key_ok point_projection point_val ctx_msp point_msig_ll point_msetup_ll point_mgen_ll
+ point_mver_ll point_hgen_ll ge0_qlot ge0_nN point_queries point_positions hphi point_get point_rewind (replay_termination MSc H As replay_ll) &m) => RO st; [exact (ms_st RO st) | exact (h_st RO st)].
 qed.
 end section Proof.
 end Pointwise.

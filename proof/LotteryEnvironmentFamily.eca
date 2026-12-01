@@ -3,6 +3,14 @@
 require import AllCore Distr List FMap FSet.
 require LotterySampledGames LotterySharedBounds.
 clone LotterySampledGames as A.
+(* The table is a parameter of the reference replay machine used to
+   express its original termination condition for each commitment law. *)
+module ReplayEnvironment = { var table : A.environment }.
+module ReplayEvaluation (O:A.C.FOracle) = {
+ proc eval(p:A.L.vc_pp,ks:A.L.vk option list,ws:int list) : A.digest option = {
+   return A.evaluate ReplayEnvironment.table p ks ws;
+ }
+}.
 abstract theory FiberAt.
 op point : A.environment.
 clone LotterySharedBounds as B with
@@ -284,9 +292,9 @@ sim
 qed.
 end section Targets.
 section Replay.
-declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix}.
-declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S}.
-declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S,-H}.
+declare module S <: A.L.MS.Scheme {-ReplayEnvironment,-B.C.UCore,-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix}.
+declare module H <: A.L.LH.Scheme {-ReplayEnvironment,-B.C.UCore,-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S}.
+declare module As <: A.C.Adv_UGS {-ReplayEnvironment,-B.C.UCore,-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S,-H}.
 declare module Com <: A.CommitEval {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S,-H,-As}.
 local module AO = A.C.OmO.
 local module RA = A.C.OmW(AO).
@@ -390,5 +398,75 @@ sim
  (by proc true) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
    (by conseq replay_component_read => /> /#) || (by conseq replay_aux_read => /> /#) || (by proc; auto)).
 qed.
+local module FixedEval (O:A.C.FOracle) = {
+ proc eval(p:A.L.vc_pp,ks:A.L.vk option list,ws:int list) : A.digest option = {
+   return A.evaluate point p ks ws;
+ }
+}.
+local module Ref = A.C.FRun(A.C.ALI(S,H),A.SharedFix(As,FixedEval)).
+local module Conditional = B.C.FRun(B.C.ALI(S,H),B.C.BFix(As)).
+local module Dynamic = A.C.FRun(A.C.ALI(S,H),A.SharedFix(As,ReplayEvaluation)).
+
+local lemma frozen_loop : equiv [Ref.loop ~ Conditional.loop :
+ ={glob S,glob H,glob As} /\ A.L.FO.h{1}=B.L.FO.h{2} /\
+ (glob A.C.FRun){1}=(glob B.C.FRun){2} /\ (glob A.C.Fix){1}=(glob B.C.Fix){2} /\
+ (glob A.SharedCore){1}=(glob B.C.UCore){2} /\ (glob A.C.UOL){1}=(glob B.C.UOL){2} ==> true].
+proof.
+proc; inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim
+ (AO.get ~ BO.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (RA.get ~ RB.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).setup ~ S(RB).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.getState ~ KB.getState : ={glob As})
+ (KA.setState ~ KB.setState : ={glob As})
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).gen ~ S(RB).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).sig ~ S(RB).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).ver ~ S(RB).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(RA).gen ~ H(RB).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (by conseq replay_init => /> /#) || (by conseq replay_next => /> /#) ||
+ (by conseq replay_aux_read => /> /#) || (by conseq replay_component_read => /> /#) ||
+ (by proc true) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
+   (by conseq replay_component_read => /> /#) || (by conseq replay_aux_read => /> /#) || (by proc; auto)).
+qed.
+
+local lemma reference_loop : equiv [Dynamic.loop ~ Ref.loop :
+ ={glob Ref} /\ ReplayEnvironment.table{1}=point ==> true].
+proof.
+proc; sim (ReplayEvaluation(A.C.OmO).eval ~ FixedEval(A.C.OmO).eval : true) / (ReplayEnvironment.table{1}=point).
+by proc; auto => />.
+qed.
+lemma replay_termination :
+ islossless A.C.FRun(A.C.ALI(S,H),A.SharedFix(As,ReplayEvaluation)).loop =>
+ islossless B.C.FRun(B.C.ALI(S,H),B.C.BFix(As)).loop.
+proof.
+move=> hd.
+have hr : islossless Ref.loop.
++ have eqv : equiv [Ref.loop ~ Dynamic.loop : ={glob Ref} /\ ReplayEnvironment.table{2}=point ==> true]
+   by symmetry; conseq reference_loop => />.
+  conseq eqv hd => //; by move=> &1 />; smt().
+have eqv : equiv [Conditional.loop ~ Ref.loop :
+ ={glob S,glob H,glob As} /\ B.L.FO.h{1}=A.L.FO.h{2} /\
+ (glob B.C.FRun){1}=(glob A.C.FRun){2} /\ (glob B.C.Fix){1}=(glob A.C.Fix){2} /\
+ (glob B.C.UCore){1}=(glob A.SharedCore){2} /\ (glob B.C.UOL){1}=(glob A.C.UOL){2} ==> true]
+ by symmetry; conseq frozen_loop => />.
+conseq eqv hr => //; by move=> &1 />; smt().
+qed.
 end section Replay.
+
 end FiberAt.

@@ -6,27 +6,27 @@ clone include LotterySampledBudget.
 section Sample.
 import A.L A.C.
 declare module MSc <: A.L.MS.Scheme {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore}.
 declare module H <: A.L.LH.Scheme {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore, -MSc}.
 declare module As <: A.C.Adv_UGS {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore, -MSc, -H}.
 declare module Com <: A.CommitEval {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore, -MSc, -H, -As}.
 declare module Setup <: A.CommitSetup {
- -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -ReplayEnvironment, -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
  -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
  -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
  -A.SharedCore, -MSc, -H, -As, -Com}.
@@ -163,5 +163,50 @@ apply (LotteryExpectation.lottery_average environment_law _ _ _ _ _ _ law_ll).
 + by move=> x; smt(mu_bounded).
 + by move=> x; smt(mu_bounded).
 by move=> x hx; exact (fixing_each x e &m hx).
+qed.
+declare axiom As_rew : exists (fA : (glob As) -> A.C.ustate),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).setState.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(MSc,H),A.SharedFix(As,ReplayEvaluation)).loop.
+section AtBinding.
+declare op chosen : A.environment.
+local clone Pointwise as P with op point <- chosen.
+lemma binding_each &m : chosen \in environment_law =>
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(chosen) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MSc,H),A.SharedFix(As,Com),Com)).at(chosen) @ &m : res])
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(chosen) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(chosen) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+move=> hg.
+apply (P.uniform_bounds_at MSc H As Com Setup setup_public evaluate_public hpar_hq eval_ro
+ hgen_noH setup_noH gen_noH sig_noH check_noH ver_noH akey_noH asig_noH aver_noH
+ ms_st h_st ver_det msetup_ok mgen_ok sig_proj projf_val ctx_msp msig_ll msetup_ll mgen_ll
+ mver_ll hgen_ll ge0_qlot ge0_nN _ _ hphi As_get As_rew replay_ll &m).
++ exact (support_queries MSc H As environment_law chosen ug_qlot hg).
++ exact (support_positions MSc H As environment_law chosen ug_nN hg).
+qed.
+end section AtBinding.
+lemma lottery_sampled_bounds &m :
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).main(environment_law) @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MSc,H),A.SharedFix(As,Com),Com)).main(environment_law) @ &m : res])
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).main(environment_law) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).main(environment_law) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (A.source_mixture MSc H (A.C.Drive(MSc,As)) environment_law &m)
+ (A.binding_mixture (A.SharedReplay(A.C.ALI(MSc,H),A.SharedFix(As,Com),Com)) environment_law &m)
+ (A.canonicity_mixture MSc (A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))) environment_law &m)
+ (A.prediction_mixture MSc (A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))) environment_law &m).
+apply (LotteryExpectation.binding_average environment_law _ _ _ _ _ _ _ law_ll).
++ by smt(ge0_qlot).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
+by move=> x hx; exact (binding_each x &m hx).
 qed.
 end section Sample.
