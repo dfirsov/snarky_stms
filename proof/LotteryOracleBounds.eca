@@ -29,7 +29,7 @@ declare axiom verify g p v x t (st:glob S) : phoare [S(Table).ver :
  Table.g=g /\ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify_at g p v x t /\ (glob S)=st]=1%r.
 declare axiom hpar_hq k x : A.L.hpar (A.L.hq k x)=Some (k,x).
 declare axiom honesty g p k v x : key_ok g p k v => member_at g p x => honest_at g p k x=A.C.val g p v x.
-declare axiom contexts g p tp : member_at g p (A.encode tp).
+declare axiom contexts g p tp : parameter_ok g p => A.admissible tp => member_at g p (A.encode tp).
 declare axiom phi_exp : A.L.phi_exp.
 declare axiom qlot_ge0 : 0<=A.L.qlot.
 declare axiom positions_ge0 : 0<=A.C.nN.

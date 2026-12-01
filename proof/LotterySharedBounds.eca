@@ -85,7 +85,7 @@ declare axiom projf_val h pms s v x :
   kp_valid h pms s v => MS.msp pms x => projf h pms s x = C.val (C.omega h) pms v x.
 
 (* Every context belongs to the message space of MS.                    *)
-declare axiom ctx_msp pms tp : MS.msp pms (encode tp).
+declare axiom ctx_msp h pms tp : pp_ok h pms => admissible tp => MS.msp pms (encode tp).
 
 (* PPT: the algorithms and the adversary terminate.                     *)
 declare axiom msig_ll   : islossless MSc(FO).sig.

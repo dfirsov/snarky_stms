@@ -137,7 +137,7 @@ qed.
 
 declare axiom hpar_hq k x : A.L.hpar (A.L.hq k x)=Some (k,x).
 declare axiom honesty g p k v x : key_ok g p k v => member_at g p x => honest_at g p k x=A.C.val g p v x.
-declare axiom contexts g p tp : member_at g p (A.encode tp).
+declare axiom contexts g p tp : parameter_ok g p => A.admissible tp => member_at g p (A.encode tp).
 declare axiom phi_exp : A.L.phi_exp.
 declare axiom qlot_ge0 : 0<=A.L.qlot.
 declare axiom positions_ge0 : 0<=A.C.nN.
@@ -256,7 +256,7 @@ apply (B.lottery_fixing_at FS FH FA FC FP fixed_setup fixed_eval hpar_hq eval_ro
 + by move=> O st; exact (ms_st Fixed st).
 + by move=> O st; exact (gen_st Fixed st).
 + by move=> h p k v x; exact (honesty point p k v x).
-by move=> p tp; exact (contexts point p tp).
+by move=> h p tp; exact (contexts point p tp).
 qed.
 declare axiom As_rew : exists (fA : (glob As) -> A.C.ustate),
   (forall (g : glob As),
@@ -347,7 +347,7 @@ apply (B.lottery_bounds_at FS FH FA FC FP fixed_setup fixed_eval hpar_hq eval_ro
 + by move=> O st; exact (ms_st Fixed st).
 + by move=> O st; exact (gen_st Fixed st).
 + by move=> h p k v x; exact (honesty point p k v x).
-by move=> p tp; exact (contexts point p tp).
+by move=> h p tp; exact (contexts point p tp).
 qed.
 end section Primitives.
 end Pointwise.

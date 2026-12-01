@@ -74,6 +74,13 @@ have := choicebP (fun tp => context_ok tp /\ context tp = x) witness h.
 by move: htp => /= ->.
 qed.
 
+lemma decoded_context_valid x tp : dec_top x = Some tp => context_ok tp.
+proof.
+rewrite /dec_top; case: (exists t, context_ok t /\ context t = x) => //= exists_tp.
+have hc := choicebP (fun t => context_ok t /\ context t = x) witness exists_tp.
+by move=> eq; smt().
+qed.
+
 (* The outer encoding <hk, .> of the lottery oracle input.              *)
 op hdec (a : hin) : (hk * lin) option =
   if exists (p : hk * lin), hq p.`1 p.`2 = a
@@ -2321,7 +2328,7 @@ declare axiom projf_val h pms s v x :
   kp_valid h pms s v => MS.msp pms x => projf h pms s x = val (omega h) pms v x.
 
 (* Every context belongs to the message space of MS.                    *)
-declare axiom ctx_msp pms tp : MS.msp pms (context tp).
+declare axiom ctx_msp h pms tp : pp_ok h pms => context_ok tp => MS.msp pms (context tp).
 
 (* PPT: the algorithms and the adversary terminate.                     *)
 declare axiom msig_ll   : islossless MSc(FO).sig.
@@ -3970,6 +3977,16 @@ qed.
 (* -------------------------------------------------------------------- *)
 (* Hop G_2: canonical projections                                       *)
 
+local lemma setup_ok : equiv [ALI(MSc, H, OmO).setup ~ MSc(FO).setup :
+  ={arg, glob MSc} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1}
+  ==> ={res, glob MSc} /\ pp_ok FO.h{2} res{2}].
+proof.
+have he : equiv [ALI(MSc, H, OmO).setup ~ MSc(FO).setup :
+                 ={arg, glob MSc} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1} ==> ={res, glob MSc}].
+- by symmetry; conseq eq_setup => /#.
+by conseq he _ msetup_ok => /#.
+qed.
+
 local lemma ugs_bcan :
   equiv [UGS(MSc, H, As).main ~ ProjCanon(MSc, BCan(MSc, H, As)).main :
          ={glob As, glob MSc, glob H}
@@ -3980,27 +3997,31 @@ proc; inline BCan(MSc, H, As, FO, MS.MSO(MSc, FO)).run MS.MSO(MSc, FO).init.
 inline UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).init
        UCore(As, OmO, ALI(MSc, H, OmO), HE, UOL(ALI(MSc, H, OmO))).init2.
 swap{2} 1 36; swap{1} 6 -4.
-seq 2 8 : (={FO.h, glob As, glob MSc, glob H} /\ UCore.pms{1} = MS.MSO.pp{2}
+seq 2 8 : (={FO.h, glob As, glob MSc, glob H} /\ pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}
            /\ wfh FO.h{1}).
-- call (_ : ={arg, glob MSc, FO.h} /\ wfh FO.h{2} ==> ={res, glob MSc}).
-  + by symmetry; conseq eq_setup => /#.
+- call setup_ok.
   by inline *; auto => /> h hh; apply wfh_dh.
-seq 21 24 : (={s, HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ UCore.pms{1} = MS.MSO.pp{2}).
+seq 21 24 : (={s, HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}).
 - swap{2} 1 3.
   seq 4 7 : (={HE.f, FO.h, UCore.pms, UCore.pvc, glob As, glob MSc, glob H}
-             /\ UCore.pms{1} = MS.MSO.pp{2}).
+             /\ pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}).
   + by auto.
   wp; call (_ : ={HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H}); 1: by sim.
-  sim / (UCore.pms{1} = MS.MSO.pp{2}) : (={HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H}).
-seq 1 1 : (={s, HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ UCore.pms{1} = MS.MSO.pp{2}).
-- by sim.
-seq 0 4 : (={FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ ! b{2} /\ UCore.pms{1} = MS.MSO.pp{2}
+  sim / (pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}) : (={HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H}).
+seq 1 1 : (={s, HE.f, FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}).
+- while (#pre).
+  + call (: ={HE.f, FO.h, glob UCore, glob UOL, glob As, glob MSc, glob H}); first by sim.
+    by auto => /> /#.
+  by auto => /> /#.
+seq 0 4 : (={FO.h, UCore.pms, UCore.pvc, UCore.hk, UCore.ws, UCore.nn, UCore.ww, UCore.lt, UCore.dc, UCore.kd, UCore.st, UCore.ph, UCore.fo, UCore.ok1, UCore.wn, UCore.lw, UCore.yw, UOL.sk, UOL.vk, UOL.hon, UOL.cor, UOL.rvld, glob As, glob MSc, glob H} /\ ! b{2} /\ pp_ok FO.h{2} MS.MSO.pp{2} /\ UCore.pms{1} = MS.MSO.pp{2}
            /\ l{2} = if UCore.wn{2} then map (fun (s : int * int * sig) => (oget (STMS.nth1 UCore.fo{2}.`2 s.`2), x1 UCore.pvc{2} UCore.ws{2} UCore.fo{2}, s.`3)) UCore.fo{2}.`3 else []).
 - by sp 0 1; if{2}; auto => /> &2 *; rewrite /x1 /=.
 case: (UCore.wn{1} /\ size UCore.fo{1}.`3 = t /\ lot_commit UCore.pvc{1} UCore.fo{1}.`2 UCore.ws{1} <> None).
 - rcondt{2} 1.
   + move=> &1; auto => /> &2 *; split; 1: by rewrite size_map; smt(ge1_t).
-    by rewrite allP => tr /mapP [s0 [_ ->]] /=; rewrite /x1; apply ctx_msp.
+    rewrite allP => tr /mapP [s0 [_ ->]] /=; rewrite /x1.
+    apply (ctx_msp FO.h{1}); first assumption.
+    apply commit_context_ok; smt().
   wp; while{2} (0 <= k{2} <= size l{2}
                   /\ (b{2} <=> exists a, 0 <= a < k{2} /\
                         ver_f FO.h{2} MS.MSO.pp{2} (nth witness l{2} a).`1 (nth witness l{2} a).`2
@@ -4563,15 +4584,7 @@ inline *; wp.
 call (As_get g); auto => /> /#.
 qed.
 
-local lemma setup_ok : equiv [ALI(MSc, H, OmO).setup ~ MSc(FO).setup :
-  ={arg, glob MSc} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1}
-  ==> ={res, glob MSc} /\ pp_ok FO.h{2} res{2}].
-proof.
-have he : equiv [ALI(MSc, H, OmO).setup ~ MSc(FO).setup :
-                 ={arg, glob MSc} /\ FO.h{1} = FO.h{2} /\ wfh FO.h{1} ==> ={res, glob MSc}].
-- by symmetry; conseq eq_setup => /#.
-by conseq he _ msetup_ok => /#.
-qed.
+
 
 local lemma ipp_stop g l cnt rec stop px out sk1 sk2 msk mvk mhon mcor msg vk hon cor rv pms h :
   ipp g l g l cnt rec g l cnt stop px out sk1 sk2 msk mvk mhon mcor msg pms vk hon cor rv pms h
@@ -4590,12 +4603,13 @@ local lemma ipp_win g l cnt rec stop px out sk1 sk2 msk mvk mhon mcor msg vk hon
   /\ kp_valid h pms (oget msk.[h0]) (oget mvk.[h0])
   /\ val (omega h) pms (oget mvk.[h0]) out.`1 = Some out.`2.
 proof.
-rewrite /ipp /wgl => /> _ _ _ hmvk hhon _ hmg _ hkp hout _ _ _ _ _ _ hdt x z gvk hr hg hv.
+move=> inv; have valid : pp_ok h pms by move: inv; rewrite /ipp /#.
+move: inv; rewrite /ipp /wgl => /> _ _ _ hmvk hhon _ hmg _ hkp hout _ _ _ _ _ _ hdt x z gvk hr hg hv.
 have [ho [hh hrv]] := hout x z gvk hr hg.
 have hdx : dec_top x <> None by have := hdt _; rewrite hr.
 rewrite ho /= hhon hh /= hmg hrv /= hkp //= hmvk // hv /=.
 have [tp htp] : exists tp, dec_top x = Some tp by move: hdx; case: (dec_top x) => // tp _; exists tp.
-by rewrite -(dec_topK _ _ htp); apply ctx_msp.
+by rewrite -(dec_topK _ _ htp); apply (ctx_msp h pms tp valid); exact (decoded_context_valid x tp htp).
 qed.
 
 local lemma glp_ppf e g l &m :

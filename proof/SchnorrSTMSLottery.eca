@@ -53,7 +53,7 @@ apply (T.lottery_ro_bounds Schnorr Hash T.BlotScheduler).
 + move=> p; conseq (concrete_gen_valid p) => />.
 + move=> p s v x g; conseq (concrete_sig_projection p s x) => />.
 + move=> h p s v x hv hx; exact (concrete_projection_value h p s v x hv).
-+ exact topic_domain.
++ by move=> h p tp _ _; exact (topic_domain p tp).
 + exact (schnorr_sig_ll T.FO concrete_fo_ll).
 + exact (schnorr_setup_ll T.FO concrete_fo_ll).
 + exact (schnorr_gen_ll T.FO concrete_fo_ll).

@@ -81,7 +81,7 @@ apply (T.lottery_ro_bounds Native Hash T.BlotScheduler).
 + move=> p; conseq (sampled_gen_valid p) => />.
 + move=> p s v m g; conseq (sampled_sig_projection p s m) => />.
 + move=> h p s v m hv _; exact (sampled_projection_value h p s v m hv).
-+ exact topic_domain.
++ by move=> h p tp _ _; exact (topic_domain p tp).
 + exact (native_sig_ll T.FO hf).
 + exact (native_setup_ll T.FO).
 + exact (native_gen_ll T.FO).
