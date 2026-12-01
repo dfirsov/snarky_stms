@@ -1,5 +1,5 @@
 (* Shared bounds on the concrete scheduler and its lottery driver. *)
-require import AllCore List FSet FMap Distr.
+require import AllCore List FSet FMap Distr DInterval.
 require STMSMachineFinalize.
 clone include STMSMachineFinalize.
 
@@ -432,4 +432,257 @@ qed.
 end section QueryBudget.
 
 end DriverQueries.
+
+abstract theory CoreLimits.
+section CoreBudget.
+declare module AL <: FAlgI {-BlotScheduler,-UCore}.
+declare module O <: FOracle {-BlotScheduler,-UCore}.
+declare module HO <: HOr {-BlotScheduler,-UCore}.
+declare module UO <: UOr {-BlotScheduler,-UCore.ph,-UCore.st}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+
+lemma core_complete_budget :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).complete : budget_state BlotScheduler.s ==>
+ budget_state BlotScheduler.s].
+proof.
+proc; if; last by conseq (_ : true ==> true); auto.
+wp; call (next_budget O AL cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+conseq (_ : true ==> true); auto.
+qed.
+lemma core_peek_budget :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).peek : budget_state BlotScheduler.s ==>
+ budget_state BlotScheduler.s].
+proof.
+proc; seq 1 : (budget_state BlotScheduler.s).
++ if; last by auto.
+  if; last by auto.
+  wp; call (next_budget O AL cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma core_next_budget :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).next : budget_state BlotScheduler.s ==>
+ budget_state BlotScheduler.s].
+proof. proc; call core_peek_budget; call core_complete_budget; auto. qed.
+lemma core_init_budget :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).init2 : true ==>
+ budget_state BlotScheduler.s].
+proof.
+proc; call core_peek_budget; wp;
+call (init_budget O AL cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+conseq (_ : true ==> true); auto.
+qed.
+lemma core_scheduler_init_ready :
+ hoare [BlotScheduler(O,AL).init : true ==> run_ready BlotScheduler.s res].
+proof.
+proc; wp; call (_ : true ==> run_ready BlotScheduler.s res).
++ proc*; exlim BlotScheduler.s => base; call (advance_run AL O base); auto.
+auto.
+qed.
+lemma core_init_ready :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).init2 : true ==>
+ is_ask res => driver_ready UCore.ph BlotScheduler.s].
+proof.
+proc; seq 17 : (run_ready BlotScheduler.s UCore.st /\ UCore.ph=0).
++ wp; call core_scheduler_init_ready.
+  seq 15 : (UCore.ph=0).
+  - wp; conseq (_ : true ==> true); auto.
+  conseq (_ : true ==> true); auto.
+exlim BlotScheduler.s => base; call (core_peek_run AL O HO UO base).
+auto => />; rewrite /driver_ready; smt().
+qed.
+lemma core_init_budget_ready :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).init2 : true ==>
+ budget_state BlotScheduler.s /\ (is_ask res => driver_ready UCore.ph BlotScheduler.s)].
+proof.
+proc*; hoare split.
++ call core_init_ready; auto.
+call core_init_budget; auto.
+qed.
+lemma core_next_potential (base:blot_state) (p:int) :
+ hoare [UCore(BlotScheduler,O,AL,HO,UO).next :
+ BlotScheduler.s=base /\ UCore.ph=p /\ budget_state base /\ driver_ready p base ==>
+ budget_state BlotScheduler.s /\
+ (is_ask res => driver_ready UCore.ph BlotScheduler.s /\
+  budget_potential BlotScheduler.s<budget_potential base)].
+proof.
+conseq (_ : BlotScheduler.s=base /\ UCore.ph=p /\ budget_state base /\ driver_ready p base ==>
+ budget_state BlotScheduler.s /\ run_le base BlotScheduler.s /\
+ (is_ask res => driver_ready UCore.ph BlotScheduler.s) /\
+ (driver_ready p base /\ is_ask res => run_lt base BlotScheduler.s)).
++ smt(budget_potential_lt cap_nonnegative).
+proc*; hoare split.
++ call (core_next_run AL O HO UO base p); auto.
+call core_next_budget; auto.
+qed.
+end section CoreBudget.
+
+section CoreTermination.
+declare module AL <: FAlgI {-BlotScheduler,-UCore}.
+declare module O <: FOracle {-BlotScheduler,-UCore}.
+declare module HO <: HOr {-BlotScheduler,-UCore}.
+declare module UO <: UOr {-BlotScheduler,-UCore.ph,-UCore.st}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+declare axiom oracle_ll : islossless O.get.
+declare axiom setup_ll : islossless AL.setup.
+declare axiom akey_ll : islossless AL.akey.
+declare axiom asig_ll : islossless AL.asig.
+declare axiom aver_ll : islossless AL.aver.
+declare axiom ver_ll : islossless AL.ver.
+declare axiom hash_ll : islossless HO.h.
+declare axiom gen_ll : islossless UO.gen.
+declare axiom corrupt_ll : islossless UO.corrupt.
+declare axiom reveal_ll : islossless UO.reveal.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll s r : is_lossless (AM.step s r).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll s r : is_lossless (PM.step s r).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll s r : is_lossless (XM.step s r).
+declare axiom hgen_ll : islossless AL.hgen.
+declare axiom registry_init_ll : islossless UO.init.
+lemma core_next_budget_total (base:blot_state) (p:int) :
+ phoare [UCore(BlotScheduler,O,AL,HO,UO).next :
+ BlotScheduler.s=base /\ UCore.ph=p /\ budget_state base /\ driver_ready p base ==>
+ budget_state BlotScheduler.s /\
+ (is_ask res => driver_ready UCore.ph BlotScheduler.s /\
+  budget_potential BlotScheduler.s<budget_potential base)] = 1%r.
+proof.
+conseq (core_next_ll AL O HO UO oracle_ll setup_ll akey_ll asig_ll aver_ll ver_ll hash_ll
+ gen_ll corrupt_ll reveal_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll)
+ (core_next_potential AL O HO UO cap_nonnegative abudget_cap pbudget_cap xbudget_cap base p) => />; smt().
+qed.
+lemma core_init_ll : islossless UCore(BlotScheduler,O,AL,HO,UO).init2.
+proof.
+proc; call (core_peek_ll AL O HO UO oracle_ll setup_ll akey_ll asig_ll aver_ll ver_ll hash_ll
+ gen_ll corrupt_ll reveal_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+wp; call (scheduler_init_ll AL O oracle_ll setup_ll akey_ll asig_ll aver_ll keys_ll
+ astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll).
+wp; call registry_init_ll; wp; call hgen_ll; auto.
+qed.
+lemma core_init_budget_total :
+ phoare [UCore(BlotScheduler,O,AL,HO,UO).init2 : true ==>
+ budget_state BlotScheduler.s /\ (is_ask res => driver_ready UCore.ph BlotScheduler.s)] = 1%r.
+proof.
+conseq core_init_ll (core_init_budget_ready AL O HO UO cap_nonnegative abudget_cap pbudget_cap xbudget_cap) => />; smt().
+qed.
+end section CoreTermination.
+section PredictionTermination.
+declare module Sc <: MS.Scheme {-UCore,-UOP,-HPP,-BlotScheduler}.
+declare module O <: MS.Oracle {-UCore,-UOP,-HPP,-BlotScheduler}.
+declare module Go <: MS.GOracles {-UCore,-UOP,-HPP,-BlotScheduler}.
+local module PC = UCore(BlotScheduler,OmR(O),ALI(Sc,MachineHash,OmR(O)),HPP,UOP(ALI(Sc,MachineHash,OmR(O)),Go)).
+declare axiom oracle_ll : islossless O.get.
+declare axiom gen_ll : islossless Go.gen.
+declare axiom corrupt_ll : islossless Go.corrupt.
+declare axiom sign_ll : islossless Go.sign.
+declare axiom keys_ll : is_lossless lottery_keys.
+declare axiom astart_ll x : is_lossless (AM.start x).
+declare axiom astep_ll st a : is_lossless (AM.step st a).
+declare axiom pstart_ll x : is_lossless (PM.start x).
+declare axiom pstep_ll st a : is_lossless (PM.step st a).
+declare axiom xstart_ll x : is_lossless (XM.start x).
+declare axiom xstep_ll st a : is_lossless (XM.step st a).
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+declare axiom scheme_setup_ll : islossless Sc(OmW(OmR(O))).setup.
+declare axiom scheme_akey_ll : islossless Sc(OmW(OmR(O))).akey.
+declare axiom scheme_asig_ll : islossless Sc(OmW(OmR(O))).asig.
+declare axiom scheme_aver_ll : islossless Sc(OmW(OmR(O))).aver.
+declare axiom scheme_ver_ll : islossless Sc(OmW(OmR(O))).ver.
+declare axiom scheme_gen_ll : islossless Sc(OmW(OmR(O))).gen.
+declare axiom scheme_sig_ll : islossless Sc(OmW(OmR(O))).sig.
+local lemma prediction_component_ll : islossless OmR(O).get.
+proof. by proc; wp; call oracle_ll; auto. qed.
+local lemma prediction_game_gen_ll :
+ islossless UOP(ALI(Sc,MachineHash,OmR(O)),Go).gen.
+proof.
+proc; sp; if; last by auto.
+if; last by auto.
+if.
++ wp; call gen_ll; auto.
++ wp; call scheme_gen_ll; auto.
+qed.
+local lemma prediction_game_corrupt_ll :
+ islossless UOP(ALI(Sc,MachineHash,OmR(O)),Go).corrupt.
+proof.
+proc; sp; if; last by auto.
+sp; if; [wp; call corrupt_ll | ]; auto.
+qed.
+local lemma prediction_game_reveal_ll :
+ islossless UOP(ALI(Sc,MachineHash,OmR(O)),Go).reveal.
+proof.
+proc; sp; if; last by auto.
+sp; if.
++ wp; call sign_ll; auto.
++ wp; call scheme_sig_ll; auto.
+qed.
+local lemma prediction_hash_ll : islossless HPP.h.
+proof. proc; auto => />; smt(dinter_ll M_ge1). qed.
+local lemma prediction_game_init_ll :
+ islossless UOP(ALI(Sc,MachineHash,OmR(O)),Go).init.
+proof. proc; auto. qed.
+local lemma prediction_core_next_total (base:blot_state) (p:int) :
+ phoare [PC.next :
+ BlotScheduler.s=base /\ UCore.ph=p /\ budget_state base /\ driver_ready p base ==>
+ budget_state BlotScheduler.s /\
+ (is_ask res => driver_ready UCore.ph BlotScheduler.s /\
+  budget_potential BlotScheduler.s<budget_potential base)] = 1%r.
+proof.
+exact (core_next_budget_total (ALI(Sc,MachineHash,OmR(O))) (OmR(O)) HPP
+ (UOP(ALI(Sc,MachineHash,OmR(O)),Go))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap
+ prediction_component_ll
+ scheme_setup_ll
+ scheme_akey_ll
+ scheme_asig_ll
+ scheme_aver_ll
+ scheme_ver_ll
+ prediction_hash_ll prediction_game_gen_ll prediction_game_corrupt_ll prediction_game_reveal_ll
+ keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ (machinehash_gen_ll (OmW(OmR(O))) keys_ll)
+ prediction_game_init_ll base p).
+qed.
+local lemma prediction_core_init_total :
+ phoare [PC.init2 : true ==>
+ budget_state BlotScheduler.s /\ (is_ask res => driver_ready UCore.ph BlotScheduler.s)] = 1%r.
+proof.
+exact (core_init_budget_total (ALI(Sc,MachineHash,OmR(O))) (OmR(O)) HPP
+ (UOP(ALI(Sc,MachineHash,OmR(O)),Go))
+ cap_nonnegative abudget_cap pbudget_cap xbudget_cap
+ prediction_component_ll
+ scheme_setup_ll
+ scheme_akey_ll
+ scheme_asig_ll
+ scheme_aver_ll
+ scheme_ver_ll
+ prediction_hash_ll prediction_game_gen_ll prediction_game_corrupt_ll prediction_game_reveal_ll
+ keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ (machinehash_gen_ll (OmW(OmR(O))) keys_ll)
+ prediction_game_init_ll).
+qed.
+local lemma prediction_fixed_guesses_ll :
+ islossless BPFOracle(Sc,MachineHash,BlotScheduler,O,Go).run.
+proof.
+proc; wp; while (budget_state BlotScheduler.s /\ (is_ask s => driver_ready UCore.ph BlotScheduler.s))
+ (if is_ask s /\ !UOP.stop then budget_potential BlotScheduler.s else 0).
++ move=> z; exlim BlotScheduler.s,UCore.ph => base p.
+  call (prediction_core_next_total base p); auto => />; smt(budget_potential_positive cap_nonnegative).
+call prediction_core_init_total; auto => />; smt(VC.dsetup_ll budget_potential_positive cap_nonnegative).
+qed.
+lemma oracle_prediction_lossless :
+ 1<=nN => 1<=qlot => islossless BPPOracle(Sc,MachineHash,BlotScheduler,O,Go).run.
+proof.
+move=> hn hq; proc; call prediction_fixed_guesses_ll; auto => />; smt(dinter_ll).
+qed.
+end section PredictionTermination.
+end CoreLimits.
 end SchedulerBudget.
