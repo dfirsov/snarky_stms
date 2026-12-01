@@ -1,0 +1,106 @@
+(* Couple the adversary through its first corruption of the reserved key.
+   In either continuation that position stays ineligible for coverage. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCPrefixOracles.
+clone include STMSOracleVCPrefixOracles.
+
+section Prefix.
+declare module V <: OracleVC {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-REO,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module Q = OracleRE(D,J,MSc,H,FO).
+local module E = ReservationOracles(S,Reservation.EagerGeneration(MSc)).
+local module F = CoverageForward(V,J,MSc,H,P,FO,Q).
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom commit_value h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y].
+
+declare axiom gen_ll : islossless MSc(FO).gen.
+declare axiom sig_ll : islossless MSc(FO).sig.
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom proj_ll : islossless J(FO).proj.
+declare axiom eval_ll : islossless H(FO).eval.
+declare axiom find_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt =>
+ islossless O.sign => islossless A(R,O).find.
+
+local lemma sign_terminates : islossless E.sign.
+proof.
+have hs : islossless S(FO).sig by proc; islossless; try exact commit_ll; try exact open_ll; try exact sig_ll; try exact proj_ll; exact eval_ll.
+proc; sp; if; last by auto.
+wp; while true (n+1-j); last by auto => /> /#.
+by move=> z; wp; call hs; auto => /> /#.
+qed.
+
+lemma coverage_prefix h (par:rpp*ps_pp) : setup_ok h par.`1.`3 =>
+ equiv [ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.EagerGeneration(MSc)).run ~
+ CoveragePrefix(V,J,MSc,H,P,A,FO,OracleRE(D,J,MSc,H,FO)).run :
+ ={arg,FO.h,glob A,glob V,glob J,glob MSc,glob H,GR.kk,GR.ri,GR.gc,GR.gid} /\
+ arg{2}=par /\ FO.h{2}=h /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\ REO.q{2}=fset0 /\
+ GR.ri{2}=0 /\ GR.gc{2}=0 /\ GR.gid{2}=empty /\ 1<=GR.kk{2} /\ !GR.bad{2} /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) ==>
+ (!GR.bad{2} => ={res,glob A} /\ ={FO.h,glob V,glob J,glob MSc,glob H,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,GR.gc,GR.gid,GR.ri,GR.kk} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ 0 \notin STMS.STMSO.hon{2} /\ (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ FO.h{2}=h /\ STMS.STMSO.pp{2}=par /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}) /\ (GR.bad{2} => (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){1} /\
+ (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){2} /\ !REO.fl{2})].
+proof.
+move=> valid; proc.
+seq 12 12 : (={r,ok,glob A} /\ !GR.bad{2} /\ ={FO.h,glob V,glob J,glob MSc,glob H,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,GR.gc,GR.gid,GR.ri,GR.kk} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ 0 \notin STMS.STMSO.hon{2} /\ (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ FO.h{2}=h /\ STMS.STMSO.pp{2}=par /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}).
++ inline STMS.STMSO(S,FO).setw; wp; call (: ={FO.h}); first by sim.
+  auto => />; rewrite /restored_keys /reserved_slot /known_topics; smt(in_fset0).
+if; [by auto | | by auto => />].
+wp; call (: GR.bad, ={FO.h,glob V,glob J,glob MSc,glob H,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.sgnd,GR.gc,GR.gid,GR.ri,GR.kk} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
+ Reservation.ReservedDraw.kr{1}=(REO.sk{2},GR.vkr{2}) /\
+ reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
+ 0 \notin STMS.STMSO.hon{2} /\ (GR.ri{2}<>0 => STMS.STMSO.vk{2}.[GR.ri{2}]=Some GR.vkr{2}) /\
+ (GR.ri{2}=0 => REO.q{2}=fset0) /\
+ FO.h{2}=h /\ STMS.STMSO.pp{2}=par /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}, (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){1} /\
+ (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){2} /\ !REO.fl{2}).
++ by move=> R O hg hc hs hr; exact (find_ll R O hr hg hc hs).
++ proc*; call (coverage_register V D J MSc H P); auto => /> /#.
++ move=> &2 _; proc; sp; if; last by auto.
+  if; last by auto.
+  rcondf 3; first by auto => /> /#.
+  wp; call gen_ll; auto => />; smt(in_fsetU in_fset1).
++ move=> &1; proc; sp; if; last by auto.
+  if; last by auto.
+  rcondf 3; first by auto => /> /#.
+  wp; call gen_ll; auto => />; smt(in_fsetU in_fset1).
++ proc*; call (coverage_corrupt V D J MSc H P); auto => />; smt(in_fsetD in_fset1).
++ by move=> &2 _; proc; auto => />; smt(in_fsetU in_fsetD in_fset1).
++ by move=> &1; proc; auto => />; smt(in_fsetU in_fsetD in_fset1).
++ proc*; call (coverage_sign V D J MSc H P membership app_domain commit_value h par); auto => /> /#.
++ move=> &2 _; proc*; call sign_terminates; by auto.
++ move=> &1; proc; if.
+  - inline ReservedSigning(V,J,MSc,H,P,FO,Q).sign; sp; rcondf 1; by auto => /> /#.
+  call sign_terminates; by auto.
++ by proc; auto.
++ by move=> &2 _; proc; auto.
++ by move=> &1; proc; auto.
+by auto => /> /#.
+qed.
+end section Prefix.

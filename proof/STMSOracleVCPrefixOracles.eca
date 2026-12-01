@@ -71,9 +71,9 @@ qed.
 lemma coverage_corrupt :
  equiv [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).corrupt ~ CoverageForward(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).corrupt :
  ={arg,STMS.STMSO.nn,STMS.STMSO.hon,STMS.STMSO.cor,GR.gc,GR.kk,GR.ri} /\
- STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\ !GR.bad{2} /\
+ STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\ !GR.bad{2} /\ 0 \notin STMS.STMSO.hon{2} /\
  reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} ==>
- ={STMS.STMSO.hon,STMS.STMSO.cor} /\
+ ={STMS.STMSO.hon,STMS.STMSO.cor} /\ 0 \notin STMS.STMSO.hon{2} /\
  reserved_slot STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gid{2} GR.gc{2} GR.kk{2} GR.ri{2} /\
  (!GR.bad{2} => ={res}) /\ (GR.bad{2} => (GR.ri \in STMS.STMSO.cor /\ GR.ri \notin STMS.STMSO.hon /\ GR.kk<=GR.gc){2})].
 proof.
