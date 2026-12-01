@@ -1,0 +1,73 @@
+(* Score the live public challenge on the actual eligible registry and
+   the complete secret-key map of the coupled eager experiment. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCEagerHistory.
+clone include STMSOracleVCEagerHistory.
+
+module ScoredRows = {
+ proc run(bit:bool,p:rpp,v:corr_output,tt:int fset) : int list list = {
+   var coins;
+   coins <$ dlist uniform_row (card tt);
+   return assigned_rows (GR.kk-1+b2i bit) GR.gid
+    (real_row FO.h p v STMS.STMSO.sk STMS.STMSO.vk) (elems tt) coins;
+ }
+}.
+
+section TerminalRows.
+declare module D <: MessageSpace {-FO,-GR,-REO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-STMS.STMSO,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J,-MSc}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+
+lemma eligible_challenge h (p:rpp) (v:corr_output) hon cor sg vkm skm ranks gc kk ri sk0 vk0 b0 :
+ let tt=eligible_ids hon vkm sg v in
+ ri \in tt => rank_history hon cor ranks gc kk ri =>
+ honest_keys h p.`1 (restored_keys skm ri sk0) vkm hon =>
+ vkm.[ri]=Some vk0 => domain_at h p.`1 (enc_top v.`3.`1) =>
+ equiv [CoverageRows(J,MSc,H,FO,OracleRE(D,J,MSc,H,FO)).run ~ ScoredRows.run :
+ arg{1}=(p.`1,p.`2,enc_top v.`3.`1,tt) /\ arg{2}=(b0,p,v,tt) /\
+ FO.h{1}=h /\ REO.pms{1}=p.`1 /\ REO.sk{1}=sk0 /\ REO.hk{1}=p.`2 /\ REO.b{1}=b0 /\
+ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None /\ enc_top v.`3.`1 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=kk /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm /\
+ FO.h{2}=h /\ GR.gid{2}=ranks /\ GR.kk{2}=kk /\ STMS.STMSO.sk{2}=restored_keys skm ri sk0 /\ STMS.STMSO.vk{2}=vkm ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some (enc_top v.`3.`1) /\ enc_top v.`3.`1 \notin REO.q{1}].
+proof.
+move=> /= hit history keys rv hd.
+pose tt0 := eligible_ids hon vkm sg v.
+pose row := real_row h p v (restored_keys skm ri sk0) vkm.
+have [order ranks0] := eligible_rank_order hon cor ranks gc kk ri vkm sg v history.
+have elig : forall i, i \in tt0 => i \in hon by move=> i; rewrite /tt0 /eligible_ids /tset in_filter; smt().
+have nz : ri<>0 by move: history; rewrite /rank_history; smt().
+have keyat : (restored_keys skm ri sk0).[ri]=Some sk0 by rewrite /restored_keys ifF 1:/# get_set_sameE.
+have hk : kp_valid h p.`1 sk0 vk0 by have := keys ri (elig ri hit); rewrite keyat rv /=.
+transitivity MatrixGame.whole
+ (arg{1}=(p.`1,p.`2,enc_top v.`3.`1,tt0) /\ arg{2}=(kk-1+b2i b0,order,elems tt0,row) /\
+ FO.h{1}=h /\ REO.pms{1}=p.`1 /\ REO.sk{1}=sk0 /\ REO.hk{1}=p.`2 /\ REO.b{1}=b0 /\
+ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None /\ enc_top v.`3.`1 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=kk /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some (enc_top v.`3.`1) /\ enc_top v.`3.`1 \notin REO.q{1})
+ (arg{1}=(kk-1+b2i b0,order,elems tt0,row) /\ arg{2}=(b0,p,v,tt0) /\
+ FO.h{2}=h /\ GR.gid{2}=ranks /\ GR.kk{2}=kk /\ STMS.STMSO.sk{2}=restored_keys skm ri sk0 /\ STMS.STMSO.vk{2}=vkm ==> ={res}) => //.
++ by move=> &1 &2 /> *; smt().
++ apply (native_modes D J MSc H membership projection honest_signature hash_value encoded
+ order h p.`1 p.`2 sk0 vk0 (enc_top v.`3.`1) tt0 b0 ranks kk ri skm vkm row hd hk) => //.
+  - by rewrite /row /real_row keyat rv.
+  - move=> i he ne; have hsk : (restored_keys skm ri sk0).[i]=skm.[i] by rewrite /restored_keys ifF 1:/# get_setE /#.
+    have hi := keys i (elig i he); move: hi; rewrite /row /real_row hsk; smt().
+  by rewrite -memE.
+proc; rnd; skip => />; rewrite cardE /row; smt(merge_by_rank).
+qed.
+end section TerminalRows.

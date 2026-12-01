@@ -1,0 +1,88 @@
+(* Finalize the fixed-rank experiment, including the default fair guess
+   when a challenge cannot be made. *)
+require import AllCore List FSet FMap Distr DBool.
+require STMSOracleVCEligibleChallenge.
+clone include STMSOracleVCEligibleChallenge.
+
+module ScoredGuess = {
+ proc guess(bit:bool,pp:rpp*ps_pp,r:corr_output option) : bool = {
+   var b,v,tt,rows;
+   b <$ {0,1}; v <- oget r;
+   tt <- eligible_ids STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v;
+   if (r<>None /\ GR.ri \in tt /\ score_pass FO.h pp STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.sgnd v tt) {
+     rows <@ ScoredRows.run(bit,pp.`1,v,tt);
+     b <- t<=cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows;
+   }
+   return b;
+ }
+}.
+section Finish.
+declare module V <: OracleVC {-FO,-GR,-REO,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+local module Q = OracleRE(D,J,MSc,H,FO).
+
+lemma fixed_conclusion h (par:rpp*ps_pp) b0 : setup_ok h par.`1.`3 =>
+ equiv [CoverageConclusion(V,J,MSc,H,FO,OracleRE(D,J,MSc,H,FO)).guess ~ ScoredGuess.guess :
+ (pms,hk,pvc){1}=par.`1 /\ pp{2}=par /\ bit{2}=b0 /\ REO.b{1}=b0 /\
+ REO.pms{1}=par.`1.`1 /\ REO.hk{1}=par.`1.`2 /\ !REO.fl{1} /\ REO.mstar{1}=None /\ REO.jj{1}=fset0 /\
+ FO.h{1}=h /\ FO.h{2}=h /\ setup_ok h par.`1.`3 /\
+ (GR.bad{1} => GR.ri{2} \notin STMS.STMSO.hon{2}) /\
+ (!GR.bad{1} => ={r,GR.ri,GR.kk,GR.gid,STMS.STMSO.hon,STMS.STMSO.cor,STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.vk,STMS.STMSO.sgnd} /\
+ STMS.STMSO.sk{2}=restored_keys STMS.STMSO.sk{1} GR.ri{1} REO.sk{1} /\
+ (GR.ri{1}<>0 => STMS.STMSO.vk{1}.[GR.ri{1}]=Some GR.vkr{1}) /\
+ known_topics h par.`1.`3 STMS.STMSO.ws{1} STMS.STMSO.sgnd{1} GR.ri{1} REO.q{1}) /\
+ (rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri){2} /\
+ honest_keys h par.`1.`1 STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} ==>
+ ={res} /\ !REO.fl{1} /\ (REO.mstar{1}<>None => oget REO.mstar{1} \notin REO.q{1})].
+proof.
+move=> setup; proc; seq 1 1 : (#pre /\ ={b}); first by rnd; auto.
+sp; case (GR.bad{1} \/ r{1}=None).
++ rcondf{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto => />; rewrite /eligible_ids /tset; smt(in_filter).
+  by auto => />.
+rcondt{1} 1; first by auto => /> /#.
+sp; case (GR.ri{1} \in tt{1}).
++ rcondt{1} 1; first by auto.
+  exlim STMS.STMSO.ws{1}, STMS.STMSO.nn{1}, STMS.STMSO.ww{1}, STMS.STMSO.sgnd{1}, v{1}, tt{1} => ws nn ww sg v0 tt0.
+  seq 1 0 : (#pre /\ ok{1}=score_pass h par ws nn ww sg v0 tt0).
+  - call{1} (gate_score V h par.`1 ws nn ww sg v0 tt0 setup (commitment h)).
+    by auto => />; rewrite /score_pass /#.
+  if; first by auto => />; rewrite /eligible_ids /#.
+  - wp; exlim STMS.STMSO.hon{1}, STMS.STMSO.cor{2}, STMS.STMSO.vk{1}, STMS.STMSO.sk{1}, GR.gid{1}, GR.gc{2}, GR.kk{1}, GR.ri{1}, REO.sk{1}, GR.vkr{1} => hon cor vkm skm ranks gc kk ri sk0 vk0.
+    pose ready := (ri \in eligible_ids hon vkm sg v0 /\ rank_history hon cor ranks gc kk ri /\
+      honest_keys h par.`1.`1 (restored_keys skm ri sk0) vkm hon /\ vkm.[ri]=Some vk0 /\
+      domain_at h par.`1.`1 (enc_top v0.`3.`1)).
+    have [good | impossible] : ready \/ !ready by smt().
+    + move: good => [hit [history [keys [rv hd]]]].
+    call (eligible_challenge D J MSc H membership projection honest_signature hash_value encoded
+     h par.`1 v0 hon cor sg vkm skm ranks gc kk ri sk0 vk0 b0 hit history keys rv hd).
+    auto => />; smt(reserved_fresh_target).
+    + exfalso; auto => />; move: impossible; rewrite /ready /eligible_ids /score_pass /terminal_pass /mdom /rank_history /tset; smt(app_domain in_filter).
+  by auto => />.
+rcondf{1} 1; first by auto.
+rcondf{2} 1; first by auto => />; rewrite /eligible_ids /#.
+by auto => />.
+qed.
+end section Finish.

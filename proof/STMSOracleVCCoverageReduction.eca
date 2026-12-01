@@ -62,15 +62,10 @@ module CoverageRows (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Ora
  }
 }.
 
-module CoverageReduction (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
- (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) = {
- proc guess(hk:hk,pms:ms_pp,vk:vk) : bool = {
-   var pvc,q,r,v,tt,b,ok,rows;
-   GR.kk <$ [1..qgen]; GR.gc <- 0; GR.gid <- empty;
-   GR.ri <- 0; GR.vkr <- vk; GR.bad <- false;
-   pvc <@ V(O).setup();
-   q <@ P(OracleRS(V,J,MSc,H,O),O).setup((pms,hk,pvc));
-   r <@ CoveragePrefix(V,J,MSc,H,P,A,O,Q).run(((pms,hk,pvc),q));
+module CoverageConclusion (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (O:MS.Oracle) (Q:REOracles) = {
+ proc guess(pms:ms_pp,hk:hk,pvc:vc_pp,r:corr_output option) : bool = {
+   var b,v,tt,ok,rows;
    b <$ {0,1};
    if (r<>None /\ !GR.bad) {
      v <- oget r; tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v.`1 v.`3 v.`4;
@@ -82,6 +77,20 @@ module CoverageReduction (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH
        }
      }
    }
+   return b;
+ }
+}.
+
+module CoverageReduction (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) = {
+ proc guess(hk:hk,pms:ms_pp,vk:vk) : bool = {
+   var pvc,q,r,b;
+   GR.kk <$ [1..qgen]; GR.gc <- 0; GR.gid <- empty;
+   GR.ri <- 0; GR.vkr <- vk; GR.bad <- false;
+   pvc <@ V(O).setup();
+   q <@ P(OracleRS(V,J,MSc,H,O),O).setup((pms,hk,pvc));
+   r <@ CoveragePrefix(V,J,MSc,H,P,A,O,Q).run(((pms,hk,pvc),q));
+   b <@ CoverageConclusion(V,J,MSc,H,O,Q).guess(pms,hk,pvc,r);
    return b;
  }
 }.
