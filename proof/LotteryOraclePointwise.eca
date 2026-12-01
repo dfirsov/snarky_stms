@@ -1,0 +1,262 @@
+(* Transfer ordinary primitive specifications to the conditional proof. *)
+require import AllCore Distr List FMap FSet.
+require LotteryOracleExperiments LotteryCount RealExp.
+clone include LotteryOracleExperiments.
+abstract theory Pointwise.
+clone include Experiments.
+
+abstract theory Call.
+type input, output.
+module type Algorithm (O:A.C.FOracle) = { proc run(x:input) : output }.
+section Port.
+declare module K <: Algorithm {-Table}.
+lemma same : equiv [K(Fixed).run ~ K(Table).run :
+ ={arg,glob K} /\ Table.g{2}=point ==> ={res,glob K}].
+proof. proc (Table.g{2}=point) => //; by proc; auto => />. qed.
+lemma exact_spec (pre:input -> (glob K) -> bool) (post:output -> (glob K) -> bool) :
+ phoare [K(Table).run : Table.g=point /\ pre arg (glob K) ==> post res (glob K)]=1%r =>
+ phoare [K(Fixed).run : pre arg (glob K) ==> post res (glob K)]=1%r.
+proof.
+move=> h; conseq same h => //.
+by move=> &1 *; exists (glob K){1} point arg{1}.
+qed.
+lemma support_spec (pre:input -> (glob K) -> bool) (post:output -> (glob K) -> bool) :
+ hoare [K(Table).run : Table.g=point /\ pre arg (glob K) ==> post res (glob K)] =>
+ hoare [K(Fixed).run : pre arg (glob K) ==> post res (glob K)].
+proof.
+move=> h; conseq same h => //.
+by move=> &1 *; exists (glob K){1} point arg{1}.
+qed.
+end section Port.
+end Call.
+clone Call as MSetup with type input <- unit, type output <- A.L.ms_pp.
+module MSetupPort (K:Scheme) (O:A.C.FOracle) = { proc run = K(O).setup }.
+clone Call as MGen with type input <- A.L.ms_pp, type output <- A.L.sk * A.L.vk.
+module MGenPort (K:Scheme) (O:A.C.FOracle) = { proc run = K(O).gen }.
+clone Call as MSign with type input <- A.L.ms_pp * A.L.sk * A.L.ms_msg, type output <- A.L.sig.
+module MSignPort (K:Scheme) (O:A.C.FOracle) = { proc run = K(O).sig }.
+clone Call as MVer with type input <- A.L.ms_pp * A.L.vk * A.L.ms_msg * A.L.sig, type output <- bool.
+module MVerPort (K:Scheme) (O:A.C.FOracle) = { proc run = K(O).ver }.
+clone Call as Key with type input <- unit, type output <- A.L.hk.
+module KeyPort (K:KeyGen) (O:A.C.FOracle) = { proc run = K(O).gen }.
+clone Call as Contains with type input <- A.L.ms_pp * A.L.ms_msg, type output <- bool.
+module ContainsPort (K:A.Tests) (O:A.C.FOracle) = { proc run = K(O).contains }.
+clone Call as Project with type input <- A.L.ms_pp * A.L.sig, type output <- A.L.sproj option.
+module ProjectPort (K:A.Tests) (O:A.C.FOracle) = { proc run = K(O).project }.
+clone Call as Evaluate with type input <- A.L.vc_pp * A.L.vk option list * int list, type output <- A.digest option.
+module EvaluatePort (K:A.CommitEval) (O:A.C.FOracle) = { proc run = K(O).eval }.
+clone Call as Select with type input <- unit, type output <- A.L.vc_pp.
+module SelectPort (K:A.CommitSetup) (O:A.C.FOracle) = { proc run = K(O).run }.
+section Primitives.
+declare module D <: A.Tests {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore}.
+declare module S <: Scheme {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D}.
+declare module G <: KeyGen {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S}.
+declare module As <: A.C.Adv_UGS {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G}.
+declare module Com <: A.CommitEval {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G,-As}.
+declare module Setup <: A.CommitSetup {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.HRO.RO,-B.L.HRO.FRO,-B.L.HFE.FunRO,-B.C.UCore,-B.C.ALG,-B.C.HG,-B.C.HGL,-B.C.GLP,-B.C.LC.CO,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G,-As,-Com}.
+local module FS = FrozenMS(S).
+local module FH = FrozenHash(G).
+local module FD = FrozenTests(D).
+local module FC = FrozenCom(Com).
+local module FP = FrozenSetup(Setup).
+local module FA = FrozenAdversary(As).
+local module AL = B.C.ALI(FS,FH).
+declare axiom member g p x : phoare [D(Table).contains :
+ Table.g=g /\ arg=(p,x) ==> res=member_at g p x]=1%r.
+declare axiom projection g p t : phoare [D(Table).project :
+ Table.g=g /\ arg=(p,t) ==> res=project_at g p t]=1%r.
+declare axiom com_eval g p ks ws : phoare [Com(Table).eval :
+ Table.g=g /\ arg=(p,ks,ws) ==> res=A.evaluate g p ks ws]=1%r.
+declare axiom com_setup g : equiv [Setup(Table).run ~ A.SetupDraw.run :
+ Table.g{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom honest_setup g : hoare [S(Table).setup : Table.g=g ==> parameter_ok g res].
+declare axiom honest_gen g p : hoare [S(Table).gen : Table.g=g /\ arg=p /\ parameter_ok g p ==> key_ok g p res.`1 res.`2].
+declare axiom honest_sign g p k v x (st:glob S) : phoare [S(Table).sig :
+ Table.g=g /\ arg=(p,k,x) /\ key_ok g p k v /\ member_at g p x /\ (glob S)=st ==>
+ project_at g p res=honest_at g p k x /\ (glob S)=st]=1%r.
+declare axiom verify g p v x t (st:glob S) : phoare [S(Table).ver :
+ Table.g=g /\ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify_at g p v x t /\ (glob S)=st]=1%r.
+
+local lemma fixed_member g p x : phoare [FD(B.C.OmO).contains :
+ arg=(p,x) /\ B.C.omega B.L.FO.h=g ==> res=member_at point p x]=1%r.
+proof.
+conseq (Contains.exact_spec (ContainsPort(D)) (fun a _ => a=(p,x)) (fun r _ => r=member_at point p x) _) => //.
+exact (member point p x).
+qed.
+local lemma fixed_projection g p t : phoare [FD(B.C.OmO).project :
+ arg=(p,t) /\ B.C.omega B.L.FO.h=g ==> res=project_at point p t]=1%r.
+proof.
+conseq (Project.exact_spec (ProjectPort(D)) (fun a _ => a=(p,t)) (fun r _ => r=project_at point p t) _) => //.
+exact (projection point p t).
+qed.
+local lemma fixed_eval g p ks ws : phoare [FC(B.C.OmO).eval :
+ arg=(p,ks,ws) /\ B.C.omega B.L.FO.h=g ==> res=A.evaluate point p ks ws]=1%r.
+proof.
+conseq (Evaluate.exact_spec (EvaluatePort(Com)) (fun a _ => a=(p,ks,ws)) (fun r _ => r=A.evaluate point p ks ws) _) => //.
+exact (com_eval point p ks ws).
+qed.
+local lemma fixed_setup g : equiv [FP(B.C.OmO).run ~ B.SetupDraw.run :
+ B.C.omega B.L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+proof.
+transitivity Setup(Table).run
+ (={arg,glob Setup} /\ Table.g{2}=point ==> ={res,glob Setup})
+ (Table.g{1}=point ==> ={res}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact (Select.same (SelectPort(Setup))).
+transitivity A.SetupDraw.run
+ (Table.g{1}=point /\ arg{2}=point ==> ={res}) (arg{1}=point ==> ={res}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact (com_setup point).
+by proc; rnd; auto => />.
+qed.
+local lemma fixed_pp : hoare [FS(B.L.FO).setup : true ==> parameter_ok point res].
+proof.
+conseq (MSetup.support_spec (MSetupPort(S)) (fun _ _ => true) (fun r _ => parameter_ok point r) _) => //.
+conseq (honest_setup point) => //.
+qed.
+local lemma fixed_gen p : hoare [FS(B.L.FO).gen : arg=p /\ parameter_ok point p ==> key_ok point p res.`1 res.`2].
+proof.
+conseq (MGen.support_spec (MGenPort(S)) (fun a _ => a=p /\ parameter_ok point p) (fun (r:A.L.sk*A.L.vk) _ => key_ok point p r.`1 r.`2) _) => //.
+conseq (honest_gen point p) => />.
+qed.
+local lemma fixed_sign p k v x (st:glob S) : phoare [FS(B.L.FO).sig :
+ arg=(p,k,x) /\ key_ok point p k v /\ member_at point p x /\ (glob S)=st ==>
+ project_at point p res=honest_at point p k x /\ (glob S)=st]=1%r.
+proof.
+conseq (MSign.exact_spec (MSignPort(S)) (fun a s => a=(p,k,x) /\ key_ok point p k v /\ member_at point p x /\ s=st)
+ (fun r s => project_at point p r=honest_at point p k x /\ s=st) _) => //.
+conseq (honest_sign point p k v x st) => />.
+qed.
+local lemma fixed_ver p v x t (st:glob S) : phoare [FS(B.L.FO).ver :
+ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify_at point p v x t /\ (glob S)=st]=1%r.
+proof.
+conseq (MVer.exact_spec (MVerPort(S)) (fun a s => a=(p,v,x,t) /\ s=st)
+ (fun r s => r=verify_at point p v x t /\ s=st) _) => //.
+conseq (verify point p v x t st) => />.
+qed.
+
+declare axiom hpar_hq k x : A.L.hpar (A.L.hq k x)=Some (k,x).
+declare axiom honesty g p k v x : key_ok g p k v => member_at g p x => honest_at g p k x=A.C.val g p v x.
+declare axiom contexts g p tp : member_at g p (A.encode tp).
+declare axiom phi_exp : A.L.phi_exp.
+declare axiom qlot_ge0 : 0<=A.L.qlot.
+declare axiom positions_ge0 : 0<=A.C.nN.
+declare axiom ms_st (O <: A.C.FOracle {-S}) (s:glob S) :
+ hoare [S(O).setup : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).gen : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).check : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).sig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).ver : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).akey : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).asig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).aver : (glob S)=s ==> (glob S)=s].
+declare axiom gen_st (O <: A.C.FOracle {-G}) (s:glob G) :
+ hoare [G(O).gen : (glob G)=s ==> (glob G)=s].
+declare axiom snapshot (s:glob As) : phoare [As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState :
+ (glob As)=s ==> (glob As)=s]=1%r.
+declare axiom ms_setup_ll : islossless S(Table).setup.
+local lemma point_ms_setup_ll : islossless S(Fixed).setup.
+proof. conseq (MSetup.exact_spec (MSetupPort(S)) (fun _ _ => true) (fun _ _ => true) _) => //; conseq ms_setup_ll => //. qed.
+declare axiom ms_gen_ll : islossless S(Table).gen.
+local lemma point_ms_gen_ll : islossless S(Fixed).gen.
+proof. conseq (MGen.exact_spec (MGenPort(S)) (fun _ _ => true) (fun _ _ => true) _) => //; conseq ms_gen_ll => //. qed.
+declare axiom ms_sign_ll : islossless S(Table).sig.
+local lemma point_ms_sign_ll : islossless S(Fixed).sig.
+proof. conseq (MSign.exact_spec (MSignPort(S)) (fun _ _ => true) (fun _ _ => true) _) => //; conseq ms_sign_ll => //. qed.
+declare axiom ms_verify_ll : islossless S(Table).ver.
+local lemma point_ms_verify_ll : islossless S(Fixed).ver.
+proof. conseq (MVer.exact_spec (MVerPort(S)) (fun _ _ => true) (fun _ _ => true) _) => //; conseq ms_verify_ll => //. qed.
+declare axiom hash_gen_ll : islossless G(Table).gen.
+local lemma point_hash_gen_ll : islossless G(Fixed).gen.
+proof. conseq (Key.exact_spec (KeyPort(G)) (fun _ _ => true) (fun _ _ => true) _) => //; conseq hash_gen_ll => //. qed.
+local lemma eval_ro k x (st:glob G) : phoare [FH(B.L.FO).eval : arg=(k,x) /\ (glob G)=st ==>
+ res=B.L.hval B.L.FO.h (A.L.hq k x) /\ (glob G)=st]=1%r.
+proof. proc; inline *; auto => />; rewrite /B.L.hval. by move=> &hr; rewrite ofHR_eq. qed.
+local lemma point_snapshot (st:glob As) : phoare [FA(B.C.OmO,AL(B.C.OmO)).getState :
+ (glob As)=st ==> (glob As)=st]=1%r.
+proof.
+have step : equiv [FA(B.C.OmO,AL(B.C.OmO)).getState ~ As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState :
+ ={glob As} ==> ={res,glob As}] by proc true.
+conseq step (snapshot st) => //; by move=> &1 ->; exists st.
+qed.
+declare axiom positions_bound : hoare [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at : arg=point ==> A.L.UGO.nn<=A.C.nN].
+local lemma point_positions : hoare [B.C.LotUnGrind(FS,FH,B.L.FO,B.C.Drive(FS,FA)).main : true ==> B.L.UGO.nn<=A.C.nN].
+proof.
+have hb : hoare [B.NativeSource(FD,FS,FH,B.C.Drive(FS,FA)).at : arg=point ==> B.L.UGO.nn<=A.C.nN].
++ have eqv : equiv [B.NativeSource(FD,FS,FH,B.C.Drive(FS,FA)).at ~ A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at :
+   ={arg,glob D,glob S,glob G,glob As} /\ arg{1}=point ==> B.L.UGO.nn{1}=A.L.UGO.nn{2}].
+  - symmetry; conseq (source_at D S G As) => /> /#.
+  conseq eqv positions_bound => //; by move=> &1 /> *; smt().
+have hc : hoare [B.Source(FS,FH,B.C.Drive(FS,FA)).at : arg=point ==> B.L.UGO.nn<=A.C.nN].
++ have eqv : equiv [B.Source(FS,FH,B.C.Drive(FS,FA)).at ~ B.NativeSource(FD,FS,FH,B.C.Drive(FS,FA)).at :
+    ={arg,glob FS,glob FH,glob FA,glob B.C.Drive,glob FD} /\ arg{1}=point ==> B.L.UGO.nn{1}=B.L.UGO.nn{2}].
+  - symmetry; conseq (B.source_at_point FD FS FH FA point (fixed_member point) (fixed_projection point)) => /> /#.
+  conseq eqv hb => //; by move=> &1 /> *; smt().
+have eqv : equiv [B.C.LotUnGrind(FS,FH,B.L.FO,B.C.Drive(FS,FA)).main ~ B.Source(FS,FH,B.C.Drive(FS,FA)).at :
+ ={glob FS,glob FH,glob FA,glob B.C.Drive,glob B.L.UGO} /\ arg{2}=point ==> B.L.UGO.nn{1}=B.L.UGO.nn{2}].
++ symmetry; conseq (finished FS FH FA) => /> /#.
+conseq eqv hc => //; by move=> &1 /> *; smt().
+qed.
+declare axiom queries_bound : hoare [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at : arg=point ==> card (A.C.Drive.qs `|` A.C.HLog.q)<=A.L.qlot].
+local lemma point_queries : hoare [B.C.LotUnGrind(FS,B.C.HLog(FH),B.L.FO,B.C.Drive(FS,FA)).main : true ==> card (B.C.Drive.qs `|` B.C.HLog.q)<=A.L.qlot].
+proof.
+have hb : hoare [B.NativeSource(FD,FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at : arg=point ==> card (B.C.Drive.qs `|` B.C.HLog.q)<=A.L.qlot].
++ have eqv : equiv [B.NativeSource(FD,FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at ~ A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at :
+   ={arg,glob D,glob S,glob G,glob As} /\ arg{1}=point ==> card (B.C.Drive.qs{1} `|` B.C.HLog.q{1})=card (A.C.Drive.qs{2} `|` A.C.HLog.q{2})].
+  - symmetry; conseq (logged_at D S G As) => /> /#.
+  conseq eqv queries_bound => //; by move=> &1 /> *; smt().
+have hc : hoare [B.Source(FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at : arg=point ==> card (B.C.Drive.qs `|` B.C.HLog.q)<=A.L.qlot].
++ have eqv : equiv [B.Source(FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at ~ B.NativeSource(FD,FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at :
+    ={arg,glob FS,glob B.C.HLog(FH),glob FA,glob B.C.Drive,glob FD} /\ arg{1}=point ==> card (B.C.Drive.qs{1} `|` B.C.HLog.q{1})=card (B.C.Drive.qs{2} `|` B.C.HLog.q{2})].
+  - symmetry; conseq (B.source_at_point FD FS (B.C.HLog(FH)) FA point (fixed_member point) (fixed_projection point)) => /> /#.
+  conseq eqv hb => //; by move=> &1 /> *; smt().
+have eqv : equiv [B.C.LotUnGrind(FS,B.C.HLog(FH),B.L.FO,B.C.Drive(FS,FA)).main ~ B.Source(FS,B.C.HLog(FH),B.C.Drive(FS,FA)).at :
+ ={glob FS,glob B.C.HLog(FH),glob FA,glob B.C.Drive,glob B.L.UGO} /\ arg{2}=point ==> card (B.C.Drive.qs{1} `|` B.C.HLog.q{1})=card (B.C.Drive.qs{2} `|` B.C.HLog.q{2})].
++ symmetry; conseq (finished FS (B.C.HLog(FH)) FA) => /> /#.
+conseq eqv hc => //; by move=> &1 /> *; smt().
+qed.
+local lemma source_score &m : Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(point) @ &m : res] = Pr[B.Source(FS,FH,B.C.Drive(FS,FA)).at(point) @ &m : res].
+proof.
+have -> : Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(point) @ &m : res]=Pr[B.NativeSource(FD,FS,FH,B.C.Drive(FS,FA)).at(point) @ &m : res] by byequiv (source_at D S G As) => //.
+by byequiv (B.source_at_point FD FS FH FA point (fixed_member point) (fixed_projection point)) => //.
+qed.
+local lemma fixing_score (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m : Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(point,e) @ &m : res] = Pr[B.FixTrial(B.C.ALI(FS,FH),FA,FC).at(point,e) @ &m : res].
+proof.
+have -> : Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(point,e) @ &m : res]=Pr[B.LiveFixTrial(FD,B.C.ALI(FS,FH),FA,FC).at(point,e) @ &m : res] by byequiv (fixing_at D S G As Com) => //.
+by byequiv (B.fixing_at_point FD (B.C.ALI(FS,FH)) FA FC point (fixed_member point) (fixed_projection point)) => //.
+qed.
+local lemma binding_score &m : Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at(point) @ &m : res] = Pr[B.Binding(B.SharedReplay(B.C.ALI(FS,FH),B.SharedFix(FA,FC),FC)).at(point) @ &m : res].
+proof.
+have -> : Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at(point) @ &m : res]=Pr[B.Binding(B.SharedReplay(B.C.ALI(FS,FH),B.LiveFix(FD,FA,FC),FC)).at(point) @ &m : res] by byequiv (binding_at D S G As Com) => //.
+by byequiv (B.binding_at_point FD (B.C.ALI(FS,FH)) FA FC point (fixed_member point) (fixed_projection point)) => //.
+qed.
+local lemma canonicity_score &m : Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res] = Pr[B.ConditionalCanon(FS,B.OnMS(B.CanonicalReduction(B.C.ALI(FS,FH),FA,FP,FC))).at(point) @ &m : res].
+proof.
+have -> : Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]=Pr[B.NativeCanon(FD,FS,B.LiveCanonicalReduction(FD,B.C.ALI(FS,FH),FA,FP,FC)).at(point) @ &m : res] by byequiv (canonicity_at D S G As Com Setup) => //.
+by byequiv (B.canonical_at_point FD FS FH FA FC FP point (fixed_member point) (fixed_projection point)) => //.
+qed.
+local lemma prediction_score &m : Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res] = Pr[B.ConditionalPrediction(FS,B.OnPredictionMS(B.PredictionReduction(B.C.ALI(FS,FH),FA,FP,FC))).at(point) @ &m : res].
+proof.
+have -> : Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]=Pr[B.NativePrediction(FD,FS,B.LivePredictionReduction(FD,B.C.ALI(FS,FH),FA,FP,FC)).at(point) @ &m : res] by byequiv (prediction_at D S G As Com Setup) => //.
+by byequiv (B.prediction_at_point FD FS FH FA FC FP point (fixed_member point) (fixed_projection point)) => //.
+qed.
+lemma uniform_fixing_at (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m :
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(point) @ &m : res] <=
+ Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(point,e) @ &m : res]
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(point) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (source_score &m) (fixing_score e &m) (canonicity_score &m) (prediction_score &m).
+apply (B.lottery_fixing_at FS FH FA FC FP fixed_setup fixed_eval hpar_hq eval_ro
+ _ _ _ _ _ _ _ _ _ _ _ fixed_ver fixed_pp fixed_gen fixed_sign _ _
+ point_ms_sign_ll point_ms_setup_ll point_ms_gen_ll point_ms_verify_ll point_hash_gen_ll
+ qlot_ge0 positions_ge0 point_queries point_positions phi_exp point_snapshot e &m);
+1..9: (by proc true => //; proc; auto).
++ by move=> O st; exact (ms_st Fixed st).
++ by move=> O st; exact (gen_st Fixed st).
++ by move=> h p k v x; exact (honesty point p k v x).
+by move=> p tp; exact (contexts point p tp).
+qed.
+end section Primitives.
+end Pointwise.
