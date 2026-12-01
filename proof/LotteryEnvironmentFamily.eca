@@ -1,0 +1,132 @@
+(* Keep every source algorithm, reduction algorithm, and adversary snapshot
+   type fixed while instantiating the lottery theorem at a fresh environment. *)
+require import AllCore Distr List FMap FSet.
+require LotterySampledGames LotterySharedBounds.
+clone LotterySampledGames as A.
+abstract theory FiberAt.
+op point : A.environment.
+clone LotterySharedBounds as B with
+ type aux_query <- A.aux_query, type aux_answer <- A.aux_answer, type L.hin <- A.L.hin, type L.rin <- A.L.rin,
+ type L.rout <- A.L.rout, type L.ms_pp <- A.L.ms_pp, type L.sk <- A.L.sk, type L.vk <- A.L.vk,
+ type L.ms_msg <- A.L.ms_msg, type L.sig <- A.L.sig, type L.ms_apk <- A.L.ms_apk,
+ type L.ms_asig <- A.L.ms_asig, type L.sproj <- A.L.sproj, type L.hk <- A.L.hk, type L.lin <- A.L.lin,
+ type L.vc_pp <- A.L.vc_pp, type L.com <- A.L.com, type L.aux <- A.L.aux, type L.opening <- A.L.opening,
+ type L.ps_pp <- A.L.ps_pp, type L.prf <- A.L.prf, type L.td <- A.L.td, type L.utag <- A.L.utag,
+ type L.body <- A.L.body, type digest <- A.digest, type coins <- A.coins, type C.ustate <- A.C.ustate,
+ type C.fq <- A.C.fq, type C.fr <- A.C.fr, type C.fstep <- A.C.fstep, type C.uq <- A.C.uq,
+ type C.ur <- A.C.ur, type C.ustep <- A.C.ustep,
+ op fixed <- point, op L.M <- A.L.M, op L.HinFin.enum <- A.L.HinFin.enum, op L.ps_dom <- A.L.ps_dom,
+ op L.n <- A.L.n, op L.t <- A.L.t, op L.nmax <- A.L.nmax, op L.wmax <- A.L.wmax, op L.phi <- A.L.phi,
+ op L.alpha <- A.L.alpha, op L.beta_ <- A.L.beta_, op L.MS.msp <- A.L.MS.msp, op L.MS.proj <- A.L.MS.proj,
+ op L.VC.dsetup <- A.L.VC.dsetup, op L.VC.commit <- A.L.VC.commit, op L.VC.vopen <- A.L.VC.vopen,
+ op L.VC.verify <- A.L.VC.verify, op L.enc_top <- A.L.enc_top, op L.enc_full <- A.L.enc_full,
+ op L.enc_lot <- A.L.enc_lot, op L.app_msp <- A.L.app_msp, op L.f <- A.L.f, op L.enc_lex <- A.L.enc_lex,
+ op L.ver_f <- A.L.ver_f, op L.akey_f <- A.L.akey_f, op L.asig_f <- A.L.asig_f, op L.aver_f <- A.L.aver_f,
+ op L.eval_f <- A.L.eval_f, op L.projf <- A.L.projf, op L.qgen <- A.L.qgen, op L.dgen <- A.L.dgen,
+ op L.pp_ok <- A.L.pp_ok, op L.kp_valid <- A.L.kp_valid, op L.hq <- A.L.hq, op L.hpar <- A.L.hpar,
+ op L.dec <- A.L.dec, op L.encp <- A.L.encp, op L.qlot <- A.L.qlot, op L.val <- A.L.val, op L.nN <- A.L.nN,
+ op setup_coins <- A.setup_coins, op setup <- A.setup, op evaluate <- A.evaluate, op encode <- A.encode,
+ op admissible <- A.admissible, op C.val <- A.C.val, op C.nN <- A.C.nN
+ proof L.M_ge1 by exact A.L.M_ge1,
+ L.HinFin.enum_spec by exact A.L.HinFin.enum_spec,
+ L.ge1_t by exact A.L.ge1_t,
+ L.t_le_n by exact A.L.t_le_n,
+ L.ge1_nmax by exact A.L.ge1_nmax,
+ L.ge1_wmax by exact A.L.ge1_wmax,
+ L.phi_range by exact A.L.phi_range,
+ L.alpha_bounds by exact A.L.alpha_bounds,
+ L.beta_bounds by exact A.L.beta_bounds,
+ L.VC.dsetup_ll by exact A.L.VC.dsetup_ll,
+ L.VC.commit_size by exact A.L.VC.commit_size,
+ L.VC.verify_pos by exact A.L.VC.verify_pos,
+ L.enc_top_inj by exact A.L.enc_top_inj,
+ L.enc_full_inj by exact A.L.enc_full_inj,
+ L.enc_top_full by exact A.L.enc_top_full,
+ L.enc_lot_idx by exact A.L.enc_lot_idx,
+ L.enc_lot_distinct by exact A.L.enc_lot_distinct,
+ L.app_msp_ms by exact A.L.app_msp_ms,
+ L.enc_lex_total by exact A.L.enc_lex_total,
+ L.enc_lex_anti by exact A.L.enc_lex_anti,
+ L.enc_lex_trans by exact A.L.enc_lex_trans,
+ L.ge1_qgen by exact A.L.ge1_qgen,
+ L.enc_lot_inj by exact A.L.enc_lot_inj,
+ setup_coins_ll by exact A.setup_coins_ll,
+ encode_injective by exact A.encode_injective,
+ defined_context by exact A.defined_context.
+
+lemma combine_eq f g : B.L.combine f g = A.L.combine f g.
+proof. apply fun_ext => q; by case: q. qed.
+lemma ofOR_eq y : B.L.ofOR y = A.L.ofOR y.
+proof. by case: y. qed.
+lemma ofHR_eq y : B.L.ofHR y = A.L.ofHR y.
+proof. by case: y. qed.
+lemma omega_eq h : B.C.omega h = A.C.omega h.
+proof. apply fun_ext => b; exact (ofOR_eq (h (A.L.OQ b))). qed.
+lemma is_uask_eq s : B.C.is_uask s = A.C.is_uask s.
+proof. by case: s. qed.
+lemma uask_of_eq s : B.C.uask_of s = A.C.uask_of s.
+proof. by case: s. qed.
+lemma is_setw_eq s : B.C.is_setw s = A.C.is_setw s.
+proof. by case: s. qed.
+lemma setw_of_eq s : B.C.setw_of s = A.C.setw_of s.
+proof. by case: s. qed.
+lemma is_forge_eq s : B.C.is_forge s = A.C.is_forge s.
+proof. by case: s. qed.
+lemma forge_of_eq s : B.C.forge_of s = A.C.forge_of s.
+proof. by case: s. qed.
+lemma install_at : equiv [A.Install.init ~ B.Install.init : ={arg} ==>
+ A.L.FO.h{1}=B.L.FO.h{2}].
+proof. proc; wp; rnd; auto => /> &2 _ fL _ _; by rewrite combine_eq. qed.
+
+section Source.
+declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive}.
+declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-S,-H}.
+local module AO = A.C.OmR(A.L.FO).
+local module BO = B.C.OmR(B.L.FO).
+local module KA = As(AO,S(A.L.FO)).
+local module KB = As(BO,S(B.L.FO)).
+local lemma aux_read : equiv [AO.get ~ BO.get : ={arg} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res}].
+proof. proc; inline *; auto => /> &2; by rewrite ofOR_eq. qed.
+local lemma adversary_init : equiv [KA.init ~ KB.init :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by proc; auto).
+qed.
+local lemma adversary_next : equiv [KA.next ~ KB.next :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by proc; auto).
+qed.
+lemma source_execution : equiv [A.SourceBody(S,H,A.C.Drive(S,As)).main ~ B.SourceBody(S,H,B.C.Drive(S,As)).main :
+ ={glob S,glob H,glob As} /\ A.L.FO.h{1}=B.L.FO.h{2} ==>
+ ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
+proof.
+proc; inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+sim
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).setup ~ S(B.L.FO).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).gen ~ S(B.L.FO).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).sig ~ S(B.L.FO).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).ver ~ S(B.L.FO).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(A.L.FO).gen ~ H(B.L.FO).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(A.L.FO).eval ~ H(B.L.FO).eval : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (conseq adversary_init => /> /#) || (conseq adversary_next => /> /#) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by proc; auto).
+qed.
+lemma source_at_point : equiv [A.Source(S,H,A.C.Drive(S,As)).at ~ B.Source(S,H,B.C.Drive(S,As)).at :
+ ={arg,glob S,glob H,glob As} ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
+proof. proc; call source_execution; call install_at; by auto. qed.
+end section Source.
+end FiberAt.
