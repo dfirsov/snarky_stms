@@ -1,0 +1,185 @@
+(* Projection prediction forwards generation, corruption and reveal queries
+   for the guessed key to the actual multisignature challenger. *)
+require import AllCore List FSet FMap Distr DInterval.
+require LotterySharedCanonicity.
+clone include LotterySharedCanonicity.
+
+section PredictionExecution.
+declare module S <: L.MS.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP}.
+declare module H <: L.LH.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S}.
+declare module As <: C.Adv_UGS {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S,-H}.
+declare module Com <: CommitEval {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S,-H,-As}.
+local module Algorithms = C.ALI(S,H).
+local module MO = L.MS.MSO(S,L.FO).
+local module AL = Algorithms(C.OmO).
+local module UO = C.UOP(AL,MO).
+local module HO = C.HPP.
+local module Left = SharedCore(As,Com,C.OmO,AL,HO,UO).
+local module Right = C.UCore(As,C.OmO,AL,HO,UO).
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+
+local lemma first_input : equiv [Left.fq ~ Right.fq :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob AL,glob C.UOL,glob L.FO}].
+proof.
+proc.
+seq 5 5 : (#pre /\ ={u,vks,sl,r}).
++ by auto => />.
+exlim Left.pvc{1},vks{1},Left.ws{1} => p ks ws0.
+seq 1 1 : (#pre /\ ={c}).
++ wp; call{1} (evaluate_public fixed p ks ws0); by auto => /> /#.
+by sim.
+qed.
+
+local lemma finalize : equiv [Left.fin ~ Right.fin :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO}].
+proof.
+proc; seq 4 4 : (#pre /\ ={u,vks,sl,b}); first by auto => />.
+exlim Left.pvc{1},vks{1},Left.ws{1} => p ks ws0.
+seq 1 1 : (#pre /\ ={c}).
++ wp; call{1} (evaluate_public fixed p ks ws0); by auto => /> /#.
+by sim.
+qed.
+local lemma peek : equiv [Left.peek ~ Right.peek :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.fin ~ Right.fin : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO})
+ (Left.fq ~ Right.fq : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq first_input => /> /#.
+conseq finalize => /> /#.
+qed.
+
+local lemma advance : equiv [Left.complete ~ Right.complete :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob AL,glob C.HPP,glob C.UOP,glob MO,glob C.UOL,glob L.FO}].
+proof.
+proc; if; first by auto => />.
++ by sim / (C.omega L.FO.h{1}=fixed).
+if; [by auto => /> | | by auto => />].
+wp; call finalize; by auto => /> /#.
+qed.
+
+lemma prediction_next : equiv [SharedCore(As,Com,C.OmO,C.ALI(S,H,C.OmO),C.HPP,C.UOP(C.ALI(S,H,C.OmO),L.MS.MSO(S,L.FO))).next ~ C.UCore(As,C.OmO,C.ALI(S,H,C.OmO),C.HPP,C.UOP(C.ALI(S,H,C.OmO),L.MS.MSO(S,L.FO))).next :
+ ={arg} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob S,glob H,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob S,glob H,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.complete ~ Right.complete : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO})
+ (Left.peek ~ Right.peek : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq advance => /> /#.
+conseq peek => /> /#.
+qed.
+
+lemma prediction_init2 : equiv [SharedCore(As,Com,C.OmO,C.ALI(S,H,C.OmO),C.HPP,C.UOP(C.ALI(S,H,C.OmO),L.MS.MSO(S,L.FO))).init2 ~ C.UCore(As,C.OmO,C.ALI(S,H,C.OmO),C.HPP,C.UOP(C.ALI(S,H,C.OmO),L.MS.MSO(S,L.FO))).init2 :
+ ={arg,glob As,glob S,glob H,glob C.HPP,glob L.MS.MSO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob S,glob H,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.peek ~ Right.peek : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob C.HPP,glob C.UOP,glob L.MS.MSO,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq peek => /> /#.
+qed.
+end section PredictionExecution.
+module PredictionReduction (Algorithms:C.FAlg) (As:C.Adv_UGS) (Setup:CommitSetup) (Com:CommitEval) (O:C.FOracle) (MO:L.MS.GOracles) = {
+ module AL = Algorithms(O)
+ module Core = SharedCore(As,Com,O,AL,C.HPP,C.UOP(AL,MO))
+ proc run(pp:L.ms_pp) : int * L.ms_msg * L.sproj = {
+   var pv,s;
+   C.UOP.g <$ [1 .. C.nN];
+   C.HPP.l0 <$ [1 .. L.qlot];
+   C.HPP.cnt <- 0;
+   C.UOP.stop <- false;
+   C.UOP.px <- None;
+   C.UOP.out <- witness;
+   pv <@ Setup(O).run();
+   s <@ Core.init2(pv,pp);
+   while (C.is_ask s /\ !C.UOP.stop) { s <@ Core.next(C.RDeclare); }
+   return (L.h0,C.UOP.out.`1,C.UOP.out.`2);
+ }
+}.
+module type PredictionAux (O:C.FOracle) (MO:L.MS.GOracles) = {
+ proc run(pp:L.ms_pp) : int * L.ms_msg * L.sproj
+}.
+module OnPredictionMS (A:PredictionAux) (R:L.MS.Oracle) (M:L.MS.GOracles) = A(C.OmR(R),M).
+module PredictionBody (S:L.MS.Scheme) (A:L.MS.Adv_HMP) = L.MS.ProjPred(S,L.FO,A) with { proc main [ 2 - ] }.
+module ConditionalPrediction (S:L.MS.Scheme) (A:L.MS.Adv_HMP) = {
+ proc at(g:environment) : bool = {
+   var b; Install.init(g); b <@ PredictionBody(S,A).main(); return b;
+ }
+ proc main(law:environment distr) : bool = {
+   var g,b; g <$ law; b <@ at(g); return b;
+ }
+}.
+(* Pass the ordinary oracle explicitly to both the challenger handles and
+   the reduction. They may invoke the very same stateful signature scheme. *)
+module WithHandles (A:PredictionAux) (S:L.MS.Scheme) (O:C.FOracle) (R:L.MS.Oracle) = A(O,L.MS.MSO(S,R)).
+module type WithPorts (O:C.FOracle) (R:L.MS.Oracle) = {
+ proc run(pp:L.ms_pp) : int * L.ms_msg * L.sproj
+}.
+section RoutingPrediction.
+declare module K <: WithPorts {-L.FO}.
+lemma prediction_aux_router : equiv [K(C.OmR(L.FO),L.FO).run ~ K(C.OmO,L.FO).run :
+ ={arg,glob K,glob L.FO} ==> ={res,glob K,glob L.FO}].
+proof. proc (={glob L.FO}) => //; by proc; inline *; auto. qed.
+end section RoutingPrediction.
+section Transfer.
+declare module S <: L.MS.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP}.
+declare module H <: L.LH.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S}.
+declare module As <: C.Adv_UGS {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S,-H}.
+declare module Com <: CommitEval {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S,-H,-As}.
+declare module Setup <: CommitSetup {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.UOP,-C.HPP,-S,-H,-As,-Com}.
+local module Algorithms = C.ALI(S,H).
+local module B = PredictionReduction(Algorithms,As,Setup,Com).
+local module MO = L.MS.MSO(S,L.FO).
+local module Classic = C.BPP(S,H,As,L.FO,MO).
+declare axiom setup_public g : equiv [Setup(C.OmO).run ~ SetupDraw.run :
+ C.omega L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+
+local lemma reduction : equiv [B(C.OmO,MO).run ~ Classic.run :
+ ={arg,glob As,glob S,glob H,glob L.MS.MSO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.MS.MSO,glob L.FO}].
+proof.
+proc; inline{2} C.BPF(S,H,As,L.FO,MO).run.
+seq 7 8 : (={pv,glob As,glob S,glob H,glob L.MS.MSO,glob L.FO,glob C.HPP} /\ pp{1}=pp0{2} /\ C.omega L.FO.h{1}=fixed).
++ proc change {2} 8 : { pv <@ SetupDraw.run(fixed); }; first by inline SetupDraw.run; auto.
+  call (setup_public fixed); wp; rnd; rnd; by auto.
+seq 1 1 : (={s,glob As,glob S,glob H,glob L.MS.MSO,glob L.FO,glob C.UOL,glob C.UOP,glob C.HPP} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed).
++ call (prediction_init2 S H As Com evaluate_public); by auto => />.
+wp; while (#pre); last by auto => />.
+call (prediction_next S H As Com evaluate_public); by auto => />.
+qed.
+local lemma routed : equiv [OnPredictionMS(B,L.FO,MO).run ~ Classic.run :
+ ={arg,glob As,glob S,glob H,glob L.MS.MSO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.MS.MSO,glob L.FO}].
+proof.
+transitivity B(C.OmO,MO).run
+ (={arg,glob WithHandles(B,S),glob L.FO} ==> ={res,glob WithHandles(B,S),glob L.FO})
+ (={arg,glob As,glob S,glob H,glob L.MS.MSO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.MS.MSO,glob L.FO}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact (prediction_aux_router (WithHandles(B,S))).
+exact reduction.
+qed.
+local lemma target : equiv [PredictionBody(S,OnPredictionMS(B)).main ~ PredictionBody(S,C.BPP(S,H,As)).main :
+ ={glob As,glob S,glob H,glob L.FO,glob L.MS.MSO} /\ C.omega L.FO.h{1}=fixed ==> ={res}].
+proof.
+proc; seq 2 2 : (={b,glob As,glob S,glob H,glob L.FO,glob L.MS.MSO} /\ C.omega L.FO.h{1}=fixed).
+inline L.MS.MSO(S,L.FO).init; wp; call (_: ={glob S,glob L.FO} ==> ={res,glob S,glob L.FO}); first by sim.
+by auto => />.
+seq 1 1 : (={i,m,sf,b,glob S,glob L.FO,glob L.MS.MSO}); first by call routed; auto => />.
+by sim.
+qed.
+local module PackedPrediction = {
+ proc main() : bool = {
+   var b; L.FO.init(); b <@ PredictionBody(S,C.BPP(S,H,As)).main(); return b;
+ }
+}.
+lemma prediction_at &m : Pr[ConditionalPrediction(S,OnPredictionMS(PredictionReduction(C.ALI(S,H),As,Setup,Com))).at(fixed) @ &m : res] =
+ Pr[L.MS.ProjPred(S,L.FO,C.BPP(S,H,As)).main() @ &m : res].
+proof.
+have -> : Pr[ConditionalPrediction(S,OnPredictionMS(B)).at(fixed) @ &m : res]=Pr[PackedPrediction.main() @ &m : res].
++ byequiv (: ={glob S,glob H,glob As,glob L.MS.MSO} /\ arg{1}=fixed ==> ={res}) => //.
+  proc; call target; call fixed_install; by auto.
+byequiv (: ={glob S,glob H,glob As,glob L.MS.MSO} ==> ={res}) => //; proc.
+inline{1} PredictionBody(S,C.BPP(S,H,As)).main; swap{2} 1 1; by sim.
+qed.
+end section Transfer.
