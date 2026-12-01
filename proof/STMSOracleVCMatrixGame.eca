@@ -1,0 +1,139 @@
+(* A single random matrix on the correctness side and the live challenge
+   plus the other rows on the reduction side have the same coverage score. *)
+require import AllCore List FSet FMap Distr DList DInterval DProd.
+require STMSOracleVCNativeRows.
+clone include STMSOracleVCNativeRows.
+clone DProd.ProdSampling as PairDraw with type t1 <- int list, type t2 <- int list list.
+
+op uniform_row = dlist [0..M-1] n.
+op paired_coins (ids:int list) = uniform_row `*` dlist uniform_row (size ids-1).
+module MatrixGame = {
+ proc whole(k:int,order:int list,ids:int list,actual:int->int list) : int list list = {
+   var coins;
+   coins <$ dlist uniform_row (size ids);
+   return merge_rows k order actual ids coins;
+ }
+ proc joined(k:int,order:int list,ids:int list,actual:int->int list,ri:int) : int list list = {
+   var pair;
+   pair <@ PairDraw.S.sample(uniform_row,dlist uniform_row (size ids-1));
+   return merge_rows k order actual ids (insert pair.`1 pair.`2 (index ri ids));
+ }
+ proc splitpair(k:int,order:int list,ids:int list,actual:int->int list,ri:int) : int list list = {
+   var pair;
+   pair <@ PairDraw.S.sample2(uniform_row,dlist uniform_row (size ids-1));
+   return merge_rows k order actual ids (insert pair.`1 pair.`2 (index ri ids));
+ }
+ proc separate(k:int,order:int list,ids:int list,actual:int->int list,ri:int) : int list list = {
+   var firstrow,other;
+   firstrow <@ PI.Sample.sample(n);
+   other <$ dlist uniform_row (size ids-1);
+   return merge_rows k order actual ids (insert firstrow other (index ri ids));
+ }
+}.
+
+lemma matrix_joint param order0 ids0 val0 ri :
+ ri \in ids0 =>
+ equiv [MatrixGame.joined ~ MatrixGame.whole :
+ arg{1}=(param,order0,ids0,val0,ri) /\ arg{2}=(param,order0,ids0,val0) ==> ={res}].
+proof.
+move=> hit; bypr (res{1}) (res{2}) => // &1 &2 out [-> ->].
+have -> : Pr[MatrixGame.joined(param,order0,ids0,val0,ri) @ &1 : res=out]=
+ mu (paired_coins ids0) (fun pair:int list*int list list =>
+ merge_rows param order0 val0 ids0 (insert pair.`1 pair.`2 (index ri ids0))=out)
+ by byphoare (: arg=(param,order0,ids0,val0,ri) ==> _) => //; proc; inline PairDraw.S.sample; wp; rnd; wp; skip => />.
+have -> : Pr[MatrixGame.whole(param,order0,ids0,val0) @ &2 : res=out]=
+ mu (dlist uniform_row (size ids0)) (fun coins=>merge_rows param order0 val0 ids0 coins=out)
+ by byphoare (: arg=(param,order0,ids0,val0) ==> _) => //; proc; rnd; skip.
+by rewrite /paired_coins /uniform_row -(challenge_matrix_law ids0 ri hit) dmapE.
+qed.
+lemma matrix_split : equiv [MatrixGame.separate ~ MatrixGame.joined : ={arg} ==> ={res}].
+proof.
+transitivity MatrixGame.splitpair (={arg} ==> ={res}) (={arg} ==> ={res}) => //.
++ by move=> &1 &2 ->; smt().
++ proc; inline PairDraw.S.sample2 PI.Sample.sample; by auto => />.
+symmetry; proc; call PairDraw.sample_sample2; by auto => />.
+qed.
+
+lemma matrix_modes b0 order0 ids0 val0 ri ord k0 :
+ ri \in ids0 => uniq ids0 => size (val0 ri)=n =>
+ (forall i, i \in ids0 => ord.[i]=Some (index i order0+1) /\ (i=ri <=> oget ord.[i]=k0)) =>
+ equiv [ReferenceMatrix.run ~ MatrixGame.whole :
+ arg{1}=(b0,ids0,ord,k0,ri,val0) /\ arg{2}=(k0-1+b2i b0,order0,ids0,val0) ==> ={res}].
+proof.
+move=> hit hu hn hr.
+transitivity MatrixGame.joined
+ (arg{1}=(b0,ids0,ord,k0,ri,val0) /\ arg{2}=(k0-1+b2i b0,order0,ids0,val0,ri) ==> ={res})
+ (arg{1}=(k0-1+b2i b0,order0,ids0,val0,ri) /\ arg{2}=(k0-1+b2i b0,order0,ids0,val0) ==> ={res}) => //.
++ by move=> &1 &2 [-> ->]; smt().
++ transitivity MatrixGame.separate
+   (arg{1}=(b0,ids0,ord,k0,ri,val0) /\ arg{2}=(k0-1+b2i b0,order0,ids0,val0,ri) ==> ={res})
+   (={arg} ==> ={res}) => //.
+  - by move=> &1 &2 [-> ->]; smt().
+  - proc; seq 1 1 : (#pre /\ challenge{1}=(if b0 then firstrow{2} else val0 ri)).
+    * case: b0 => /=.
+      + call reference_uniform; by auto => />.
+      inline{2} PI.Sample.sample; wp; rnd{2}; call{1} (reference_real (val0 ri) hn); auto => />.
+      move=> _; apply dlist_ll; apply dinter_ll; smt(ge1_M).
+    wp; rnd; skip => />.
+    move=> &2 _ other _ hother.
+    have hi : 0<=index ri ids0<size ids0 by smt(index_ge0 index_mem).
+    have hs : size other=size ids0-1 by apply (supp_dlist_size uniform_row _ _ _ hother); smt().
+    apply adjacent_rows => //; first by rewrite size_insert /#.
+    move=> j hj; have same := index_uniq 0 j ids0 hj hu.
+    case (nth 0 ids0 j=ri) => h.
+    + have -> : j=index ri ids0 by smt().
+      rewrite !nth_insert 1,2:/#; smt(nth_index).
+    have diff := replace_inserted [] (if b0 then firstrow{2} else val0 ri) firstrow{2} other (index ri ids0) j _ _; first 2 by smt().
+    smt(nth_index).
+  exact matrix_split.
+exact (matrix_joint (k0-1+b2i b0) order0 ids0 val0 ri hit).
+qed.
+
+section NativeModes.
+declare module D <: MessageSpace {-FO,-GR,-REO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-STMS.STMSO,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J,-MSc}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+lemma native_modes order0 h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
+ (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (value:int->int list) :
+ domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
+ value ri=lrow h p0 hk0 sk0 vk0 x0 =>
+ (forall i, i \in tt0 => i<>ri => kp_valid h p0 (oget skm.[i]) (oget vkm.[i]) /\
+   value i=lrow h p0 hk0 (oget skm.[i]) (oget vkm.[i]) x0) =>
+ ri \in elems tt0 =>
+ (forall i, i \in elems tt0 => ranks.[i]=Some (index i order0+1) /\ (i=ri <=> oget ranks.[i]=cutoff)) =>
+ equiv [CoverageRows(J,MSc,H,FO,OracleRE(D,J,MSc,H,FO)).run ~ MatrixGame.whole :
+ arg{1}=(p0,hk0,x0,tt0) /\ arg{2}=(cutoff-1+b2i b0,order0,elems tt0,value) /\
+ FO.h{1}=h /\ REO.pms{1}=p0 /\ REO.sk{1}=sk0 /\ REO.hk{1}=hk0 /\ REO.b{1}=b0 /\
+ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None /\ x0 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1}].
+proof.
+move=> hd hkey hv others hit ranks0.
+transitivity ReferenceMatrix.run
+ (arg{1}=(p0,hk0,x0,tt0) /\ arg{2}=(b0,elems tt0,ranks,cutoff,ri,value) /\
+ FO.h{1}=h /\ REO.pms{1}=p0 /\ REO.sk{1}=sk0 /\ REO.hk{1}=hk0 /\ REO.b{1}=b0 /\
+ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None /\ x0 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1})
+ (arg{1}=(b0,elems tt0,ranks,cutoff,ri,value) /\ arg{2}=(cutoff-1+b2i b0,order0,elems tt0,value) ==> ={res}) => //.
++ by move=> &1 &2 [-> [-> *]]; smt().
++ exact (native_rows D J MSc H membership projection honest_signature hash_value encoded
+   h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri skm vkm value hd hkey hv others).
+apply matrix_modes => //; first by apply uniq_elems.
+by rewrite hv size_lrow.
+qed.
+end section NativeModes.

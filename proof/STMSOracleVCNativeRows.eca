@@ -1,0 +1,64 @@
+(* Couple the live RandExt challenge and all public row computations to
+   the scored matrix, carrying the challenger's successful freshness checks. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCAdjacentRows.
+clone include STMSOracleVCAdjacentRows.
+
+module ReferenceMatrix = {
+ proc run(b:bool,ids:int list,ord:(int,int) fmap,k:int,target:int,actual:int->int list) : int list list = {
+   var challenge,others,coins;
+   challenge <@ Reference.row(b,actual target);
+   others <$ dlist (dlist [0..M-1] n) (size ids-1);
+   coins <- insert challenge others (index target ids);
+   return map (row_at ids coins ord k target actual) (range 0 (size ids));
+ }
+}.
+section NativeRows.
+declare module D <: MessageSpace {-FO,-GR,-REO,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-STMS.STMSO,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-STMS.STMSO,-D,-J,-MSc}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+lemma native_rows h p0 hk0 sk0 vk0 x0 tt0 b0 ranks cutoff ri
+ (skm:(int,sk) fmap) (vkm:(int,vk) fmap) (value:int->int list) :
+ domain_at h p0 x0 => kp_valid h p0 sk0 vk0 =>
+ value ri=lrow h p0 hk0 sk0 vk0 x0 =>
+ (forall i, i \in tt0 => i<>ri => kp_valid h p0 (oget skm.[i]) (oget vkm.[i]) /\
+   value i=lrow h p0 hk0 (oget skm.[i]) (oget vkm.[i]) x0) =>
+ equiv [CoverageRows(J,MSc,H,FO,OracleRE(D,J,MSc,H,FO)).run ~ ReferenceMatrix.run :
+ arg{1}=(p0,hk0,x0,tt0) /\ arg{2}=(b0,elems tt0,ranks,cutoff,ri,value) /\
+ FO.h{1}=h /\ REO.pms{1}=p0 /\ REO.sk{1}=sk0 /\ REO.hk{1}=hk0 /\ REO.b{1}=b0 /\
+ !REO.fl{1} /\ REO.jj{1}=fset0 /\ REO.mstar{1}=None /\ x0 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm ==>
+ ={res} /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1}].
+proof.
+move=> hd hkey hrow others; proc; sp.
+seq 1 1 : (={challenge,ids} /\ ids{1}=elems tt0 /\
+ (p,k,x,tt){1}=(p0,hk0,x0,tt0) /\ (b,ord,k,target,actual){2}=(b0,ranks,cutoff,ri,value) /\
+ FO.h{1}=h /\ !REO.fl{1} /\ REO.mstar{1}=Some x0 /\ x0 \notin REO.q{1} /\
+ GR.gid{1}=ranks /\ GR.kk{1}=cutoff /\ GR.ri{1}=ri /\ STMS.STMSO.sk{1}=skm).
++ call (challenge_row D J MSc H membership projection honest_signature hash_value encoded
+   h p0 hk0 sk0 vk0 x0 b0 hkey hd); by auto => /> /#.
+seq 2 2 : (#pre /\ ={coins}); first by wp; rnd; auto => /> /#.
+exlim coins{1} => cs.
+call{1} (assembled_rows J MSc H projection honest_signature hash_value encoded h p0 hk0 x0
+ (elems tt0) cs ranks cutoff ri skm vkm hd _).
++ move=> i; rewrite -memE; smt().
+auto => />; move=> *.
+apply eq_in_map => j; rewrite mem_range => hj; rewrite /row_at /=.
+have hi := mem_nth 0 (elems tt0) j hj; rewrite -memE in hi.
+smt().
+qed.
+end section NativeRows.
