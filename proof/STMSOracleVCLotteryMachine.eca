@@ -1,7 +1,7 @@
 (* Both paper UnGrind experiments on the same supplied step adversary. *)
 require import AllCore Distr List FMap FSet.
-require STMSOracleVCLotterySource.
-clone include STMSOracleVCLotterySource.
+require STMSOracleVCLotteryBinding.
+clone include STMSOracleVCLotteryBinding.
 
 section Machine.
 declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive}.

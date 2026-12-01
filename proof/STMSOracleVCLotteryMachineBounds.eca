@@ -6,7 +6,7 @@ clone include STMSOracleVCLotteryMachine.
 import B.
 
 section Bounds.
-declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-B.A.C.HLog}.
+declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore}.
 declare module D <: A.Tests {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore}.
 declare module S <: Scheme {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D}.
 declare module G <: KeyGen {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S}.
@@ -86,5 +86,62 @@ apply (B.paper_lottery_ro_bounds D S G As Com Setup R.dO R.dO_ll member_spec pro
  _ _ As_rew replay_ll &m).
 + exact (machine_position_budget V D (MS(S)) (Hash(G)) As setup_law commit_correct A.C.nN positions_bound).
 exact (machine_query_budget V D (MS(S)) (Hash(G)) As setup_law commit_correct A.L.qlot queries_bound).
+qed.
+(* Full STMS setup also executes MS, hash and PS setup. It must preserve
+   the public component state consulted by the same replay adversary. *)
+declare module P <: M.PS.PS {-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-V,-D,-S,-G,-As,-Com,-Setup}.
+local module Replay = A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,Checked(As),Com),Com).
+local lemma vc_replay_setup (st:glob Replay) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=A.L.FO.h{2} /\ (glob Replay){1}=st ==>
+ ={res} /\ (glob Replay){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+proof. proc*; exlim (glob V){1} => v; call (setup_law v); by auto. qed.
+declare axiom completion_preserves_replay (st:glob Replay) :
+ phoare [M.Components(V,Project(D),MS(S),Hash(G),P,M.FO).complete :
+ (glob Replay)=st ==> (glob Replay)=st]=1%r.
+
+local module Scheme = M.OracleSTMS(V,Project(D),MS(S),Hash(G),P).
+local lemma check_value h par ks ws a : phoare [Scheme(M.FO).acheck :
+ arg=(par,ks,ws,a) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) par.`1.`3 ==>
+ res=(registry_key (auxiliary h) par.`1.`3 ks ws=Some a)]=1%r.
+proof. proc; call (registry_commitment V commit_correct h par.`1.`3 ks ws); by auto. qed.
+
+local lemma replay_binding_avk &m :
+ Pr[M.PaperAvkCR(M.OracleSTMS(V,Project(D),MS(S),Hash(G),P),M.FO,BindingToAVK(V,Replay)).main() @ &m : res] =
+ Pr[B.A.Binding(Replay).main(R.dO) @ &m : res].
+proof.
+rewrite -(binding_draw_score Replay &m).
+byequiv (: ={glob Replay} ==> ={res}) => //.
+proc.
+seq 1 1 : (={glob Replay} /\ M.FO.h{1}=B.A.L.FO.h{2}).
++ call same_oracle_setup; by auto.
+inline{1} Scheme(M.FO).setup BindingToAVK(V,Replay,M.FO).find.
+seq 2 1 : (p{1}=p{2} /\ ={glob Replay} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ commitment_parameters (auxiliary M.FO.h{1}) p{1}).
++ exlim (glob Replay){2} => st; call{1} (completion_preserves_replay st); call (vc_replay_setup st); by auto.
+seq 3 1 : (pp0{1}=pp{1} /\ r{1}=r{2} /\ pp{1}.`1.`3=p{2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ commitment_parameters (auxiliary M.FO.h{1}) p{2}).
++ call (binding_find_same Replay); by auto => /> /#.
+exlim M.FO.h{1},pp{1},r{1} => h par pair.
+seq 3 0 : (a{1}=registry_key (auxiliary h) par.`1.`3 pair.`1 pair.`2 /\
+ (ks,ws,ks',ws'){1}=pair /\ !ok{1} /\ #pre).
++ wp; call{1} (registry_commitment V commit_correct h par.`1.`3 pair.`1 pair.`2); by auto => /> /#.
+wp; sp; if{1}.
++ seq 1 0 : (ok{1} /\ a{1}<>None /\ a{1}=registry_key (auxiliary h) par.`1.`3 pair.`1 pair.`2 /\
+    (ks,ws,ks',ws'){1}=pair /\ pp{1}=par /\ r{2}=pair /\ p{2}=par.`1.`3 /\
+    M.FO.h{1}=h /\ B.A.L.FO.h{2}=h /\ commitment_parameters (auxiliary h) par.`1.`3).
+  - call{1} (check_value h par pair.`1 pair.`2 (oget (registry_key (auxiliary h) par.`1.`3 pair.`1 pair.`2))); by auto => /> /#.
+  rcondt{1} 1; first by auto.
+  wp; call{1} (check_value h par pair.`3 pair.`4 (oget (registry_key (auxiliary h) par.`1.`3 pair.`1 pair.`2))).
+  by auto => />; rewrite -?same_auxiliary; smt().
+by auto => />; rewrite -?same_auxiliary; smt().
+qed.
+
+lemma modular_ungrind_ro_avk_bounds &m :
+ Pr[M.DomainPaperUnGrind(Domain(D),V,Project(D),MS(S),Hash(G),A.C.Drive(MS(S),Checked(As))).main() @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[M.PaperAvkCR(M.OracleSTMS(V,Project(D),MS(S),Hash(G),P),M.FO,BindingToAVK(V,A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,Checked(As),Com),Com))).main() @ &m : res])
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),Checked(As),Setup,Com)).main(R.dO) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),Checked(As),Setup,Com)).main(R.dO) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt R.n (R.phi R.alpha) R.t.
+proof.
+rewrite (replay_binding_avk &m).
+exact (modular_ungrind_ro_bounds &m).
 qed.
 end section Bounds.
