@@ -129,4 +129,130 @@ lemma source_at_point : equiv [A.Source(S,H,A.C.Drive(S,As)).at ~ B.Source(S,H,B
  ={arg,glob S,glob H,glob As} ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
 proof. proc; call source_execution; call install_at; by auto. qed.
 end section Source.
+
+lemma is_ask_eq s : B.C.is_ask s = A.C.is_ask s.
+proof. by case: s. qed.
+lemma ask_of_eq s : B.C.ask_of s = A.C.ask_of s.
+proof. by case: s. qed.
+lemma done_of_eq s : B.C.done_of s = A.C.done_of s.
+proof. by case: s. qed.
+lemma query_hash_eq q : B.C.uqh_q q = A.C.uqh_q q.
+proof. by case: q. qed.
+lemma step_hash_eq s : B.C.uqh s = A.C.uqh s.
+proof. by rewrite /B.C.uqh /A.C.uqh is_uask_eq uask_of_eq query_hash_eq. qed.
+section Targets.
+declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore}.
+declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-S,-H}.
+declare module Com <: A.CommitEval {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-S,-H,-As}.
+declare module Setup <: A.CommitSetup {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-S,-H,-As,-Com}.
+local module AO = A.C.OmR(A.L.FO).
+local module RA = A.C.OmW(AO).
+local module AlA = A.C.ALI(S,H,AO).
+local module KA = As(AO,AlA).
+local module BO = B.C.OmR(B.L.FO).
+local module RB = B.C.OmW(BO).
+local module AlB = B.C.ALI(S,H,BO).
+local module KB = As(BO,AlB).
+local lemma target_aux_read : equiv [AO.get ~ BO.get :
+ ={arg} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res}].
+proof. proc; inline *; auto => /> &2; by rewrite ofOR_eq. qed.
+local lemma component_read : equiv [RA.get ~ RB.get :
+ ={arg} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res}].
+proof. proc; inline *; proc rewrite {2} ofOR_eq; by sim. qed.
+local lemma target_init : equiv [KA.init ~ KB.init :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq target_aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by conseq component_read => />).
+qed.
+local lemma target_next : equiv [KA.next ~ KB.next :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq target_aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by conseq component_read => />).
+qed.
+lemma canonicity_at_point : equiv [A.ConditionalCanon(S,A.OnMS(A.CanonicalReduction(A.C.ALI(S,H),As,Setup,Com))).at ~ B.ConditionalCanon(S,B.OnMS(B.CanonicalReduction(B.C.ALI(S,H),As,Setup,Com))).at :
+ ={arg,glob S,glob H,glob As,glob Setup,glob Com} ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob H,glob As,glob Setup,glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2}).
++ call install_at; by auto.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim
+ (AO.get ~ BO.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (RA.get ~ RB.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).setup ~ S(RB).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Setup(AO).run ~ Setup(BO).run : ={glob Setup} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Com(AO).eval ~ Com(BO).eval : ={glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).gen ~ S(RB).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).sig ~ S(RB).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).ver ~ S(RB).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(RA).gen ~ H(RB).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).setup ~ S(B.L.FO).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).gen ~ S(B.L.FO).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).sig ~ S(B.L.FO).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).ver ~ S(B.L.FO).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by conseq target_aux_read => /> /#) || (by conseq component_read => /> /#) ||
+ (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
+   (by conseq component_read => /> /#) || (by conseq target_aux_read => /> /#) || (by proc; auto)).
+qed.
+lemma prediction_at_point : equiv [A.ConditionalPrediction(S,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(S,H),As,Setup,Com))).at ~ B.ConditionalPrediction(S,B.OnPredictionMS(B.PredictionReduction(B.C.ALI(S,H),As,Setup,Com))).at :
+ ={arg,glob S,glob H,glob As,glob Setup,glob Com} ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob H,glob As,glob Setup,glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2}).
++ call install_at; by auto.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim
+ (AO.get ~ BO.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (RA.get ~ RB.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).setup ~ S(RB).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Setup(AO).run ~ Setup(BO).run : ={glob Setup} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Com(AO).eval ~ Com(BO).eval : ={glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).gen ~ S(RB).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).sig ~ S(RB).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).ver ~ S(RB).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(RA).gen ~ H(RB).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).setup ~ S(B.L.FO).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).gen ~ S(B.L.FO).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).sig ~ S(B.L.FO).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).ver ~ S(B.L.FO).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by conseq target_aux_read => /> /#) || (by conseq component_read => /> /#) ||
+ (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
+   (by conseq component_read => /> /#) || (by conseq target_aux_read => /> /#) || (by proc; auto)).
+qed.
+end section Targets.
 end FiberAt.
