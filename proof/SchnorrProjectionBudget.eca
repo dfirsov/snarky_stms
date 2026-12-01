@@ -1,0 +1,204 @@
+(* The part (iv) reductions forward the original session. A rejected
+   signing query is filtered by Guard before it reaches the target meter. *)
+require import AllCore List FSet FMap Distr Finite.
+require SchnorrOptionGames.
+clone include SchnorrOptionGames.
+
+module SourceO = IndvUFBudget.MeterPaperO.
+module RealO = PaperO(Native,UniformRO).
+module TargetO = StopO(Guard(SourceO)).
+module SourceR = PaperRO(Count(UniformRO)).
+module TargetR = StopRO(SourceR).
+
+lemma count_guard_gen : equiv [TargetO.gen ~ SourceO.gen :
+ ={arg} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2} ==> ={res} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2}].
+proof.
+proc; sp; if => //.
+inline Guard(SourceO).gen SourceO.gen MeterKeys(RealO).gen RealO.gen.
+sp; rcondt{1} 1; first by auto => /> /#.
+sp; if; first by auto => /> /#.
++ inline MS.MSO(Native,UniformRO).gen; sp; if; first by auto => /> /#.
+  - wp; call (: true); first by sim.
+    by auto => /> /#.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+lemma count_guard_corrupt : equiv [TargetO.corrupt ~ SourceO.corrupt :
+ ={arg} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2} ==> ={res} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2}].
+proof. proc*; inline *; auto => /> /#. qed.
+lemma count_guard_sign : equiv [TargetO.sign ~ SourceO.sign :
+ ={arg} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2} ==> ={res} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2}].
+proof.
+proc*; inline TargetO.sign SourceO.sign Guard(SourceO).sign MeterKeys(RealO).sign RealO.sign MS.MSO(Native,UniformRO).sign.
+case: (Stop.failed{1}).
++ sp; rcondf{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto => /> /#.
+  by auto => /> /#.
+case: (i{1} \in MS.MSO.hon{1} /\ msp_dom m{1}).
++ do ! (sp; rcondt{1} 1; first by auto => /> /#).
+  do ! (sp; rcondt{2} 1; first by auto => /> /#).
+  wp; call (: ={glob UniformRO}); first by sim.
+  by auto => /> /#.
+sp; rcondt{1} 1; first by auto => /> /#.
+do 2! (sp; rcondt{2} 1; first by auto => /> /#).
+sp; rcondf{1} 1; first by auto => /> /#.
+rcondf{2} 1; first by auto => /> /#.
+by auto => /> /#.
+qed.
+lemma count_guard_query : equiv [TargetR.get ~ SourceR.get :
+ ={arg} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2} ==> ={res} /\ ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2}].
+proof.
+proc; sp; if => //; inline SourceR.get; sp; rcondt{1} 1; first by auto => /> /#.
+wp; call (: ={Count.c,glob UniformRO}); first by sim.
+by auto => /> /#.
+qed.
+
+lemma indv_reduction_counts (A <: MS.Adv_HMS {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort}) :
+ equiv [IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main ~ IndvUFBudget.PaperSession(A).main :
+ ={glob A} ==> ={Count.c,MeterKeys.ng} /\ MeterKeys.ns{1}<=MeterKeys.ns{2}].
+proof.
+proc; inline GuardIndvUF(ProjUFAdapter(A),SourceR,SourceO).run Handles.init ProjUFAdapter(A,SourceR,Guard(SourceO)).run.
+wp; call (: ={glob MS.MSO,glob UniformRO,Count.c,MeterKeys.ng,MeterKeys.seen} /\
+ MeterKeys.ns{1}<=MeterKeys.ns{2} /\ !Abort.failed{1} /\ Stop.failed{1}=Abort.failed{2} /\
+ Handles.pp{1}=MS.MSO.pp{2} /\ Handles.hon{1}=MS.MSO.hon{2} /\ Handles.cor{1}=MS.MSO.cor{2}).
++ by conseq count_guard_gen.
++ by conseq count_guard_corrupt.
++ by conseq count_guard_sign => /> /#.
++ by conseq count_guard_query.
+by inline *; auto => /> /#.
+qed.
+
+
+(* Measure both targets with the same counters. The dummy output is
+   discarded by the meter, which stops before either finalizer. *)
+module UniqueQueries (B : MS.Adv_ProjUnique) (R : MS.Oracle) (O : MS.GOracles) = {
+ proc run(p:pp) : int * msg * sig = {
+   var r; r <@ B(R,O).run(p); return witness;
+ }
+}.
+
+section LogOnly.
+module LogO = Guard(SourceO).
+declare module B <: MS.Adv_HMS {-CUL,-MS.MSO,-Handles,-Abort,-Count,-MeterKeys,-UniformRO}.
+lemma log_only : equiv [CU(B,SourceR,LogO).run ~ B(SourceR,LogO).run :
+ ={arg,glob B,glob MS.MSO,glob Handles,glob Abort,glob Count,glob MeterKeys,glob UniformRO}
+ ==> ={glob B,glob MS.MSO,glob Handles,glob Abort,glob Count,glob MeterKeys,glob UniformRO}].
+proof.
+proc*; inline CU(B,SourceR,LogO).run; wp.
+call (: ={glob MS.MSO,glob Handles,glob Abort,glob Count,glob MeterKeys,glob UniformRO}).
++ proc*; inline CUO(LogO).gen; wp; call (: ={glob MS.MSO,glob Handles,glob Abort,glob MeterKeys,glob UniformRO}); [sim | by auto].
++ proc*; inline CUO(LogO).corrupt; wp; call (: ={glob MS.MSO,glob Handles,glob Abort,glob MeterKeys,glob UniformRO}); [sim | by auto].
++ proc*; inline CUO(LogO).sign; wp; call (: ={glob MS.MSO,glob Handles,glob Abort,glob MeterKeys,glob UniformRO}); [sim | by auto].
++ by sim.
+by auto.
+qed.
+end section LogOnly.
+
+lemma unique_reduction_counts (A <: MS.Adv_HMS {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort,-CUL}) :
+ equiv [IndvUFBudget.PaperSession(UniqueQueries(GuardProjUnique(CU(ProjUFAdapter(A))))).main ~
+        IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main :
+ ={glob A,glob Stop} ==> ={Count.c,MeterKeys.ng,MeterKeys.ns}].
+proof.
+proc; inline UniqueQueries(GuardProjUnique(CU(ProjUFAdapter(A))),SourceR,SourceO).run
+ GuardProjUnique(CU(ProjUFAdapter(A)),SourceR,SourceO).run GuardIndvUF(ProjUFAdapter(A),SourceR,SourceO).run.
+wp; call (log_only (ProjUFAdapter(A))).
+by inline *; auto => /> /#.
+qed.
+
+lemma projection_target_budgets (A <: MS.Adv_HMS {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort,-CUL}) :
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ hoare [IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] /\
+ hoare [IndvUFBudget.PaperSession(UniqueQueries(GuardProjUnique(CU(ProjUFAdapter(A))))).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> hb.
+have hi : hoare [IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+ + bypr => &m _.
+  have le : Pr[IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] <=
+    Pr[IndvUFBudget.PaperSession(A).main() @ &m : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+    by byequiv (indv_reduction_counts A) => //; rewrite /IndvUFBudget.within; smt().
+  have hz : Pr[IndvUFBudget.PaperSession(A).main() @ &m : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]=0%r
+    by byphoare => //; hoare; conseq hb => /> /#.
+  have ge : 0%r <= Pr[IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main() @ &m : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] by smt(mu_bounded).
+  smt().
+split; first exact hi.
+bypr => &m _.
+have -> : Pr[IndvUFBudget.PaperSession(UniqueQueries(GuardProjUnique(CU(ProjUFAdapter(A))))).main() @ &m :
+ !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+ Pr[IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main() @ &m :
+ !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] by byequiv (unique_reduction_counts A).
+byphoare => //; hoare; conseq hi => /> /#.
+qed.
+
+lemma budget_before_unique_finalizer (B <: MS.Adv_ProjUnique {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Abort}) &m :
+ Pr[LazyTrial(UniqueLimit(B)).main() @ &m : res] =
+ Pr[IndvUFBudget.PaperSession(UniqueQueries(B)).main() @ &m : qchal<Count.c].
+proof.
+byequiv (: ={glob B} ==> res{1}=(qchal<Count.c{2})) => //.
+proc; inline UniqueLimit(B,UniformRO).play UniqueQueries(B,SourceR,SourceO).run.
+seq 5 7 : (={glob MS.MSO,glob UniformRO,glob Abort,Count.c,glob B}).
++ by inline *; auto.
+seq 1 2 : (={glob MS.MSO,glob UniformRO,glob Abort,Count.c}).
++ call (: ={glob MS.MSO,glob UniformRO,glob Abort,Count.c}).
+  - proc*; inline SourceO.gen MeterKeys(RealO).gen RealO.gen.
+    sp; if; first by auto => /> /#.
+    + sp; rcondt{2} 1; first by auto => /> /#.
+      wp; call (: ={glob MS.MSO,glob UniformRO}); [sim | by auto => /> /#].
+    by auto => /> /#.
+  - by proc*; inline *; auto => /> /#.
+  - proc*; inline SourceO.sign MeterKeys(RealO).sign RealO.sign.
+    sp; if; first by auto => /> /#.
+    + sp; rcondt{2} 1; first by auto => /> /#.
+      if; first by auto => /> /#.
+      * wp; call (: ={glob MS.MSO,glob UniformRO}); [sim | by auto => /> /#].
+      by auto => /> /#.
+    by auto => /> /#.
+  - by sim.
+  by auto => /> /#.
+sp; if{1}; last by auto => /> /#.
+wp; call{1} (_: true ==> true); last by auto => /> /#.
+by proc; inline *; islossless; smt(native_dout_ll).
+qed.
+
+module Runs = { var n : int }.
+module CountRuns (A : MS.Adv_HMS) (R : MS.Oracle) (O : MS.GOracles) = {
+ proc run(p:pp) = { var a; Runs.n <- Runs.n+1; a <@ A(R,O).run(p); return a; }
+}.
+section SingleInvocation.
+declare module R <: MS.Oracle {-Runs}.
+declare module O <: MS.GOracles {-Runs}.
+declare module A <: MS.Adv_HMS {-Runs}.
+lemma indv_calls_once n :
+ hoare [GuardIndvUF(ProjUFAdapter(CountRuns(A)),R,O).run : Runs.n=n ==> Runs.n=n+1].
+proof.
+proc; inline GuardIndvUF(ProjUFAdapter(CountRuns(A)),R,O).run Handles.init
+ ProjUFAdapter(CountRuns(A),R,Guard(O)).run CountRuns(A,StopRO(R),StopO(Guard(O))).run.
+wp; call (_: true ==> true); [trivial | by auto].
+qed.
+lemma unique_calls_once n :
+ hoare [GuardProjUnique(CU(ProjUFAdapter(CountRuns(A))),R,O).run : Runs.n=n ==> Runs.n=n+1].
+proof.
+proc; inline Handles.init CU(ProjUFAdapter(CountRuns(A)),R,Guard(O)).run
+ ProjUFAdapter(CountRuns(A),R,CUO(Guard(O))).run CountRuns(A,StopRO(R),StopO(CUO(Guard(O)))).run.
+wp; call (_: true ==> true); [trivial | by auto].
+qed.
+end section SingleInvocation.
