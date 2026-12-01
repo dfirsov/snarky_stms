@@ -1,0 +1,110 @@
+(* The scheduled setup and verifier use the same public table and preserve
+   the proof-system trace in the sampled-group construction. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedLotteryCaps.
+clone include SchnorrSTMSGeneratedLotteryCaps.
+
+lemma lottery_not_ps a : !T.ps_dom (T.HQ a).
+proof. by rewrite /T.ps_dom /#. qed.
+lemma schnorr_machine_setup (UO <: T.UGOracles) (p : T.rpp) (h : T.rin -> T.rout) :
+  equiv [T.MachineBlot(Native,Hash,T.FO,UO).setw ~ T.ScheduledSetup(Native).setw :
+    ={arg} /\ arg{1} = (p.`1,p.`3,p.`2) /\
+    T.FO.h{1} = h /\ T.FO.h{2} = h /\ T.typed_oracle h ==>
+    ={res} /\ res{2} = T.BlotScheduler.s{2}.`mb_ws /\
+    T.GV.p{1} = p /\ !T.GV.win{1} /\
+    T.GV2.q{1} = T.BlotScheduler.s{2}.`mb_q /\ T.GV.td{1} = T.BlotScheduler.s{2}.`mb_td /\
+    T.STMS.STMSO.pp{1} = (p, T.BlotScheduler.s{2}.`mb_q) /\
+    T.Adversary.st{1} = T.BlotScheduler.s{2}.`mb_as /\
+    T.STMS.STMSO.ws{1} = T.BlotScheduler.s{2}.`mb_ws /\
+    T.STMS.STMSO.nn{1} = T.BlotScheduler.s{2}.`mb_nn /\
+    T.STMS.STMSO.ww{1} = T.BlotScheduler.s{2}.`mb_ww /\
+    T.STMS.STMSO.sk{1} = empty /\
+    T.STMS.STMSO.vk{1} = T.BlotScheduler.s{2}.`mb_vk /\
+    T.STMS.STMSO.hon{1} = T.BlotScheduler.s{2}.`mb_hon /\
+    T.STMS.STMSO.cor{1} = T.BlotScheduler.s{2}.`mb_cor /\
+    T.STMS.STMSO.sgnd{1} = T.BlotScheduler.s{2}.`mb_sgnd /\
+    T.PS.Traced.tr{1} = T.BlotScheduler.s{2}.`mb_trace /\
+    T.BlotScheduler.s{2}.`mb_pc = 2 /\
+    T.setup_weights_frame T.BlotScheduler.s{2} = T.setup_weights_frame (T.blot_initial p) /\
+    T.FO.h{1} = h /\ T.FO.h{2} = h].
+proof. exact (T.machine_setup Native Hash UO p h). qed.
+
+lemma sampled_ver_trace :
+ equiv [Native(T.PS.Traced(T.FO)).ver ~ Native(T.FO).ver :
+ ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof. proc; sp; if => //; inline *; by auto => /> /#. qed.
+lemma sampled_akey_trace :
+  equiv [Native(T.PS.Traced(T.FO)).akey ~ Native(T.FO).akey :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma sampled_asig_trace :
+  equiv [Native(T.PS.Traced(T.FO)).asig ~ Native(T.FO).asig :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; auto. qed.
+lemma sampled_aver_trace :
+  equiv [Native(T.PS.Traced(T.FO)).aver ~ Native(T.FO).aver :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ while (={pp,avk,m,t,b,i,T.FO.h,T.PS.Traced.tr}).
+  - wp; call sampled_ver_trace; auto.
+  auto.
++ auto.
+qed.
+lemma hash_eval_trace :
+  equiv [Hash(T.PS.Traced(T.FO)).eval ~ Hash(T.FO).eval :
+    ={arg, T.FO.h, T.PS.Traced.tr} ==> ={res, T.FO.h, T.PS.Traced.tr}].
+proof. by proc; inline *; auto => />; smt(lottery_not_ps). qed.
+lemma relation_setup_trace :
+  equiv [T.RS(Native,Hash,T.PS.Traced(T.FO)).setup ~ T.RS(Native,Hash,T.FO).setup :
+    ={T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; call modular_hash_trace; rnd; call modular_setup_trace; auto.
+qed.
+lemma relation_eligible_trace :
+  equiv [T.RS(Native,Hash,T.PS.Traced(T.FO)).eligible ~ T.RS(Native,Hash,T.FO).eligible :
+    ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ sp; if; first by auto.
+  - sp; if; first by auto.
+    + wp; call hash_eval_trace; auto.
+    + auto.
+  - auto.
++ auto.
+qed.
+lemma relation_eval_trace :
+  equiv [T.RS(Native,Hash,T.PS.Traced(T.FO)).eval ~ T.RS(Native,Hash,T.FO).eval :
+    ={arg,T.FO.h,T.PS.Traced.tr} ==> ={res,T.FO.h,T.PS.Traced.tr}].
+proof.
+proc; sp; if; first by auto.
++ seq 2 2 : (={p,x,z,a,m,b,akms,ttop,T.FO.h,T.PS.Traced.tr}).
+  - call sampled_asig_trace; call sampled_akey_trace; auto.
+  if; first by auto.
+  - seq 2 2 : (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+    + wp; call sampled_aver_trace; auto.
+    seq 1 1 : (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+    + while (={p,x,z,a,m,b,akms,ttop,i,T.FO.h,T.PS.Traced.tr}).
+      - wp; call relation_eligible_trace; auto.
+      auto.
+    if; first by auto.
+    + seq 1 1 : (={p,x,z,a,m,b,akms,ttop,tbod,T.FO.h,T.PS.Traced.tr}).
+      - call sampled_asig_trace; auto.
+      sp; if; first by auto.
+      - call sampled_aver_trace; auto.
+      - auto.
+    + auto.
+  - auto.
++ auto.
+qed.
+
+
+(* The execution scripts use these names for their scheme and its public types. *)
+module Schnorr = Native.
+theory S.
+ type pp = N.pp.
+ type sig = N.sig.
+ theory G.
+  type group = N.elem.
+ end G.
+end S.

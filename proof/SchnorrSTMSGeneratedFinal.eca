@@ -1,0 +1,55 @@
+(* End-to-end security on the original paper STMS unforgeability game.
+   Schnorr samples the group inside setup. Both DDH experiments do likewise. *)
+require import AllCore List FSet FMap Distr Finite RealExp.
+require SchnorrSTMSGeneratedExecution.
+clone include SchnorrSTMSGeneratedExecution.
+
+lemma sampled_blot_driver &m :
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res] =
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res].
+proof. exact (schnorr_machine_driver_probability &m). qed.
+
+section EndToEnd.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Native,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Native,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Native,glob Hash}].
+
+declare axiom injective_encoding d u v : N.member d u => N.member d v => N.encode d u=N.encode d v => u=v.
+declare axiom lottery_encoding k x : T.hpar (T.hq k x)=Some(k,x).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+lemma sampled_schnorr_paper_end_to_end &m :
+ is_finite (support N.grpgen) => challenge_limit<=N.qchal => signing_limit<=N.qsign => T.nmax<=N.qgen =>
+ lottery_challenge_bound<=N.qchal => 7*Schedule.budget_stride<=N.qsign_pred =>
+ 7*Schedule.budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),T.MachinePS,T.Extractor,T.FO,T.BPS(Native,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Native,Hash,T.MachinePS,T.FO,T.BAvk(Native,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + (N.qchal+1+N.qsign*(N.qchal+N.qsign))%r/N.F.p%r
+  + N.qgen%r*(`|Pr[N.Generated(N.RealDH(DDHAggregate)).main() @ &m : res]-
+                   Pr[N.Generated(N.RandomDH(DDHAggregate)).main() @ &m : res]|+(N.qchal+2)%r/N.F.p%r)
+  + sqrt (T.qlot%r * Pr[T.VC.Binding(BindingVC).main() @ &m : res]) +
+ (lottery_challenge_bound+max 0 T.t)%r/N.F.p%r +
+ (T.nN*T.qlot)%r * ((N.qsign_pred*(N.qchal+N.qsign_pred))%r/N.F.p%r +
+  `|Pr[N.Generated(N.RealDH(DDHPrediction)).main() @ &m : res]-
+    Pr[N.Generated(N.RandomDH(DDHPrediction)).main() @ &m : res]| + 3%r/N.F.p%r) +
+ T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hf hqa hsa hga hqp hsp hl hn hd hw hv.
+have h := sampled_bounded_aggregate_ddh keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ setup_plus_sim injective_encoding &m hf hqa hsa hga hd hw hv.
+rewrite (sampled_blot_driver &m) in h.
+have hlot := sampled_bounded_driver_ddh keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ injective_encoding lottery_encoding topic_domain &m hf hqp hsp hd hw hv hl hn.
+smt().
+qed.
+end section EndToEnd.

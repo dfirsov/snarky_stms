@@ -1,6 +1,8 @@
 # End-to-end Schnorr STMS composition
 
-The final theorem is
+The sampled-group theorem `sampled_schnorr_paper_end_to_end` bounds the original paper UF game with group generation inside setup. It reaches two ordinary generated-group DDH advantages directly, using the checked equivalence between the actual lottery reduction and its scheduler. The bound assumes finite group-description support, a common scalar order, and fixed per-phase program budgets. [Theorem and hypotheses](proof/SchnorrSTMSGeneratedFinal.eca) · [Query limits](EASYCRYPT_PAPER_STATEMENTS.md#schnorr-multisignature--thmschnorr-ms-security)
+
+The fixed-group theorem described below is
 `SchnorrSTMSFinal.schnorr_end_to_end_vc_ddh_security`. It bounds the success
 probability of the original STMS unforgeability game instantiated with Schnorr,
 the lottery hash, and the explicit proof-system/adversary/extractor runners.

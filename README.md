@@ -67,31 +67,25 @@ make check                          # easycrypt on PATH
 make check EC=/path/to/easycrypt    # otherwise
 ```
 
-`make check` compiles 124 files in dependency order: the rewinding
-library, `proof/FixMath.ec` and `proof/DDHGapAveraging.ec`, then the remaining
-files of `proof/` in the order
-of `SRC` in the `Makefile`. It stops at the first file that fails. The
-check passed when make exits with status 0. EasyCrypt prints warnings
-along the way that are expected: "these procedures may use uninitialized
-local variables", and Alt-Ergo's "unrecognized prover answer".
+`make check` compiles the vendored dependencies and proofs in Makefile order.
+To check the sampled-group Schnorr execution proof and final paper-UF
+corollary on their own, run `make check-sampled-schnorr`. Python 3 assembles
+the execution stages under `_build/`. EasyCrypt checks the same proof scripts
+against the fixed-group and sampled-group implementations. For interactive use,
+`easycrypt.project` includes the generated source directory on the load path.
 
-For interactive work (e.g. Proof General), `easycrypt.project` puts
-`proof` and `deps/rewinding` on the load path, so a file opened in
-`proof/` finds its dependencies.
-
-Signed DDH-gap variants of the Schnorr bounds and final composition are also
-available. Their checked averaging arithmetic and the external generated-group
-interpretation are explained in [`COMPOSITION.md`](COMPOSITION.md).
+The two generated-group DDH advantages appear directly in the
+[sampled-group corollary](proof/SchnorrSTMSGeneratedFinal.eca). The fixed-group
+signed variants and their averaging arithmetic are described in
+[COMPOSITION.md](COMPOSITION.md).
 
 ## Scope (from the paper)
 
-The mechanized statements are restricted in a few ways: the
-random-oracle hash-randomness and lottery theorems are proved for the
-construction's MS, encoding and commitment rather than generically; the
-lottery theorems and the end-to-end Schnorr theorem cover explicit
-stoppable or resumable machines; the VC queries no oracle; and running
-time is not formalized. See "Scope of the mechanization" in
-[`HYPOTHESES.md`](HYPOTHESES.md).
+The lottery and end-to-end Schnorr bounds cover explicit bounded machines.
+The generic lottery proofs permit oracle-dependent commitments, and the modular
+STMS theorems permit an oracle-aware VC. The current comparison records the
+generic MS interface restrictions and the scope of the fixing selector.
+[EASYCRYPT_PAPER_STATEMENTS.md](EASYCRYPT_PAPER_STATEMENTS.md)
 
 - **STMS syntax and games** ([sec:stms-model], [app:stms-model-details]): adaptive game with `SetW`, `Gen`,
   `Corrupt`, `Sign`; finalizers `α-UF-CMA`, `β-AGG-CORR`, `AVK-CORR`, `AVK-CR`.

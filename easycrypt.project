@@ -1,3 +1,4 @@
 [general]
 idirs = proof
 idirs = deps/rewinding
+idirs = _build
