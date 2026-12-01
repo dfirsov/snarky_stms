@@ -54,6 +54,9 @@ module SigningHandles (D:Tests) (S:MS.Scheme) = {
       MS.MSO.sgnd.[m] <- MS.signed_on MS.MSO.sgnd m `|` fset1 i;
       MS.MSO.sigs.[i,m] <- odflt [] MS.MSO.sigs.[i,m] ++ [s];
       r <- Some s;
+    } else {
+      (* A failed check ends the signing interaction. *)
+      r <$ dnull;
     }
     return r;
   }

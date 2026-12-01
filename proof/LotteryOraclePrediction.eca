@@ -25,28 +25,41 @@ local module N = LiveCore(D,As,Com,C.OmO,AL,C.HPP,U).
 local module F = SharedCore(As,Com,C.OmO,AL,C.HPP,V).
 local module B = LivePredictionReduction(D,Algorithms,As,Setup,Com).
 local module B0 = PredictionReduction(Algorithms,As,Setup,Com).
+(* The reduction maps the guessed lottery position to the single MS handle. *)
+local abbrev aligned (g:int) (h c mh mc:int fset) =
+ (g \in h => L.h0 \in mh) /\ (L.h0 \in mc => g \in c).
 local lemma signing : equiv [NativeMO.sign ~ MO.sign :
- ={arg,glob S,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob MS.MSO,glob FO}].
+ i{1} \in MS.MSO.hon{1} /\ MS.msp MS.MSO.pp{1} m{1} /\ ={arg,glob S,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob MS.MSO,glob FO}].
 proof.
 proc; exlim MS.MSO.pp{1},m{1} => p0 m0.
 seq 2 1 : (#pre /\ ={r} /\ valid{1}=MS.msp MS.MSO.pp{2} m{2}).
 + call{1} (member p0 m0); by auto => /> /#.
-if; [by auto => /> /# | | by auto => />].
+rcondt{1} 1; first by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
 wp; call (: ={glob FO}); first by proc; auto.
 by auto => />; rewrite /MS.signed_on.
 qed.
 local lemma project_call : equiv [D(C.OmO).project ~ Static(C.OmO).project :
  ={arg} /\ C.omega FO.h{1}=point ==> ={res}].
 proof. proc*; inline{2} *; sp; exlim p{2},s{2} => p0 s0; wp; call{1} (projection p0 s0); by auto => /> /#. qed.
+local lemma gen_safe : hoare [U.gen : aligned C.UOP.g C.UOL.hon C.UOL.cor MS.MSO.hon MS.MSO.cor ==> aligned C.UOP.g C.UOL.hon C.UOL.cor MS.MSO.hon MS.MSO.cor].
+proof.
+proc; inline NativeMO.gen; sp; do ! (sp; wp; (if || (call (_ : true) => //))); auto => />; smt(in_fsetU in_fset1).
+qed.
+local lemma corrupt_safe : hoare [U.corrupt : aligned C.UOP.g C.UOL.hon C.UOL.cor MS.MSO.hon MS.MSO.cor ==> aligned C.UOP.g C.UOL.hon C.UOL.cor MS.MSO.hon MS.MSO.cor].
+proof.
+proc; inline NativeMO.corrupt; auto => />; smt(in_fsetD in_fsetU in_fset1).
+qed.
 local lemma reveal_at : equiv [U.reveal ~ V.reveal :
- ={arg,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO}].
+ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ p{1}=MS.MSO.pp{1} /\ ={arg,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO}].
 proof.
 proc; exlim p{1},x{1} => p0 x0.
 seq 1 0 : (#pre /\ valid{1}=MS.msp pms{2} x{2}).
 + call{1} (member p0 x0); by auto => /> /#.
 sp; if; [by auto => /> /# | | by auto => />].
-sim (NativeMO.sign ~ MO.sign : ={glob S,glob MS.MSO,glob FO}) / (C.omega FO.h{1}=point).
-conseq signing => /> /#.
+sp; if; first by auto => /> /#.
++ call signing; by auto => /> /#.
+by sim.
 qed.
 local lemma fq_at : equiv [N.fq ~ F.fq :
  (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}].
@@ -62,39 +75,66 @@ proc; outline{2} ^if.^if.^while.^if.^zf<- by { zf <@ Static(C.OmO).project(Share
 sim (D(C.OmO).project ~ Static(C.OmO).project : true) / (C.omega FO.h{1}=point).
 conseq project_call => /> /#.
 qed.
-local lemma init2_step : equiv [N.init2 ~ F.init2 :
- ={arg,glob S,glob H,glob FO,glob C.HPP,glob MS.MSO,glob Com,glob As} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}].
+local lemma peek_step : equiv [N.peek ~ F.peek :
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}].
 proof.
-proc; inline N.peek F.peek N.complete F.complete N.decl F.decl.
-sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}) (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL})
-    (U.reveal ~ V.reveal : ={glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO}) / (C.omega FO.h{1}=point);
- (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#) || (by conseq reveal_at => /> /#).
+proc; inline N.decl F.decl.
+sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}) (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}) / (C.omega FO.h{1}=point);
+ (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#).
+qed.
+local lemma init2_step : equiv [N.init2 ~ F.init2 :
+ ={arg,C.UOP.g,C.UOP.out,C.UOP.stop,C.UOP.px,glob S,glob H,glob FO,glob C.HPP,glob MS.MSO,glob Com,glob As} /\ C.omega FO.h{1}=point /\
+ pp{1}=MS.MSO.pp{1} /\ L.h0 \notin MS.MSO.cor{1} ==>
+ ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ LiveCore.pms{1}=MS.MSO.pp{1}].
+proof.
+proc; call peek_step; inline U.init V.init; wp; call (: ={glob S,glob H,glob FO}); try by sim.
+wp; call (: ={glob FO}); first by sim.
+by auto => />; smt(in_fset0).
 qed.
 local lemma next_step : equiv [N.next ~ F.next :
- ={arg} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}].
+ ={arg} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ LiveCore.pms{1}=MS.MSO.pp{1} ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ LiveCore.pms{1}=MS.MSO.pp{1}].
 proof.
-proc; inline N.peek F.peek N.complete F.complete N.decl F.decl.
-sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL}) (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob S,glob H,glob FO,glob C.HPP,glob C.UOP,glob MS.MSO,glob Com,glob As,glob C.UOL})
-    (U.reveal ~ V.reveal : ={glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO}) / (C.omega FO.h{1}=point);
- (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#) || (by conseq reveal_at => /> /#).
+proc; call peek_step; inline N.complete F.complete; if; first by auto => /> /#.
++ wp; call (: ={glob S,glob H,glob FO}); try by sim.
+  sp; match =; first by auto => /> /#.
+  - move=> a; wp; call (_ : ={arg,glob C.HPP,glob C.UOP} /\ (glob LiveCore){1}=(glob SharedCore){2} ==>
+       ={res,glob C.HPP,glob C.UOP} /\ (glob LiveCore){1}=(glob SharedCore){2}); first by proc; sim.
+    by auto => /> /#.
+  - move=> i; sp; if; first by auto => /> /#.
+    + wp; call (_ : ={arg,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} ==>
+        ={res,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+      * conseq (_ : ={arg,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO} ==> ={res,glob S,glob H,glob C.UOL,glob C.UOP,glob MS.MSO,glob FO}) gen_safe _ => //; by sim.
+      by auto => /> /#.
+    by auto => /> /#.
+  - move=> i; sp; if; first by auto => /> /#.
+    + wp; call (_ : ={arg,glob C.UOL,glob C.UOP,glob MS.MSO} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} ==> ={res,glob C.UOL,glob C.UOP,glob MS.MSO} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1}).
+      * conseq (_ : ={arg,glob C.UOL,glob C.UOP,glob MS.MSO} ==> ={res,glob C.UOL,glob C.UOP,glob MS.MSO}) corrupt_safe _ => //; by sim.
+      by auto => /> /#.
+    by auto => /> /#.
+  move=> pi; sp; if; first by auto => /> /#.
+  - wp; call reveal_at; by auto => /> /#.
+  by auto => /> /#.
+if; first by auto => /> /#.
++ wp; call fin_at; by auto => /> /#.
+by auto => />.
 qed.
 local lemma reduction : equiv [B(C.OmO,NativeMO).run ~ B0(C.OmO,MO).run :
- ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==>
+ pp{1}=MS.MSO.pp{1} /\ L.h0 \notin MS.MSO.cor{1} /\ ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==>
  ={res,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO}].
 proof.
 proc; seq 8 8 : (={s,glob S,glob H,glob As,glob Setup,glob Com,glob FO,glob C.HPP,glob C.UOP,glob C.UOL,glob MS.MSO} /\
- (glob LiveCore){1}=(glob SharedCore){2} /\ C.omega FO.h{1}=point).
+ (glob LiveCore){1}=(glob SharedCore){2} /\ aligned C.UOP.g{1} C.UOL.hon{1} C.UOL.cor{1} MS.MSO.hon{1} MS.MSO.cor{1} /\ LiveCore.pms{1}=MS.MSO.pp{1} /\ C.omega FO.h{1}=point).
 + call init2_step; call (: ={glob FO}); first by proc; auto.
   by wp; rnd; rnd; auto => />.
 while (#pre); first by call next_step; auto => />.
 by auto => />.
 qed.
 local lemma routed : equiv [B(C.OmO,NativeMO).run ~ OnPredictionMS(B0,FO,MO).run :
- ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==>
+ pp{1}=MS.MSO.pp{1} /\ L.h0 \notin MS.MSO.cor{1} /\ ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==>
  ={res,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO}].
 proof.
 transitivity B0(C.OmO,MO).run
- (={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO})
+ (pp{1}=MS.MSO.pp{1} /\ L.h0 \notin MS.MSO.cor{1} /\ ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob H,glob As,glob Setup,glob Com,glob MS.MSO,glob FO})
  (={arg,glob WithHandles(B0,S),glob FO} ==> ={res,glob WithHandles(B0,S),glob FO}) => //.
 + by move=> &1 &2 /> *; smt().
 + exact reduction.
@@ -110,7 +150,7 @@ proc; seq 1 1 : (={glob S,glob H,glob As,glob Setup,glob Com,glob FO} /\ C.omega
 inline NativePredictionBody(D,S,B).main PredictionBody(S,OnPredictionMS(B0)).main.
 seq 3 3 : (={i,m,b0,glob S,glob MS.MSO,glob FO} /\ z{1}=sf{2} /\ C.omega FO.h{1}=point).
 + call routed; inline MO.init; wp; call (: ={glob FO}); first by proc; auto.
-  by auto => />.
+  by auto => />; smt(in_fset0).
 exlim MS.MSO.pp{1},m{1} => p0 m0.
 seq 1 0 : (#pre /\ valid{1}=MS.msp p0 m0).
 + call{1} (member p0 m0); by auto => />.
