@@ -95,7 +95,7 @@ declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
  ver_f h p k x res /\ project_at h p res=projf h p s x].
 declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
 declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
  projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
@@ -112,7 +112,7 @@ declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
  arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
 
 declare axiom agg_ok h pms x (l : (vk * sig) list) :
-  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  pp_ok h pms => domain_at h pms x => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
   listver_f h pms x l.
 
 
@@ -167,13 +167,13 @@ have [hm|hm] : !mdom a0 m0 \/ mdom a0 m0 by smt().
 seq 1 : (vks=ks0 /\ a=a0 /\ m=m0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
  terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sigma).
 + call (refresh_rows V J MSc H P honest_aux commit_valid open_valid sig_value proj_value hash_value app_domain defined
- h p0 q a0 m0 ks0 ws0 tt0 skm vkm hs hk hm ht); by auto => /> /#.
+ h p0 q a0 m0 ks0 ws0 tt0 skm vkm hp hs hk hm ht); by auto => /> /#.
 exlim sigma => sg.
 have [hr|hr] : !terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sg \/
  terminal_rows h p0 a0 m0 skm vkm ws0 tt0 sg by smt().
 + by conseq (_ : false ==> true); auto => /> /#.
 wp; call (selected_witness V J MSc H verify_value proj_value hash_value ver_value h p0 a0 m0 skm vkm ws0 tt0 sg hr hshort).
-have hrel := witness_relation V J MSc H verify_value proj_value hash_value ver_value akey_value asig_value aver_value agg_ok h p0 a0 m0.
+have hrel := witness_relation V J MSc H verify_value proj_value hash_value ver_value akey_value asig_value aver_value app_domain agg_ok h p0 a0 m0.
 have hw : a0.`3=wtotal ws0 by move: hk; rewrite /keyval; case: (valid_keys ks0 ws0); smt().
 by auto => />; smt().
 qed.

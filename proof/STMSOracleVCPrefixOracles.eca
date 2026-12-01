@@ -83,13 +83,13 @@ qed.
 
 declare axiom membership h p x : phoare [D(FO).contains :
  arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom commit_value h p y : hoare [V(FO).commit :
  arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
  res<>None /\ (oget res).`1=cv h p y].
 
-lemma coverage_sign h (par:rpp*ps_pp) :
+lemma coverage_sign h (par:rpp*ps_pp) : pp_ok h par.`1.`1 =>
  equiv [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).sign ~ CoverageForward(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).sign :
  ={arg,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,STMS.STMSO.hon,STMS.STMSO.sgnd,glob V,glob J,glob MSc,glob H,FO.h} /\
  STMS.STMSO.sk{1}=restored_keys STMS.STMSO.sk{2} GR.ri{2} REO.sk{2} /\
@@ -100,6 +100,7 @@ lemma coverage_sign h (par:rpp*ps_pp) :
  (GR.ri{2}=0 => REO.q{2}=fset0) /\
  known_topics h par.`1.`3 STMS.STMSO.ws{2} STMS.STMSO.sgnd{2} GR.ri{2} REO.q{2}].
 proof.
+move=> hpm.
 proc*; inline{2} F.sign; sp; if{2}.
 + case (GR.ri{2}=0).
   - inline STMS.STMSO(S,FO).sign ReservedSigning(V,J,MSc,H,P,FO,Q).sign.
@@ -107,7 +108,7 @@ proc*; inline{2} F.sign; sp; if{2}.
     rcondf{2} 1; first by auto => /> /#.
     by auto.
   exlim i{2}, m{2}, vks{2}, STMS.STMSO.ws{2}, STMS.STMSO.sgnd{2} => i0 m0 ks ws sg.
-  wp; call (reserved_signing_row V D J MSc H P membership app_domain commit_value h par ks ws i0 m0 sg).
+  wp; call (reserved_signing_row V D J MSc H P membership app_domain commit_value h par ks ws i0 m0 sg hpm).
   by auto => />; rewrite /restored_keys; smt(get_setE).
 inline STMS.STMSO(S,FO).sign; sp; if; [by auto => /> | | by auto => />].
 wp; while ((i0,m0,vks0){1}=(i1,m1,vks1){2} /\ ={j,rw,STMS.STMSO.pp,STMS.STMSO.ws,STMS.STMSO.vk,glob V,glob J,glob MSc,glob H,FO.h} /\

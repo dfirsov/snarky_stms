@@ -71,7 +71,7 @@ local module Native = SignatureAlgorithms(V,J,MSc,H,P,FO).
 local module Guest = ReservedShare(V,J,MSc,H,P,FO,Q).
 declare axiom membership h p x : phoare [D(FO).contains :
  arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom commit_value h p y : hoare [V(FO).commit :
  arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
@@ -93,7 +93,7 @@ wp; call (_ : ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}); first by sim.
 by auto => /> /#.
 qed.
 
-lemma reserved_signing_share h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
+lemma reserved_signing_share h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg : pp_ok h par.`1.`1 =>
  equiv [SignatureAlgorithms(V,J,MSc,H,P,FO).sig ~ ReservedShare(V,J,MSc,H,P,FO,OracleRE(D,J,MSc,H,FO)).sig :
  ={pp,vks,ws,i,j,m,glob V,glob J,glob MSc,glob H,FO.h} /\ (pp,vks,ws,i,j,m){1}=(par,ks0,ws0,i0,j0,m0) /\
  FO.h{1}=h /\ setup_ok h par.`1.`3 /\ s{1}=REO.sk{2} /\ REO.pms{2}=par.`1.`1 /\ !REO.fl{2} /\
@@ -101,6 +101,7 @@ lemma reserved_signing_share h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
  ={res,glob V,glob J,glob MSc,glob H,FO.h} /\ !REO.fl{2} /\
  consistent_reveals (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) REO.q{2}].
 proof.
+move=> hpm.
 proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1 /\
  (ca{1}<>None => keyval h par.`1.`3 ks0 ws0=Some ((oget ca{1}).`1,size ks0,wtotal ws0))).
 + sp; if; first by auto => />.
@@ -112,7 +113,7 @@ proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1
 if; first by auto => /> /#.
 + sp; if; first by auto => /> /#.
   - have [good|bad] : (app_msp m0 /\ keyval h par.`1.`3 ks0 ws0=Some m0.`1.`1) \/ !(app_msp m0 /\ keyval h par.`1.`3 ks0 ws0=Some m0.`1.`1) by smt().
-    + have [hm hkey] := good; have [ht hb] := app_domain h par.`1.`1 m0 hm.
+    + have [hm hkey] := good; have [ht hb] := app_domain h par.`1.`1 m0 hpm hm.
       sp; seq 1 1 : (#pre /\ ={stop}).
       * exlim s{1} => sk0.
         call (reveal_signature h par.`1.`1 sk0 (enc_top m0.`1) (allowed_topic h par.`1.`3 ws0 sg i0 m0.`1 ks0) ht _).

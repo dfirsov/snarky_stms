@@ -34,7 +34,7 @@ declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
  ver_f h p k x res /\ project_at h p res=projf h p s x].
 declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
 declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
  projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
@@ -59,7 +59,7 @@ by move: hv; rewrite /STMS.nth1 size_registry; smt().
 qed.
 
 lemma winning_share h (p0:rpp) q ks ws0 i0 s0 v0 j0 m0 a0 :
- setup_ok h p0.`3 => keyval h p0.`3 ks ws0=Some a0 => mdom a0 m0 =>
+ pp_ok h p0.`1 => setup_ok h p0.`3 => keyval h p0.`3 ks ws0=Some a0 => mdom a0 m0 =>
  STMS.nth1 ks i0=Some v0 => kp_valid h p0.`1 s0 v0 => 1<=j0<=n =>
  nth M (lrow h p0.`1 p0.`2 s0 v0 (enc_top m0.`1)) (j0-1)<theta (nth 0 ws0 (i0-1)) (wtotal ws0) =>
  hoare [OracleSTMS(V,J,MSc,H,P,FO).sig :
@@ -67,9 +67,9 @@ lemma winning_share h (p0:rpp) q ks ws0 i0 s0 v0 j0 m0 a0 :
  res<>None /\ (oget res).`s_pos=i0 /\ (oget res).`s_idx=j0 /\
  acceptable h p0 a0 m0 (oget res)].
 proof.
-move=> hs hk hm hv hp hj hw.
+move=> valid hs hk hm hv hp hj hw.
 have [hks [ha [hi [hir [hak [hen hth]]]]]] := registered h p0.`3 ks ws0 i0 v0 a0 hk hv.
-have [ht hb] := app_domain h p0.`1 m0 _; first by move: hm; rewrite /mdom; smt().
+have [ht hb] := app_domain h p0.`1 m0 valid _; first by move: hm; rewrite /mdom; smt().
 have [hz hl] := defined h p0.`1 s0 v0 m0.`1 j0 hp ht hj.
 move: hw; rewrite (lrow_nth _ _ _ _ _ _ _ hj) /= hl /= => hw.
 proc; sp; rcondt 1; first by auto => />.
@@ -100,17 +100,17 @@ op wins h (p:rpp) s v (m:msg) ws i j =
  nth M (lrow h p.`1 p.`2 s v (enc_top m.`1)) (j-1)<theta (nth 0 ws (i-1)) (wtotal ws).
 
 local lemma slot h (p:rpp) q ks ws i s v j m a :
- setup_ok h p.`3 => keyval h p.`3 ks ws=Some a => mdom a m =>
+ pp_ok h p.`1 => setup_ok h p.`3 => keyval h p.`3 ks ws=Some a => mdom a m =>
  STMS.nth1 ks i=Some v => kp_valid h p.`1 s v =>
  hoare [OracleSTMS(V,J,MSc,H,P,FO).sig :
  arg=((p,q),ks,ws,i,s,j,m) /\ FO.h=h ==>
  1<=j<=n => wins h p s v m ws i j =>
  res<>None /\ acceptable h p a m (oget res) /\ (oget res).`s_idx=j].
 proof.
-move=> hs hk hm hv hp.
+move=> valid hs hk hm hv hp.
 case: (1<=j<=n /\ wins h p s v m ws i j) => hw.
 + have [hj hh] := hw.
-  conseq (winning_share h p q ks ws i s v j m a hs hk hm hv hp hj hh); smt().
+  conseq (winning_share h p q ks ws i s v j m a valid hs hk hm hv hp hj hh); smt().
 conseq (_ : true ==> true); first smt().
 proc; seq 4 : true; first by sp; if; [call (: true) | ]; auto.
 sp; if; last by auto.
@@ -126,7 +126,7 @@ by wp; call (: true); auto.
 qed.
 
 lemma winning_row h (p:rpp) q ks ws0 i0 s v m0 a :
- setup_ok h p.`3 => keyval h p.`3 ks ws0=Some a => mdom a m0 =>
+ pp_ok h p.`1 => setup_ok h p.`3 => keyval h p.`3 ks ws0=Some a => mdom a m0 =>
  STMS.nth1 ks i0=Some v => kp_valid h p.`1 s v =>
  hoare [STMS.STMSO(OracleSTMS(V,J,MSc,H,P),FO).sign_row :
  arg=(i0,m0,ks) /\ FO.h=h /\ STMS.STMSO.pp=(p,q) /\ STMS.STMSO.ws=ws0 /\
@@ -134,13 +134,13 @@ lemma winning_row h (p:rpp) q ks ws0 i0 s v m0 a :
  forall j, 1<=j<=n => wins h p s v m0 ws0 i0 j =>
  exists g, (v,Some g) \in res /\ acceptable h p a m0 g /\ g.`s_idx=j].
 proof.
-move=> hs hk hm hv hp; proc; sp.
+move=> valid hs hk hm hv hp; proc; sp.
 while (1<=j /\ i=i0 /\ m=m0 /\ vks=ks /\ FO.h=h /\
  STMS.STMSO.pp=(p,q) /\ STMS.STMSO.ws=ws0 /\
  STMS.STMSO.sk.[i0]=Some s /\ STMS.STMSO.vk.[i0]=Some v /\
  forall j', 1<=j'<j => j'<=n => wins h p s v m0 ws0 i0 j' =>
  exists g, (v,Some g) \in rw /\ acceptable h p a m0 g /\ g.`s_idx=j').
-+ exlim j => jj; wp; call (slot h p q ks ws0 i0 s v jj m0 a hs hk hm hv hp).
++ exlim j => jj; wp; call (slot h p q ks ws0 i0 s v jj m0 a valid hs hk hm hv hp).
   skip => &hr [<<- [[#] hj -> -> -> hh hpp hws hsk hvk hrw] hjn].
   rewrite hh hpp hws hsk hvk /=.
   move=> r hr; split; first smt().
@@ -200,21 +200,21 @@ op terminal_keys h (p:rpp) ks (tt:int fset) (skm:(int,sk) fmap) (vkm:(int,vk) fm
  STMS.nth1 ks i=vkm.[i] /\ kp_valid h p.`1 (oget skm.[i]) (oget vkm.[i]).
 
 lemma refresh_rows h (p0:rpp) q a0 m0 ks0 ws0 tt0 skm vkm :
- setup_ok h p0.`3 => keyval h p0.`3 ks0 ws0=Some a0 => mdom a0 m0 =>
+ pp_ok h p0.`1 => setup_ok h p0.`3 => keyval h p0.`3 ks0 ws0=Some a0 => mdom a0 m0 =>
  terminal_keys h p0 ks0 tt0 skm vkm =>
  hoare [TerminalRows(OracleSTMS(V,J,MSc,H,P),FO).run :
   ks=ks0 /\ m=m0 /\ tt=tt0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
   STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm ==>
   terminal_rows h p0 a0 m0 skm vkm ws0 tt0 res].
 proof.
-move=> hs hk hm hkeys; proc.
+move=> valid hs hk hm hkeys; proc.
 while (ks=ks0 /\ m=m0 /\ tt=tt0 /\ FO.h=h /\ STMS.STMSO.pp=(p0,q) /\
  STMS.STMSO.ws=ws0 /\ STMS.STMSO.sk=skm /\ STMS.STMSO.vk=vkm /\
  (forall i, i \in l => i \in tt0) /\ completed h p0 a0 m0 skm vkm ws0 tt0 l sigma).
 + exlim (head witness l) => i0; have [hi|hi] : i0 \in tt0 \/ !(i0 \in tt0) by smt().
   - have [#] hsk hvk hn hp := hkeys i0 hi.
     have hv : STMS.nth1 ks0 i0=Some (oget vkm.[i0]) by smt().
-    wp; call (winning_row h p0 q ks0 ws0 i0 (oget skm.[i0]) (oget vkm.[i0]) m0 a0 hs hk hm hv hp).
+    wp; call (winning_row h p0 q ks0 ws0 i0 (oget skm.[i0]) (oget vkm.[i0]) m0 a0 valid hs hk hm hv hp).
     auto => />; smt(completed_step mem_behead).
   conseq (_ : false ==> true); auto => />; smt(head_in).
 auto => /> &hr; split.

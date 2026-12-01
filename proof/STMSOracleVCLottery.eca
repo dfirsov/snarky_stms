@@ -933,13 +933,14 @@ proof. have := counted_score &m; have := score_plain &m; rewrite (reveal_paper_t
 declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
 declare axiom membership h pm x : phoare [Dom(FO).contains :
  arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
-declare axiom app_domain h pm (m:msg) : app_msp m =>
+declare axiom ms_parameters : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom app_domain h pm (m:msg) : pp_ok h pm => app_msp m =>
  domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
 local module QD = DomainPaperUGO(Dom,MSc).
 local module HG = HandleUGO(QD).
 local lemma encoded_reveal :
  equiv [ByHandle(RevealMS(UGO(MSc,FO))).sign ~ ByHandle(RevealMS(HG)).sign :
- ={arg,glob MSc,FO.h,glob UGO} /\ Registry.hon{2}=UGO.hon{1} /\ !Abort.failed{2} ==>
+ ={arg,glob MSc,FO.h,glob UGO} /\ pp_ok FO.h{1} UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\ !Abort.failed{2} ==>
  ={res,glob MSc,FO.h,glob UGO} /\ !Abort.failed{2}].
 proof.
 proc; sp; if => //.
@@ -961,7 +962,7 @@ proof.
 byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} ==> ={res}) => //; proc.
 seq 14 15 : (={w,b,glob MSc,glob H,glob P,glob X,glob A,glob FO,glob UGO,
  glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2} /\
- Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ pp_ok FO.h{1} UGO.pms{1} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
  Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=size w{1}).
 + inline HandleUG(D,AbortRO,QD).setw.
   wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2}
@@ -971,20 +972,21 @@ seq 14 15 : (={w,b,glob MSc,glob H,glob P,glob X,glob A,glob FO,glob UGO,
       try by proc; inline AbortRO.get FO.get; auto => /> /#; try by auto => /> /#.
   wp; call (: ={glob FO}); first by sim.
   call (: ={glob FO}); first by sim.
-  call (: ={glob FO}); first by sim.
+  call (_ : ={glob FO,glob MSc} ==> ={res,glob FO,glob MSc} /\ pp_ok FO.h{1} res{1});
+  first by conseq (_ : ={glob FO,glob MSc} ==> ={res,glob FO,glob MSc}) ms_parameters _ => //; sim.
   by inline FO.init; auto => /> /#.
 if => //.
 seq 4 4 : (ks{1}=vks{2} /\ ={u,sl,b,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
 + call (_ : ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,
                SlotContext.trap,glob UGO} /\ !Abort.failed{2} /\
-    Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+    pp_ok FO.h{1} UGO.pms{1} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
     Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}
     ==> ={res,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
   - proc; sim (FO.get ~ AbortRO.get : ={glob FO})
       (UGO(MSc,FO).gen ~ HG.gen : ={glob UGO,glob MSc,glob FO})
       (UGO(MSc,FO).corrupt ~ HG.corrupt : ={glob UGO,glob MSc,glob FO})
       (ByHandle(RevealMS(UGO(MSc,FO))).sign ~ ByHandle(RevealMS(HG)).sign : ={glob UGO,glob MSc,glob FO})
-      / (!Abort.failed{2} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+      / (!Abort.failed{2} /\ pp_ok FO.h{1} UGO.pms{1} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
       Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}) :
       (={e,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap,glob UGO}).
     * conseq encoded_reveal => /> /#.
@@ -1085,7 +1087,8 @@ qed.
 declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X,-A}.
 declare axiom membership h pm x : phoare [Dom(FO).contains :
  arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
-declare axiom app_domain h pm (m:msg) : app_msp m =>
+declare axiom ms_parameters : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom app_domain h pm (m:msg) : pp_ok h pm => app_msp m =>
  domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
 
 local module Trial = ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).
@@ -1117,9 +1120,9 @@ have hv : forall h k l, hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h
 have check : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]
  by move=> h p c i y o; conseq (check_open h p c i y o).
 have hu := paper_uf_consistent_registries V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace &m.
-have hb := real_domain_batch_soundness V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace ver_value akey_value asig_value aver_value check prj hv Dom membership app_domain &m.
-have ha := real_domain_aggregate_unforgeability V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment ms_setup_trace sign_trace gen_trace ver_value akey_value asig_value aver_value check prj hv positive_position Dom membership app_domain &m.
-have hl := real_domain_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace setup_trace hash_gen_trace sign_trace gen_trace setup_valid commitment ver_value akey_value asig_value aver_value check proj_value hash_value positive_position verify_ll extract_ll relation_ll Dom membership app_domain &m.
+have hb := real_domain_batch_soundness V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace ver_value akey_value asig_value aver_value check prj hv Dom membership ms_parameters app_domain &m.
+have ha := real_domain_aggregate_unforgeability V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment ms_setup_trace sign_trace gen_trace ver_value akey_value asig_value aver_value check prj hv positive_position Dom membership ms_parameters app_domain &m.
+have hl := real_domain_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace setup_trace hash_gen_trace sign_trace gen_trace setup_valid commitment ver_value akey_value asig_value aver_value check proj_value hash_value positive_position verify_ll extract_ll relation_ll Dom membership ms_parameters app_domain &m.
 have cases := registry_cases &m.
 rewrite /consistent_registry in cases; rewrite /consistent_registry in ha; smt().
 qed.

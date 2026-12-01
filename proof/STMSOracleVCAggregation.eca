@@ -197,8 +197,11 @@ ecall (aver_value h p0.`1 (oget akms) (enc_full m) (oget tbod)).
 by skip => />; rewrite /relation_at; smt().
 qed.
 
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+
 declare axiom agg_ok h pms x (l : (vk * sig) list) :
-  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  pp_ok h pms => domain_at h pms x => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
   listver_f h pms x l.
 
 lemma witness_relation h (p : rpp) a m sel :
@@ -206,12 +209,13 @@ lemma witness_relation h (p : rpp) a m sel :
   relation_at h p (a, m) sel.
 proof.
 move=> hpp hmd hsz hall hsort.
+have [ht hb] := app_domain h p.`1 m hpp _; first by move: hmd; rewrite /mdom.
 have hne : sel <> [] by smt(ge1_t).
-have htop := agg_ok h p.`1 (enc_top m.`1) (top_list sel) hpp _ _.
+have htop := agg_ok h p.`1 (enc_top m.`1) (top_list sel) hpp ht _ _.
 - by rewrite /top_list; smt(size_map).
 - rewrite /top_list all_map; apply/allP => g hg /=.
   by move/allP: hall => /(_ g hg); rewrite /acceptable.
-have hfull := agg_ok h p.`1 (enc_full m) (full_list sel) hpp _ _.
+have hfull := agg_ok h p.`1 (enc_full m) (full_list sel) hpp hb _ _.
 - by rewrite /full_list; smt(size_map).
 - rewrite /full_list all_map; apply/allP => g hg /=.
   by move/allP: hall => /(_ g hg); rewrite /acceptable.

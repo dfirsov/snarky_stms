@@ -27,7 +27,7 @@ declare axiom encoded h p tp : row_encoding h p (enc_top tp).
 declare axiom commitment h p y : phoare [V(FO).commit :
  arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
  res<>None /\ (oget res).`1=cv h p y]=1%r.
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom gen_ll : islossless MSc(FO).gen.
 declare axiom sig_ll : islossless MSc(FO).sig.

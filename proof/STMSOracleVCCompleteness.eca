@@ -318,13 +318,13 @@ declare axiom open_valid h p y a i : hoare [V(FO).vopen :
 declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
  arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
  ver_f h p k x res /\ project_at h p res=projf h p s x].
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 declare axiom defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
  projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
 
 declare axiom agg_ok h pms x (l : (vk * sig) list) :
-  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  pp_ok h pms => domain_at h pms x => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
   listver_f h pms x l.
 
 

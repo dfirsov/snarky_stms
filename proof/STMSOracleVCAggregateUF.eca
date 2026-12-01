@@ -657,7 +657,8 @@ proof. have := uncounted_score &m; by rewrite (ms_score &m) (handle_aggregate_ta
 declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Abort,-MP.Handles,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
 declare axiom membership h pm x : phoare [Dom(FO).contains :
  arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
-declare axiom app_domain h pm (m:msg) : app_msp m =>
+declare axiom ms_parameters : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom app_domain h pm (m:msg) : pp_ok h pm => app_msp m =>
  domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
 local module QD = DomainPaperO(Dom,MSc,FO).
 local module HG = HandleGuard(QD).
@@ -665,7 +666,7 @@ local module HG = HandleGuard(QD).
 local lemma encoded_sign :
  equiv [ByHandle(MO).sign ~ ByHandle(HG).sign :
  ={arg,glob MSc,FO.h} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\
- MP.Handles.hon{2}=MS.MSO.hon{1} /\ !MP.Abort.failed{2} ==>
+ pp_ok FO.h{1} MS.MSO.pp{1} /\ MP.Handles.hon{2}=MS.MSO.hon{1} /\ !MP.Abort.failed{2} ==>
  ={res,glob MSc,FO.h} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2}].
 proof.
 proc; sp; if => //.
@@ -686,17 +687,17 @@ local lemma domain_aggregate_target &m :
 proof.
 byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} ==> ={res}) => //; proc.
 seq 4 5 : ((m,vks,t){1}=r{2} /\ ={b,glob MSc,glob FO} /\ !b{1} /\
- (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\ (r{2}.`2<>[] => exists (m:msg), app_msp m /\ r{2}.`1=enc_top m.`1)).
+ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ pp_ok FO.h{1} MS.MSO.pp{1} /\ !MP.Abort.failed{2} /\ (r{2}.`2<>[] => exists (m:msg), app_msp m /\ r{2}.`1=enc_top m.`1)).
 + inline HandleAggregate(D,MP.PaperRO(FO),QD).run MP.Handles.init.
-  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ pp_ok FO.h{1} MS.MSO.pp{1} /\ !MP.Abort.failed{2} /\
  MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} ==>
-    ={res,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+    ={res,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ pp_ok FO.h{1} MS.MSO.pp{1} /\ !MP.Abort.failed{2} /\
  MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ (res{2}.`2<>[] => exists (m:msg), app_msp m /\ res{2}.`1=enc_top m.`1)).
   - proc; sim (FO.get ~ MP.PaperRO(FO).get : ={glob FO})
       (MS.MSO(MSc,FO).gen ~ HG.gen : ={glob FO,glob MSc})
       (MS.MSO(MSc,FO).corrupt ~ HG.corrupt : ={glob FO,glob MSc})
       (ByHandle(MO).sign ~ ByHandle(HG).sign : ={glob FO,glob MSc})
-      / ((glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+      / ((glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ pp_ok FO.h{1} MS.MSO.pp{1} /\ !MP.Abort.failed{2} /\
  MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}) : (={tau,c,z,glob MSc,glob FO}).
     * by rewrite /submitted_keys; smt().
     * conseq encoded_sign => /> /#.
@@ -707,7 +708,8 @@ seq 4 5 : ((m,vks,t){1}=r{2} /\ ={b,glob MSc,glob FO} /\ !b{1} /\
         by auto => /> /#.
       by auto => /> /#.
     * proc*; inline MP.PaperRO(FO).get FO.get; by auto => /> /#.
-  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (: ={glob FO}); first by sim.
+  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (_ : ={glob FO,glob MSc} ==> ={res,glob FO,glob MSc} /\ pp_ok FO.h{1} res{1});
+  first by conseq (_ : ={glob FO,glob MSc} ==> ={res,glob FO,glob MSc}) ms_parameters _ => //; sim.
   inline FO.init; by auto => /> /#.
 rcondt{2} 1; first by auto => /> /#.
 inline DomainAggFinish(Dom,MSc).run; sp.

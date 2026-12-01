@@ -382,7 +382,8 @@ qed.
 declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
 declare axiom membership h pm x : phoare [Dom(FO).contains :
  arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
-declare axiom app_domain h pm (m:msg) : app_msp m =>
+declare axiom ms_parameters : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom app_domain h pm (m:msg) : pp_ok h pm => app_msp m =>
  domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
 
 local module DomainInScore = {
@@ -393,6 +394,12 @@ local module DomainInScore = {
    return domain_at FO.h SuppliedMS.p m /\ batch_accept FO.h SuppliedMS.p m l;
  }
 }.
+local lemma supplied_parameter : hoare [InChallenger.main : true ==> pp_ok FO.h SuppliedMS.p].
+proof.
+proc; call (_ : true) => //.
+call ms_parameters; by inline FO.init; auto.
+qed.
+
 local lemma domain_side &m :
  (forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
  Pr[WithCoin.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`1 /\
@@ -401,14 +408,14 @@ proof.
 move=> ev; byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc.
 wp; rnd; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
  ={res,FO.h,STMS.STMSO.pp} /\ STMS.STMSO.pp{1}.`1.`1=SuppliedMS.p{2} /\
- certified_relation FO.h{1} STMS.STMSO.pp{1}.`1 res{1}.`2).
-+ by conseq supplied_setup (certified_trial ev) _ => /> /#.
+ certified_relation FO.h{1} STMS.STMSO.pp{1}.`1 res{1}.`2 /\ pp_ok FO.h{2} SuppliedMS.p{2}).
++ by conseq supplied_setup (certified_trial ev) supplied_parameter => /> /#.
 auto => />; rewrite /certified_relation /individually_bad /failing_side /batch_choice.
-move=> [b e] h [rp qp] /= hr _ hn hi.
+move=> [b e] h [rp qp] /= hr valid _ hn hi.
 have rel := hr hn.
 split; last by apply (extracted_batch h rp (oget e).`1.`2 (oget e).`1.`3 (oget e).`2 _ rel hi).
 have hm : app_msp (oget e).`1.`3 by move: rel; rewrite /relation_at /mdom /#.
-have := app_domain h rp.`1 (oget e).`1.`3 hm.
+have := app_domain h rp.`1 (oget e).`1.`3 valid hm.
 by rewrite /batch_out; case: (top_bad h rp.`1 (oget e).`1.`3 (oget e).`2) => /#.
 qed.
 

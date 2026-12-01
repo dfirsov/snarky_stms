@@ -38,11 +38,11 @@ declare axiom encoded h p tp : row_encoding h p (enc_top tp).
 declare axiom commitment h p y : phoare [V(FO).commit :
  arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
  res<>None /\ (oget res).`1=cv h p y]=1%r.
-declare axiom app_domain h p (m:msg) : app_msp m =>
+declare axiom app_domain h p (m:msg) : pp_ok h p => app_msp m =>
  domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
 local module Q = OracleRE(D,J,MSc,H,FO).
 
-lemma fixed_conclusion h (par:rpp*ps_pp) b0 : setup_ok h par.`1.`3 =>
+lemma fixed_conclusion h (par:rpp*ps_pp) b0 : pp_ok h par.`1.`1 => setup_ok h par.`1.`3 =>
  equiv [CoverageConclusion(V,J,MSc,H,FO,OracleRE(D,J,MSc,H,FO)).guess ~ ScoredGuess.guess :
  (pms,hk,pvc){1}=par.`1 /\ pp{2}=par /\ bit{2}=b0 /\ REO.b{1}=b0 /\
  REO.pms{1}=par.`1.`1 /\ REO.hk{1}=par.`1.`2 /\ !REO.fl{1} /\ REO.mstar{1}=None /\ REO.jj{1}=fset0 /\
@@ -56,6 +56,7 @@ lemma fixed_conclusion h (par:rpp*ps_pp) b0 : setup_ok h par.`1.`3 =>
  honest_keys h par.`1.`1 STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.hon{2} ==>
  ={res} /\ !REO.fl{1} /\ (REO.mstar{1}<>None => oget REO.mstar{1} \notin REO.q{1})].
 proof.
+move=> hpm.
 move=> setup; proc; seq 1 1 : (#pre /\ ={b}); first by rnd; auto.
 sp; case (GR.bad{1} \/ r{1}=None).
 + rcondf{1} 1; first by auto => /> /#.
