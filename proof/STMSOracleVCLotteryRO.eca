@@ -1,0 +1,231 @@
+(* The modular lottery target and the sampled lottery theorem on the same
+   oracle types, registry commitment, context encoding and lottery hash. *)
+require import AllCore List Distr DProd FMap FSet.
+require HashRandRO STMSOracleVCLottery LotteryPaperBounds.
+
+clone HashRandRO as R.
+op public_commitment : (R.oin -> R.oout) -> R.vc_pp -> R.entry list -> R.com.
+op commitment_parameters : (R.oin -> R.oout) -> R.vc_pp -> bool.
+op member : (R.oin -> R.oout) -> R.ms_pp -> R.ms_msg -> bool.
+op projection : (R.oin -> R.oout) -> R.ms_pp -> R.sig -> R.sproj option.
+op parameters : (R.oin -> R.oout) -> R.ms_pp -> bool.
+op verify : (R.oin -> R.oout) -> R.ms_pp -> R.vk -> R.ms_msg -> R.sig -> bool.
+abbrev auxiliary (h:R.rin -> R.rout) = (R.splitf h).`2.
+
+clone STMSOracleVCLottery as M with
+ type in_t <- R.rin, type out_t <- R.rout, op dh <- R.dh,
+ type ms_pp <- R.ms_pp, type sk <- R.sk, type vk <- R.vk, type ms_msg <- R.ms_msg,
+ type sig <- R.sig, type ms_apk <- R.ms_apk, type ms_asig <- R.ms_asig, type sproj <- R.sproj,
+ type vc_pp <- R.vc_pp, type com <- R.com, type aux <- R.aux, type opening <- R.opening,
+ type hk <- R.hk, type lin <- R.lin, type ps_pp <- R.ps_pp, type prf <- R.prf,
+ type td <- R.td, type utag <- R.utag, type body <- R.body,
+ op n <- R.n, op t <- R.t, op nmax <- R.nmax, op wmax <- R.wmax,
+ op M <- R.M, op f <- R.f, op phi <- R.phi, op alpha <- R.alpha, op beta_ <- R.beta_,
+ op enc_top <- R.enc_top, op enc_full <- R.enc_full, op enc_lot <- R.enc_lot, op app_msp <- R.app_msp,
+ op MS.msp <- R.MS.msp, op domain_at <- fun h => member (auxiliary h),
+ op project_at <- fun h => projection (auxiliary h), op pp_ok <- fun h => parameters (auxiliary h),
+ op ver_f <- fun h => verify (auxiliary h), op cv <- fun h => public_commitment (auxiliary h),
+ op setup_ok <- fun h => commitment_parameters (auxiliary h),
+ op eval_f <- fun h k x => R.hval h (R.hq k x)
+ proof dh_ll by exact R.dh_lossless, ge1_t by exact R.ge1_t, t_le_n by exact R.t_le_n,
+ ge1_nmax by exact R.ge1_nmax, ge1_wmax by exact R.ge1_wmax, ge1_M by exact R.M_ge1,
+ phi_range by exact R.phi_range, alpha_bounds by exact R.alpha_bounds, beta_bounds by exact R.beta_bounds,
+ enc_top_inj by exact R.enc_top_inj, enc_full_inj by exact R.enc_full_inj,
+ enc_top_full by exact R.enc_top_full, enc_lot_idx by exact R.enc_lot_idx,
+ enc_lot_distinct by exact R.enc_lot_distinct, app_msp_ms by exact R.app_msp_ms.
+
+op registry_key g p ks ws : R.avk option =
+ if M.valid_keys ks ws then Some (public_commitment g p (M.registry ks ws),size ks,M.wtotal ws)
+ else None.
+
+lemma registry_context g p ks ws u : registry_key g p ks ws <> None =>
+ R.topic_valid (oget (registry_key g p ks ws),u).
+proof. rewrite /registry_key /M.valid_keys /M.valid_stakes /R.topic_valid; case: (M.valid_keys ks ws) => //; smt(). qed.
+
+clone LotteryPaperBounds as B with
+ type A.aux_query <- R.oin, type A.aux_answer <- R.oout,
+ type A.L.hin <- R.hin, type A.L.rin <- R.rin, type A.L.rout <- R.rout,
+ type A.L.ms_pp <- R.ms_pp, type A.L.sk <- R.sk, type A.L.vk <- R.vk, type A.L.ms_msg <- R.ms_msg,
+ type A.L.sig <- R.sig, type A.L.ms_apk <- R.ms_apk, type A.L.ms_asig <- R.ms_asig,
+ type A.L.sproj <- R.sproj, type A.L.vc_pp <- R.vc_pp, type A.L.com <- R.com,
+ type A.L.aux <- R.aux, type A.L.opening <- R.opening, type A.L.hk <- R.hk, type A.L.lin <- R.lin,
+ type A.L.ps_pp <- R.ps_pp, type A.L.prf <- R.prf, type A.L.td <- R.td,
+ type A.L.utag <- R.utag, type A.L.body <- R.body, type A.digest <- R.avk,
+ op A.L.M <- R.M, op A.L.HinFin.enum <- R.HinFin.enum, op A.L.n <- R.n, op A.L.t <- R.t,
+ op A.L.nmax <- R.nmax, op A.L.wmax <- R.wmax, op A.L.f <- R.f, op A.L.phi <- R.phi,
+ op A.L.alpha <- R.alpha, op A.L.beta_ <- R.beta_, op A.L.enc_top <- R.enc_top,
+ op A.L.enc_full <- R.enc_full, op A.L.enc_lot <- R.enc_lot, op A.L.hq <- R.hq,
+ op A.evaluate <- registry_key, op A.encode <- R.enc_top, op A.admissible <- R.topic_valid,
+ op member_at <- member, op project_at <- projection, op parameter_ok <- parameters, op verify_at <- verify
+ proof A.L.M_ge1 by exact R.M_ge1, A.L.HinFin.enum_spec by exact R.HinFin.enum_spec,
+ A.L.ge1_t by exact R.ge1_t, A.L.t_le_n by exact R.t_le_n,
+ A.L.ge1_nmax by exact R.ge1_nmax, A.L.ge1_wmax by exact R.ge1_wmax,
+ A.L.phi_range by exact R.phi_range, A.L.alpha_bounds by exact R.alpha_bounds, A.L.beta_bounds by exact R.beta_bounds,
+ A.L.enc_top_inj by exact R.enc_top_inj, A.L.enc_full_inj by exact R.enc_full_inj,
+ A.L.enc_top_full by exact R.enc_top_full, A.L.enc_lot_idx by exact R.enc_lot_idx,
+ A.L.enc_lot_distinct by exact R.enc_lot_distinct,
+ A.defined_context by exact registry_context, A.encode_injective by exact R.enc_top_inj.
+
+module SampleOracles = {
+ proc init() : unit = {
+   var g;
+   g <$ R.dO;
+   B.A.Install.init(g);
+ }
+}.
+
+lemma same_combined_table f g : R.combine f g=B.A.L.combine f g.
+proof. apply fun_ext => x; by case: x. qed.
+
+lemma same_oracle_setup : equiv [M.FO.init ~ SampleOracles.init :
+ true ==> M.FO.h{1}=B.A.L.FO.h{2}].
+proof.
+transitivity R.FO.init (true ==> M.FO.h{1}=R.FO.h{2})
+ (true ==> R.FO.h{1}=B.A.L.FO.h{2}) => //.
++ by proc; rnd; auto.
+transitivity R.OracleFactors.init (true ==> ={R.FO.h})
+ (true ==> R.FO.h{1}=B.A.L.FO.h{2}) => //.
++ exact R.oracle_factors.
+proc; inline R.PSa.S.sample2 B.A.Install.init; sp.
+swap{1} 1 1.
+wp; rnd; wp; rnd; auto => /> g _ _ f _ _.
+exact (same_combined_table f g).
+qed.
+
+lemma same_auxiliary h : auxiliary h = B.A.C.omega h.
+proof. apply fun_ext => x; rewrite /R.splitf /B.A.C.omega /=; by case: (h (R.OQ x)). qed.
+
+lemma same_commitment h p ks ws : M.keyval h p ks ws = registry_key (auxiliary h) p ks ws.
+proof. by rewrite /M.keyval /registry_key. qed.
+
+section Commitment.
+declare module V <: M.OracleVC {-M.FO}.
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+
+lemma registry_commitment h p ks ws : phoare [M.Keys(V,M.FO).make :
+ arg=(p,ks,ws) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p ==>
+ res=registry_key (auxiliary h) p ks ws]=1%r.
+proof. rewrite -(same_commitment h); exact (M.make_value V h p ks ws (commit_correct h)). qed.
+end section Commitment.
+
+(* Split off the terminal block of the standalone source. The factored
+   body below is compared to LiveBody itself, including on rejected forgeries. *)
+module NativeFinish (D:B.A.Tests) (S:B.A.L.MS.Scheme) (H:B.A.L.LH.Scheme) = {
+ proc run(u:R.utag,vks:R.vk option list,sl:(int*int*R.sig) list) : bool = {
+   var c,x,cu,k,j,i,om,ok,zf,l,v,b;
+   b <- false;
+   c <- registry_key (B.A.C.omega B.A.L.FO.h) B.A.L.UGO.pvc vks B.A.L.UGO.ws;
+   if (size vks=B.A.L.UGO.nn /\ c<>None) {
+     x <- R.enc_top (oget c,u);
+     cu <- B.A.L.UGO.cor `|` B.A.L.STMS.substituted B.A.L.UGO.vk vks B.A.L.UGO.nn
+                        `|` odflt fset0 B.A.L.UGO.rvld.[x];
+     if ((B.A.L.STMS.stake B.A.L.UGO.ws cu)%r <= R.alpha*B.A.L.UGO.ww%r /\ size sl=R.t /\
+         sorted (fun (s1 s2:int*int*R.sig) => s1.`1<s2.`1) sl /\
+         all (fun (s:int*int*R.sig) => 1<=s.`1<=R.n) sl) {
+       b <- true; k <- 0;
+       while (b /\ k<R.t) {
+         (j,i,om) <- nth witness sl k; b <- false;
+         if (i \in cu /\ B.A.L.STMS.nth1 vks i<>None) {
+           ok <@ S(B.A.L.FO).ver(B.A.L.UGO.pms,oget (B.A.L.STMS.nth1 vks i),x,om);
+           zf <@ D(B.A.C.OmO).project(B.A.L.UGO.pms,om);
+           l <- if zf=None then None else R.enc_lot x j (oget zf);
+           if (ok /\ l<>None) {
+             v <@ H(B.A.L.FO).eval(B.A.L.UGO.hk,oget l);
+             b <- v<B.A.L.theta (nth 0 B.A.L.UGO.ws (i-1)) B.A.L.UGO.ww;
+           }
+         }
+         k <- k+1;
+       }
+     }
+   }
+   return b;
+ }
+}.
+
+module FactoredBody (D:B.A.Tests) (S:B.A.L.MS.Scheme) (H:B.A.L.LH.Scheme) (A:B.A.L.Adv_UnGrind) =
+ B.A.LiveBody(D,S,H,A) with {
+ proc main [
+   ^if.^c<- ~ { b <@ NativeFinish(D,S,H).run(u,vks,sl); }
+   ^if.^if -
+ ]
+}.
+
+section Finalizer.
+declare module D <: B.A.Tests {-B.A.L.FO,-B.A.L.UGO}.
+declare module S <: B.A.L.MS.Scheme {-B.A.L.FO,-B.A.L.UGO,-D}.
+declare module H <: B.A.L.LH.Scheme {-B.A.L.FO,-B.A.L.UGO,-D,-S}.
+declare module Adv <: B.A.L.Adv_UnGrind {-B.A.L.FO,-B.A.L.UGO,-D,-S,-H}.
+
+lemma factor_native_finish : equiv [FactoredBody(D,S,H,Adv).main ~ B.A.LiveBody(D,S,H,Adv).main :
+ ={glob D,glob S,glob H,glob Adv,glob B.A.L.FO} ==>
+ ={res,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO}].
+proof.
+proc; seq 13 13 : (={w,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{1} /\ !b{2}).
++ wp; call (_ : ={arg,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  wp; call (: ={glob B.A.L.FO}); first by sim.
+  rnd; call (: ={glob B.A.L.FO}); first by sim.
+  by auto.
+if; [by auto => /> /# | | by auto => /> /#].
+seq 4 4 : (={u,vks,sl,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{2}).
++ call (_ : ={arg,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob D,glob S,glob H,glob Adv,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  by auto.
+inline NativeFinish(D,S,H).run; sp; if; [by auto => /> /# | | by auto => /> /#].
+sp; if; [by auto => /> /# | | by auto => /> /#].
+by sim.
+qed.
+end section Finalizer.
+
+module Project (D:B.A.Tests) (O:M.MS.Oracle) = { proc proj = D(B.A.C.OmR(O)).project }.
+module Domain (D:B.A.Tests) (O:M.MS.Oracle) = { proc contains = D(B.A.C.OmR(O)).contains }.
+
+section CompareFinalizers.
+declare module V <: M.OracleVC {-M.FO,-B.A.L.FO,-B.A.L.UGO}.
+declare module D <: B.A.Tests {-M.FO,-B.A.L.FO,-B.A.L.UGO,-V}.
+declare module S <: M.MS.Scheme {-M.FO,-B.A.L.FO,-B.A.L.UGO,-D,-V}.
+declare module H <: M.LH.Scheme {-M.FO,-B.A.L.FO,-B.A.L.UGO,-D,-V,-S}.
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+local module Left = M.LotteryChecks(V,Project(D),S,H,M.FO).
+local module Right = NativeFinish(D,S,H).
+
+local lemma project_same : equiv [Project(D,M.FO).proj ~ D(B.A.C.OmO).project :
+ ={arg,glob D} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob D}].
+proof. proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; inline *; by auto. qed.
+
+lemma same_final_verification : equiv [M.LotteryChecks(V,Project(D),S,H,M.FO).finish ~ NativeFinish(D,S,H).run :
+ ={u,sl,glob D,glob S,glob H} /\ ks{1}=vks{2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\
+ p{1}=(B.A.L.UGO.pms,B.A.L.UGO.hk,B.A.L.UGO.pvc){2} /\ commitment_parameters (auxiliary M.FO.h{1}) p{1}.`3 /\
+ (ws,ww,nn,cor,vkm,rv){1}=(B.A.L.UGO.ws,B.A.L.UGO.ww,B.A.L.UGO.nn,B.A.L.UGO.cor,B.A.L.UGO.vk,B.A.L.UGO.rvld){2}
+ ==> ={res,glob D,glob S,glob H}].
+proof.
+proc; exlim M.FO.h{1},p{1},ks{1},ws{1} => h par keys weights.
+seq 2 2 : (#pre /\ ={c,b} /\ !b{1}).
++ wp; call{1} (registry_commitment V commit_correct h par.`3 keys weights).
+  by auto => />; rewrite -?same_auxiliary; smt().
+if; first by auto => /> /#.
++ sp; if; first by auto => />.
+  + inline{1} Left.slots Left.slot; sp.
+    wp; while (b0{1}=b{2} /\ sl0{1}=sl{2} /\ cu0{1}=cu{2} /\ x0{1}=x{2} /\
+      ={glob D,glob S,glob H} /\ j{1}=k{2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\
+      pm{1}=B.A.L.UGO.pms{2} /\ k{1}=B.A.L.UGO.hk{2} /\ ws0{1}=B.A.L.UGO.ws{2} /\
+      ww0{1}=B.A.L.UGO.ww{2} /\ ks0{1}=vks{2}).
+    - wp; sp; if; first by auto => /> /#.
+      + seq 3 3 : (#pre /\ ={ok,l}).
+        * wp; call project_same.
+          call (_ : ={arg,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob S}).
+          - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
+          by auto => /> /#.
+        if; first by auto => />.
+        * wp; call (_ : ={arg,glob H} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob H}).
+          - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
+          by auto => />; rewrite /M.theta /B.A.L.theta /#.
+        by auto => /> /#.
+      by auto => /> /#.
+    by auto => /> /#.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+end section CompareFinalizers.
