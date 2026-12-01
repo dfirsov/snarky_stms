@@ -323,7 +323,13 @@ have orig : phoare [Original.loop : B.C.omega B.L.FO.h=point ==> true]=1%r.
 have installedB : B.C.omega (B.L.combine witness point)=point by rewrite B.C.omega_combine.
 have same : equiv [Original.loop ~ Original.loop : ={glob S,glob G,glob As,glob B.C.UCore,glob B.C.UOL,B.C.Fix.pvc,B.C.Fix.k,B.C.Fix.tr,B.C.Fix.decl,B.C.Fix.pre,B.C.Fix.fl,B.C.FRun.s,B.C.FRun.r} ==> true].
 + proc; inline *; by sim.
-conseq same orig => //; by move=> &1 />; smt().
+conseq same orig => //; move=> &1 />.
+exists (glob As){1} (glob G){1} (glob S){1}
+  B.C.FRun.r{1} B.C.FRun.s{1}
+  B.C.Fix.decl{1} B.C.Fix.fl{1} B.C.Fix.k{1} B.C.Fix.pre{1} B.C.Fix.pvc{1} B.C.Fix.tr{1}
+  B.C.UCore.dc{1} B.C.UCore.fo{1} B.C.UCore.hk{1} B.C.UCore.kd{1} B.C.UCore.lt{1} B.C.UCore.lw{1} B.C.UCore.nn{1} B.C.UCore.ok1{1} B.C.UCore.ph{1} B.C.UCore.pms{1} B.C.UCore.pvc{1} B.C.UCore.st{1} B.C.UCore.wn{1} B.C.UCore.ws{1} B.C.UCore.ww{1} B.C.UCore.yw{1}
+  B.C.UOL.cor{1} B.C.UOL.hon{1} B.C.UOL.rvld{1} B.C.UOL.sk{1} B.C.UOL.vk{1}
+  (B.L.combine witness point); by auto.
 qed.
 lemma uniform_bounds_at &m :
  Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(point) @ &m : res] <=
