@@ -1,0 +1,48 @@
+(* At a reserved eligible position, the real and uniform challenge rows
+   implement the two neighboring generation-rank hybrids. *)
+require import AllCore List FMap Distr DList DInterval DProd.
+require STMSOracleVCRowAssembly.
+clone include STMSOracleVCRowAssembly.
+
+lemma merge_index k chronological actual ids coins : size ids=size coins =>
+ merge_rows k chronological actual ids coins =
+ map (fun j => if index (nth 0 ids j) chronological<k then nth [] coins j else actual (nth 0 ids j))
+     (range 0 (size ids)).
+proof.
+move=> hs; rewrite /merge_rows -{1}(map_nth_range (0,[]) (zip ids coins)) -map_comp size_zip hs /=.
+rewrite -hs; apply eq_in_map => j hj /=; by rewrite (nth_zip 0 [] ids coins j hs).
+qed.
+
+lemma adjacent_rows b chronological actual ids candidate refcoins ord k target :
+ size ids=size refcoins =>
+ (forall i, i \in ids => ord.[i]=Some (index i chronological+1) /\ (i=target <=> oget ord.[i]=k)) =>
+ (forall j, 0<=j<size ids => nth [] candidate j =
+  (if nth 0 ids j=target /\ !b then actual target else nth [] refcoins j)) =>
+ map (row_at ids candidate ord k target actual) (range 0 (size ids)) =
+ merge_rows (k-1+b2i b) chronological actual ids refcoins.
+proof.
+move=> sz ranks cells; rewrite (merge_index _ _ _ _ _ sz).
+apply eq_in_map => j; rewrite mem_range => hj /=.
+have [ordj targetj] := ranks (nth 0 ids j) (mem_nth 0 ids j hj).
+have cr := cells j hj; rewrite /row_at /= ordj /=; move: targetj; rewrite ordj /=.
+clear cells; case: b cr => /= cr; smt().
+qed.
+
+lemma replace_inserted ['a] (d a b:'a) (others:'a list) loc j :
+ 0<=loc<=size others => 0<=j<=size others =>
+ nth d (insert a others loc) j =
+ (if j=loc then a else nth d (insert b others loc) j).
+proof.
+move=> hl hj; case: (j=loc) => [->> | hn] /=; first by rewrite nth_insert.
+rewrite /insert !nth_cat size_take 1:/#; case: (j<size (take loc others)) => //=; smt(size_take).
+qed.
+
+lemma challenge_matrix_law ids (target:int) : target \in ids =>
+ dmap (dlist [0..M-1] n `*` dlist (dlist [0..M-1] n) (size ids-1))
+  (fun (t:int list * int list list) => insert t.`1 t.`2 (index target ids))
+ = dlist (dlist [0..M-1] n) (size ids).
+proof.
+move=> hit; have hr : 0<=index target ids<size ids by smt(index_ge0 index_mem).
+have hh := dlist_insert [] (index target ids) (size ids-1) (dlist [0..M-1] n) _ _; first 2 by smt().
+smt().
+qed.
