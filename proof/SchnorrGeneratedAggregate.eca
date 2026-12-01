@@ -243,18 +243,28 @@ exact (AggUFBudget.stopped_ll A terminate).
 qed.
 end section AtDescription.
 
-lemma generated_agg_uf &m : is_finite (support grpgen) =>
- hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+lemma generated_agg_uf_overflow &m : is_finite (support grpgen) =>
  Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
- qgen%r*(`|Pr[Generated(RealDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]|+(qchal+2)%r/F.p%r).
+ qgen%r*(`|Pr[Generated(RealDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]|+(qchal+2)%r/F.p%r)
+ + Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
 proof.
-move=> hf hb.
-have hn := paper_native_agg_uf_normalized A &m qchal_ok qsign_ok qgen_ok terminate hb.
+move=> hf.
+have hn := paper_native_agg_uf_overflow A &m qchal_ok qsign_ok qgen_ok terminate.
 have hsel := native_selection (AggUFBudget.Capped(AggUFBudget.Stopped(A))) &m.
 rewrite (condition_ContinuingUF (Selected(AggUFBudget.Stopped(A))) &m) -(condition (ContinuingUF(Selected(AggUFBudget.Stopped(A)))) &m) in hsel.
 have h := generated_ddh_bound (ContinuingUF(Selected(AggUFBudget.Stopped(A)))) (NativeUF(Selected(AggUFBudget.Stopped(A))))
  ((qchal+1+qsign*(qchal+qsign))%r/F.p%r + qgen%r*(qchal+2)%r/F.p%r) qgen%r &m hf _ _; first by smt(qgen_ok).
 + move=> g hg; have hp := per_description_selected g &m; smt().
+smt().
+qed.
+lemma generated_agg_uf &m : is_finite (support grpgen) =>
+ hoare [AggUFBudget.PaperSession(A).main : true ==> AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res] <= (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*(`|Pr[Generated(RealDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res]|+(qchal+2)%r/F.p%r).
+proof.
+move=> hf hb; have bound := generated_agg_uf_overflow &m hf.
+have hz : Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]=0%r
+ by byphoare (: true ==> !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
 smt().
 qed.
 end section Sample_aggregate.

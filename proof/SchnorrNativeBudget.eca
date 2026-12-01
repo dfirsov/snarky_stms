@@ -392,6 +392,60 @@ by sim (: ={glob UniformRO,glob MS.MSO,glob D}).
 qed.
 section RealAggUF.
 declare module A <: MS.Adv_AggUF {-UniformRO,-MS.MSO,-Stop,-Abort,-Count,-MeterKeys,-AggUFBudget.Limit}.
+local module St = AggUFBudget.Stopped(A).
+local module Logged = AggUFBudget.Logged(St).
+local module Cap = AggUFBudget.Capped(St).
+local lemma finish_ll : islossless AggUFFinish(Native,UniformRO).run.
+proof.
+proc; sp; if; last by auto.
+seq 1 : true => //; first by call real_akey_ll.
+if; [call real_aver_ll | ]; auto.
+qed.
+lemma paper_native_agg_uf_overflow &m :
+ 0<=qchal => 0<=qsign => 1<=qgen =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res]
+ <= Pr[MS.AggUF(Native,UniformRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res]
+ + Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> hq hs hg ha; have hal := AggUFBudget.stopped_ll A ha.
+have hm := AggUFBudget.session_upto St hal hq _ hs; first by smt().
+have hp := paper_agguf UniformRO Native A &m real_akey_ll real_aver_ll.
+rewrite (score_agguf (AggUFAdapter(A)) &m) in hp.
+have logeq : Pr[AggUFScore(AggUFAdapter(A)).main() @ &m : res] =
+ Pr[AggUFScore(Logged).main() @ &m : res].
++ have -> : Pr[AggUFScore(AggUFAdapter(A)).main() @ &m : res]=Pr[AggUFScore(St).main() @ &m : res].
+  - byequiv => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+    inline AggUFBudget.Session(AggUFAdapter(A)).main AggUFBudget.Session(St).main
+     AggUFAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run St(UniformRO,MS.MSO(Native,UniformRO)).run.
+    wp; call (: ={glob UniformRO,glob MS.MSO,glob Stop}); 1..4: by sim.
+    by inline *; auto => /> /#.
+  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc.
+  call (: ={glob UniformRO,glob MS.MSO}); first by sim.
+  call (AggUFBudget.session_log St); by auto => />.
+have good : Pr[AggUFScore(Logged).main() @ &m : res /\ AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] <=
+ Pr[AggUFScore(Cap).main() @ &m : res].
++ byequiv (: ={glob A,glob Stop} ==> (res{1} /\ AggUFBudget.within Count.c{1} MeterKeys.ng{1} MeterKeys.ns{1} => res{2})) => //.
+  proc; seq 1 1 : (AggUFBudget.within Count.c{1} MeterKeys.ng{1} MeterKeys.ns{1} => ={r,glob UniformRO,glob MS.MSO}).
+  - symmetry; call hm; by auto => /> /#.
+  case (AggUFBudget.within Count.c{1} MeterKeys.ng{1} MeterKeys.ns{1}).
+  - call (_ : ={arg,glob UniformRO,glob MS.MSO} ==> ={res}); first by sim.
+    by auto => /> /#.
+  call{1} finish_ll; call{2} finish_ll; by auto => /> /#.
+have over : Pr[AggUFScore(Logged).main() @ &m : res /\ !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] <=
+ Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
++ byequiv (: ={glob A} ==> Count.c{1}=Count.c{2} /\ ={glob MeterKeys}) => //; proc*.
+  inline{1} AggUFScore(Logged).main; wp; call{1} finish_ll.
+  call (AggUFBudget.paper_counts A); by auto.
+rewrite (score_agguf Cap &m).
+have split_score : Pr[AggUFScore(Logged).main() @ &m : res] =
+ Pr[AggUFScore(Logged).main() @ &m : res /\ AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] +
+ Pr[AggUFScore(Logged).main() @ &m : res /\ !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+ by rewrite Pr[mu_split AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+smt().
+qed.
+
 lemma paper_native_agg_uf_normalized &m :
  0<=qchal => 0<=qsign => 1<=qgen =>
  (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
@@ -400,23 +454,9 @@ lemma paper_native_agg_uf_normalized &m :
  Pr[PaperAggUF(Native,UniformRO,A).main() @ &m : res]
  <= Pr[MS.AggUF(Native,UniformRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res].
 proof.
-move=> hq hs hg ha hb.
-have hal := AggUFBudget.stopped_ll A ha.
-have hm := AggUFBudget.session_normalized (AggUFBudget.Stopped(A)) hal hq _ hs (AggUFBudget.paper_budget A hb);
- first by smt().
-have h0 := paper_agguf UniformRO Native A &m real_akey_ll real_aver_ll.
-have h1 : Pr[MS.AggUF(Native,UniformRO,AggUFAdapter(A)).main() @ &m : res] =
- Pr[MS.AggUF(Native,UniformRO,AggUFBudget.Capped(AggUFBudget.Stopped(A))).main() @ &m : res].
-+ rewrite (score_agguf (AggUFAdapter(A)) &m) (score_agguf (AggUFBudget.Capped(AggUFBudget.Stopped(A))) &m).
-  have -> : Pr[AggUFScore(AggUFAdapter(A)).main() @ &m : res] =
-     Pr[AggUFScore(AggUFBudget.Stopped(A)).main() @ &m : res].
-  - byequiv => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
-    inline AggUFBudget.Session(AggUFAdapter(A)).main AggUFBudget.Session(AggUFBudget.Stopped(A)).main
-      AggUFAdapter(A,UniformRO,MS.MSO(Native,UniformRO)).run AggUFBudget.Stopped(A,UniformRO,MS.MSO(Native,UniformRO)).run.
-    wp; call (: ={glob UniformRO,glob MS.MSO,glob Stop}); 1..4: by sim.
-    by inline *; auto => /> /#.
-  byequiv (: ={glob A,glob Stop} ==> ={res}) => //; proc; call (: ={glob UniformRO,glob MS.MSO}); first by sim.
-  call hm; by auto => /> /#.
+move=> hq hs hg ha hb; have h := paper_native_agg_uf_overflow &m hq hs hg ha.
+have hz : Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]=0%r
+ by byphoare (: true ==> !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
 smt().
 qed.
 end section RealAggUF.

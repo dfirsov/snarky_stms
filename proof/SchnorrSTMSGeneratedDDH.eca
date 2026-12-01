@@ -1,0 +1,42 @@
+(* Generated-group DDH for the aggregate-forgery term of paper STMS UF.
+   Any excess over the chosen query limits is scored on the actual native
+   run of the concrete aggregate reduction. *)
+require import AllCore Distr Finite.
+require SchnorrSTMSGeneratedSource.
+clone include SchnorrSTMSGeneratedSource.
+
+section AggregateDDH.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Native,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Native,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Native,glob Hash}].
+
+declare axiom injective_encoding d u v : N.member d u => N.member d v => N.encode d u=N.encode d v => u=v.
+lemma sampled_aggregate_ddh &m :
+ is_finite (support N.grpgen) => 0<=N.qchal => 0<=N.qsign => 1<=N.qgen =>
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),T.MachinePS,T.Extractor,T.FO,T.BPS(Native,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Native,Hash,T.MachinePS,T.FO,T.BAvk(Native,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + (N.qchal+1+N.qsign*(N.qchal+N.qsign))%r/N.F.p%r
+  + N.qgen%r*(`|Pr[N.Generated(N.RealDH(DDHAggregate)).main() @ &m : res]-
+                   Pr[N.Generated(N.RandomDH(DDHAggregate)).main() @ &m : res]|+(N.qchal+2)%r/N.F.p%r)
+  + Pr[N.AggUFBudget.PaperSession(PaperAggregate).main() @ &m :
+      !N.AggUFBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns]
+  + Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res].
+proof.
+move=> hf hq hs hg hd hw hc.
+have h0 := sampled_compiled_modular keys_ll pstart_ll pstep_ll xstart_ll xstep_ll setup_plus_sim &m hd hw hc.
+have ha := N.generated_agg_uf_overflow PaperAggregate injective_encoding _ hq hs hg &m hf.
++ move=> R O; exact (paper_aggregate_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll R O).
+smt().
+qed.
+end section AggregateDDH.
