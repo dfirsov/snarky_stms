@@ -144,6 +144,47 @@ module PaperOracleUnGrind (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:L
  ]
 }.
 
+module DomainPaperUGO (D:MessageSpace) (S:MS.Scheme) = {
+ proc gen = PaperUGO(S).gen
+ proc corrupt = PaperUGO(S).corrupt
+ proc reveal(i:int,x:ms_msg) : sig option = {
+   var r,s,ok; r <- None;
+   if (!Abort.failed) {
+     ok <@ D(FO).contains(UGO.pms,x);
+     if (i \in UGO.hon /\ ok) {
+       UGO.rvld.[x] <- odflt fset0 UGO.rvld.[x] `|` fset1 i;
+       s <@ S(FO).sig(UGO.pms,oget UGO.sk.[i],x);
+       r <- Some s;
+     } else { Abort.failed <- true; }
+   }
+   return r;
+ }
+}.
+module HandleUGO (O:UGOracles) = {
+ proc gen = GuardUGO(O).gen
+ proc corrupt = GuardUGO(O).corrupt
+ proc reveal(i:int,x:ms_msg) : sig option = {
+   var r; r <- None;
+   if (i \in Registry.hon) { r <@ O.reveal(i,x); }
+   return r;
+ }
+}.
+module HandleUG (A:Adv_UnGrind) (R:MS.Oracle) (O:UGOracles) = {
+ proc setw(p:ms_pp,c:vc_pp,k:hk) : int list = {
+   var w; Registry.p <- p; Registry.hon <- fset0; Registry.cor <- fset0;
+   w <@ A(R,HandleUGO(O)).setw(p,c,k); Registry.nn <- size w;
+   return w;
+ }
+ proc forge = A(R,HandleUGO(O)).forge
+}.
+module DomainPaperUnGrind (D:MessageSpace) (V:OracleVC) (J:OracleProjection) (S:MS.Scheme) (H:LH.Scheme)
+ (A:Adv_UnGrind) = PaperOracleUnGrind(V,J,S,H,A) with {
+ proc main [
+   ^w<@ ~ { w <@ A(AbortRO,DomainPaperUGO(D,S)).setw(UGO.pms,UGO.pvc,UGO.hk); }
+   ^if.4 ~ { (u,vks,sl) <@ A(AbortRO,DomainPaperUGO(D,S)).forge(); }
+ ]
+}.
+
 section Check.
 declare module V <: OracleVC {-FO}.
 declare module J <: OracleProjection {-FO,-V}.
@@ -356,13 +397,14 @@ conseq eqv (commit_value h p y) => //.
 move=> &1 [#] ha hh ho hy; by exists (glob V){1} FO.h{1} arg{1}.
 qed.
 
-local lemma reveal_query i0 x rv0 :
+local lemma reveal_query i0 x rv0 (m0:msg) side :
  equiv [MSc(Log).sig ~ ByHandle(MO).sign :
  ={glob MSc,FO.h,PS.Traced.tr} /\ arg{1}=(UGO.pms{2},oget UGO.sk{2}.[i0],x) /\
- arg{2}=(i0,x) /\ i0 \in UGO.hon{2} /\ MS.msp UGO.pms{2} x /\ UGO.rvld{2}=rv0 ==>
+ arg{2}=(i0,m0,side) /\ app_msp m0 /\ x=signed_encoding m0 side /\ i0 \in UGO.hon{2} /\ MS.msp UGO.pms{2} x /\ UGO.rvld{2}=rv0 ==>
  ={res,glob MSc,FO.h,PS.Traced.tr} /\ UGO.rvld{2}=add_reveal rv0 x i0].
 proof.
-proc*; inline{2} ByHandle(MO).sign U.reveal; sp; rcondt{2} 1; first by auto => /> /#.
+proc*; inline{2} ByHandle(MO).sign; sp; rcondt{2} 1; first by auto => /> /#.
+inline{2} U.reveal; sp; rcondt{2} 1; first by auto => /> /#.
 wp; call sign_trace; by auto => />; rewrite /add_reveal /MS.signed_on.
 qed.
 lemma signing_share_reveal h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
@@ -387,16 +429,16 @@ proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1
 if; first by auto => /> /#.
 + sp; if; first by auto => /> /#.
   - sp; seq 1 1 : (#pre /\ ={stop} /\ has_reveal h par.`1.`3 ws0 UGO.rvld{2} i0 m0.`1 ks0).
-    * exlim UGO.rvld{2} => rv0; call (reveal_query i0 (enc_top m0.`1) rv0).
-      auto => />; rewrite /mdom; smt(app_msp_ms reveal_topic omap_present).
+    * exlim UGO.rvld{2} => rv0; call (reveal_query i0 (enc_top m0.`1) rv0 m0 true).
+      auto => />; rewrite /signed_encoding /mdom; smt(app_msp_ms reveal_topic omap_present).
     seq 1 1 : (#pre /\ ={zf}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
     sp; if; first by auto => /> /#.
     * seq 1 1 : (#pre /\ ={v}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
       if; first by auto => /> /#.
       + seq 1 1 : (#pre /\ ={p}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
         if; first by auto => /> /#.
-        - exlim UGO.rvld{2} => rv0; wp; call (reveal_query i0 (enc_full m0) rv0).
-          auto => />; rewrite /mdom; smt(app_msp_ms reveal_body).
+        - exlim UGO.rvld{2} => rv0; wp; call (reveal_query i0 (enc_full m0) rv0 m0 false).
+          auto => />; rewrite /signed_encoding /mdom; smt(app_msp_ms reveal_body).
         by auto => />.
       by auto => />.
     by auto => />.
@@ -888,6 +930,82 @@ lemma real_lottery_ungrindability &m :
  Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2] <=
  Pr[PaperOracleUnGrind(V,J,MSc,H,GuardUG(ExtractedSlots(V,J,MSc,H,P,X,A))).main() @ &m : res].
 proof. have := counted_score &m; have := score_plain &m; rewrite (reveal_paper_target &m); smt(). qed.
+declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-UGO,-SlotContext,-Abort,-Registry,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
+declare axiom membership h pm x : phoare [Dom(FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
+declare axiom app_domain h pm (m:msg) : app_msp m =>
+ domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
+local module QD = DomainPaperUGO(Dom,MSc).
+local module HG = HandleUGO(QD).
+local lemma encoded_reveal :
+ equiv [ByHandle(RevealMS(UGO(MSc,FO))).sign ~ ByHandle(RevealMS(HG)).sign :
+ ={arg,glob MSc,FO.h,glob UGO} /\ Registry.hon{2}=UGO.hon{1} /\ !Abort.failed{2} ==>
+ ={res,glob MSc,FO.h,glob UGO} /\ !Abort.failed{2}].
+proof.
+proc; sp; if => //.
+inline UGO(MSc,FO).reveal HG.reveal; sp; if; first by auto => />; rewrite /signed_encoding; smt(app_msp_ms).
++ inline QD.reveal; sp; rcondt{2} 1; first by auto => /> /#.
+  exlim FO.h{2},UGO.pms{2},m{2},topic_side{2} => h0 pm0 msg0 side.
+  seq 0 1 : (#pre /\ ok{2}).
+  - call{2} (membership h0 pm0 (signed_encoding msg0 side)).
+    by auto => />; rewrite /signed_encoding; smt(app_domain).
+  rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={FO.h}); first by sim.
+  by auto => /> /#.
+by auto => />.
+qed.
+local lemma domain_lottery_target &m :
+ Pr[Plain.main() @ &m : res] =
+ Pr[DomainPaperUnGrind(Dom,V,J,MSc,H,HandleUG(D)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} ==> ={res}) => //; proc.
+seq 14 15 : (={w,b,glob MSc,glob H,glob P,glob X,glob A,glob FO,glob UGO,
+ glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2} /\
+ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+ Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=size w{1}).
++ inline HandleUG(D,AbortRO,QD).setw.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2}
+     ==> ={res,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,
+     glob STMS.STMSO,SlotContext.trap} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO}) / (!Abort.failed{2}) : (={w,ok,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap});
+      try by proc; inline AbortRO.get FO.get; auto => /> /#; try by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  call (: ={glob FO}); first by sim.
+  by inline FO.init; auto => /> /#.
+if => //.
+seq 4 4 : (ks{1}=vks{2} /\ ={u,sl,b,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
++ call (_ : ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,
+               SlotContext.trap,glob UGO} /\ !Abort.failed{2} /\
+    Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+    Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}
+    ==> ={res,glob V,glob J,glob MSc,glob H,glob FO,glob UGO} /\ !Abort.failed{2}).
+  - proc; sim (FO.get ~ AbortRO.get : ={glob FO})
+      (UGO(MSc,FO).gen ~ HG.gen : ={glob UGO,glob MSc,glob FO})
+      (UGO(MSc,FO).corrupt ~ HG.corrupt : ={glob UGO,glob MSc,glob FO})
+      (ByHandle(RevealMS(UGO(MSc,FO))).sign ~ ByHandle(RevealMS(HG)).sign : ={glob UGO,glob MSc,glob FO})
+      / (!Abort.failed{2} /\ Registry.p{2}=UGO.pms{1} /\ Registry.hon{2}=UGO.hon{1} /\
+      Registry.cor{2}=UGO.cor{1} /\ Registry.nn{2}=UGO.nn{1}) :
+      (={e,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SlotContext.trap,glob UGO}).
+    * conseq encoded_reveal => /> /#.
+    * proc*; inline *; by auto => /> /#.
+    * proc*; inline HG.gen UGO(MSc,FO).gen QD.gen.
+      sp; if => //; last by auto => /> /#.
+      sp; rcondt{2} 1; first by auto => /> /#.
+      rcondt{2} 1; first by auto => /> /#.
+      sp; rcondt{2} 1; first by auto => /> /#.
+      if => //; last by auto => /> /#.
+      wp; call (: ={glob FO}); first by sim.
+      by auto => /> /#.
+    * proc*; inline AbortRO.get FO.get; by auto => /> /#.
+  by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+by sim.
+qed.
+lemma real_domain_lottery_ungrindability &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2] <=
+ Pr[DomainPaperUnGrind(Dom,V,J,MSc,H,HandleUG(ExtractedSlots(V,J,MSc,H,P,X,A))).main() @ &m : res].
+proof. have := counted_score &m; have := score_plain &m; rewrite (domain_lottery_target &m); smt(). qed.
 end section LotteryGame.
 
 section PaperUnforgeability.
@@ -963,5 +1081,46 @@ have check : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h
 have hu := paper_uf_counted_signatures V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace ms_setup_trace ver_value akey_value asig_value aver_value prj hv sign_trace gen_trace &m.
 have hl := real_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace setup_trace hash_gen_trace sign_trace gen_trace setup_valid commitment ver_value akey_value asig_value aver_value check proj_value hash_value positive_position verify_ll extract_ll relation_ll &m.
 rewrite /counted_candidate in hl; smt().
+qed.
+declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-SlotContext,-UGO,-Registry,-SuppliedVC,-MS.MSO,-SuppliedMS,-MP.Handles,-MP.Abort,-MP.MS.MSO,-Public,-Stop,-Abort,-Watch,-Budget,-CntO,-V,-J,-MSc,-H,-P,-X,-A}.
+declare axiom membership h pm x : phoare [Dom(FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
+declare axiom app_domain h pm (m:msg) : app_msp m =>
+ domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
+
+local module Trial = ExtractTrial(V,J,MSc,H,P,X,PaperUFAdapter(A)).
+local lemma registry_cases &m :
+ Pr[Trial.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2] <=
+ Pr[Trial.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2] +
+ Pr[Trial.main() @ &m : (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2)] +
+ Pr[Trial.main() @ &m : counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2].
+proof.
+have sub : Pr[Trial.main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2] <=
+ Pr[Trial.main() @ &m : (individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2 \/ (consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2)) \/ counted_candidate FO.h STMS.STMSO.pp.`1 STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.vk STMS.STMSO.cor STMS.STMSO.sgnd res.`2]
+ by rewrite Pr[mu_sub] /individually_bad /counted_candidate /consistent_registry /#.
+move: sub; rewrite Pr[mu_or] Pr[mu_or]; smt(mu_bounded).
+qed.
+
+lemma paper_oracle_domain_modular_iii &m :
+ Pr[PaperUF(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,J,MSc,H),P,X,FO,ForgePrefix(OracleSTMS(V,J,MSc,H,P),PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CollisionSearch(V,J,MSc,H,P,PaperUFAdapter(A))).main() @ &m : res] +
+ 2%r * Pr[DomainPaperBatch(Dom,MSc,ExtractedBatch(V,J,MSc,H,P,X,PaperUFAdapter(A))).main() @ &m : res] +
+ Pr[DomainPaperAggUF(Dom,MSc,HandleAggregate(ExtractedAggregate(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] +
+ Pr[DomainPaperUnGrind(Dom,V,J,MSc,H,HandleUG(ExtractedSlots(V,J,MSc,H,P,X,PaperUFAdapter(A)))).main() @ &m : res].
+proof.
+have prj : forall h p s, hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]
+ by move=> h p s; conseq (proj_value h p s).
+have hv : forall h k l, hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]
+ by move=> h k l; conseq (hash_value h k l).
+have check : forall h p c i y o, hoare [V(FO).verify : arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]
+ by move=> h p c i y o; conseq (check_open h p c i y o).
+have hu := paper_uf_consistent_registries V J MSc H P X A augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commitment check_open positive_position open_registry setup_trace &m.
+have hb := real_domain_batch_soundness V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace ver_value akey_value asig_value aver_value check prj hv Dom membership app_domain &m.
+have ha := real_domain_aggregate_unforgeability V J MSc H P X (PaperUFAdapter(A)) setup_valid commitment ms_setup_trace sign_trace gen_trace ver_value akey_value asig_value aver_value check prj hv positive_position Dom membership app_domain &m.
+have hl := real_domain_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) ms_setup_trace setup_trace hash_gen_trace sign_trace gen_trace setup_valid commitment ver_value akey_value asig_value aver_value check proj_value hash_value positive_position verify_ll extract_ll relation_ll Dom membership app_domain &m.
+have cases := registry_cases &m.
+rewrite /consistent_registry in cases; rewrite /consistent_registry in ha; smt().
 qed.
 end section PaperUnforgeability.

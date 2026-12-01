@@ -66,8 +66,10 @@ op counted_positions cor vkm nn sg (c:candidate) =
  cor `|` STMS.substituted vkm c.`1 nn `|` STMS.signers sg c.`3.`1 c.`1.
 op counted_shares cor vkm nn sg (e:recovered) =
  all (fun (g:share) => g.`s_pos \in counted_positions cor vkm nn sg (oget e).`1) (oget e).`2.
+op submitted_keys (c:candidate) (z:share list) =
+ if app_msp c.`3 then map (fun g => g.`s_vk) z else [].
 op aggregate_submission h pm (c:candidate) (z:share list) =
- (enc_top c.`3.`1, map (fun g => g.`s_vk) z, oget (asig_f h pm (top_list z))).
+ (enc_top c.`3.`1, submitted_keys c z, oget (asig_f h pm (top_list z))).
 op aggregate_accept h pm (vkm:(int,vk) fmap) (hon:int fset) ms (r:ms_msg*vk list*ms_asig) =
  MS.msp pm r.`1 /\ 1<=size r.`2 /\
  (exists i, i \in hon /\ !(i \in MS.signed_on ms r.`1) /\
@@ -100,7 +102,8 @@ move: hgn; rewrite /counted_positions !in_fsetU !negb_or => -[#] hnc' hns hnsg.
 have hvkm : vkm.[g.`s_pos]=Some g.`s_vk.
 + move: hns; rewrite /STMS.substituted mem_oflist mem_filter mem_range /STMS.nth1; smt().
 have hhon : g.`s_pos \in hon by smt().
-rewrite /aggregate_accept /aggregate_submission /=; do! split => //; first smt(size_map ge1_t).
+have adm : app_msp c.`3 by move: hmd; rewrite /mdom.
+rewrite /aggregate_accept /aggregate_submission /submitted_keys adm /=; do! split => //; first smt(size_map ge1_t).
 exists g.`s_pos; rewrite hhon hvkm /=; split; last by apply/map_f.
 apply/negP => /hsg [vks' [hi' hak']].
 have hin : (c.`3.`1,vks') \in sg.
@@ -109,17 +112,21 @@ have heq := no_registry_clash h p.`3 ws sg c hreg c.`3.`1 vks' hin _; first by m
 by apply hnsg; move: heq hi' => /= ->.
 qed.
 
+op signed_encoding (m:msg) (topic_side:bool) = if topic_side then enc_top m.`1 else enc_full m.
+
 module ByHandle (MO:MS.GOracles) = {
- proc sign(i:int,x:ms_msg) : sig = {
-   var r; r <@ MO.sign(i,x); return oget r;
+ proc sign(i:int,m:msg,topic_side:bool) : sig = {
+   var r; r <- None;
+   if (app_msp m) { r <@ MO.sign(i,signed_encoding m topic_side); }
+   return oget r;
  }
 }.
 module HandleSig (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
  (P:PS.PS) (O:MS.Oracle) (MO:MS.GOracles) =
  SignatureAlgorithms(V,J,MSc,H,P,PS.Traced(O)) with {
  proc sig [
-   5.2.^stop<@ ~ { stop <@ ByHandle(MO).sign(i,enc_top m.`1); }
-   5.2.^if.^if.^if.^sb<@ ~ { sb <@ ByHandle(MO).sign(i,enc_full m); }
+   5.2.^stop<@ ~ { stop <@ ByHandle(MO).sign(i,m,true); }
+   5.2.^if.^if.^if.^sb<@ ~ { sb <@ ByHandle(MO).sign(i,m,false); }
  ]
 }.
 module HandleOracles (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
@@ -151,7 +158,7 @@ module ExtractedAggregate (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:L
    r <@ HandleTrial(V,J,MSc,H,P,X,A,O,MO).main();
    (c,z) <- oget r.`2;
    tau <@ MSc(O).asig(pm,top_list z);
-   return (enc_top c.`3.`1,map (fun g => g.`s_vk) z,oget tau);
+   return (enc_top c.`3.`1,submitted_keys c z,oget tau);
  }
 }.
 
@@ -159,6 +166,43 @@ op aligned_handles (pp:rpp*ps_pp) (vk1:(int,vk) fmap) (hon1 cor1:int fset)
  (pm:ms_pp) (vk2:(int,vk) fmap) (hon2 cor2:int fset) =
  pm=pp.`1.`1 /\ vk2=vk1 /\ hon2=hon1 /\ cor2=cor1 /\
  (forall i, vk1.[i]<>None => i \in hon1 \/ i \in cor1).
+
+module HandleGuard (O:MS.GOracles) = {
+ proc gen = MP.Guard(O).gen
+ proc corrupt = MP.Guard(O).corrupt
+ proc sign(i:int,m:ms_msg) : sig option = {
+   var r; r <- None;
+   if (i \in MP.Handles.hon) { r <@ O.sign(i,m); }
+   return r;
+ }
+}.
+module HandleAggregate (A:MS.Adv_AggUF) (O:MS.Oracle) (Q:MS.GOracles) = {
+ proc run(p:ms_pp) : ms_msg * vk list * ms_asig = {
+   var r; MP.Handles.init(p);
+   r <@ A(O,HandleGuard(Q)).run(p);
+   return r;
+ }
+}.
+module DomainAggFinish (D:MessageSpace) (S:MS.Scheme) = {
+ proc run(m:ms_msg,vks:vk list,t:ms_asig) : bool = {
+   var ok,avk,b;
+   b <- false; ok <@ D(FO).contains(MP.MS.MSO.pp,m);
+   if (ok /\ 1<=size vks /\
+       (exists i, i \in MP.MS.MSO.hon /\ i \notin MP.MS.signed_on MP.MS.MSO.sgnd m /\
+        MP.MS.MSO.vk.[i]<>None /\ oget MP.MS.MSO.vk.[i] \in vks)) {
+     avk <@ S(FO).akey(MP.MS.MSO.pp,vks);
+     if (avk<>None) { b <@ S(FO).aver(MP.MS.MSO.pp,oget avk,m,t); }
+   }
+   return b;
+ }
+}.
+module DomainPaperAggUF (D:MessageSpace) (S:MS.Scheme) (A:MS.Adv_AggUF) =
+ MP.PaperAggUF(S,FO,A) with {
+ proc main [
+   ^r<@ ~ { r <@ A(MP.PaperRO(FO),DomainPaperO(D,S,FO)).run(MP.MS.MSO.pp); }
+   ^if.^b<@ ~ { b <@ DomainAggFinish(D,S).run(r); }
+ ]
+}.
 
 section Forward.
 declare module V <: OracleVC {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO}.
@@ -185,21 +229,19 @@ have eqv : equiv [V(Log).commit ~ V(FO).commit : ={arg,glob V,FO.h} ==> ={res}]
 conseq eqv (commit_value h p y) => //.
 move=> &1 [#] ha hh ho hy; by exists (glob V){1} FO.h{1} arg{1}.
 qed.
-local lemma honest_query h pv ws sg i0 tp ks (x:ms_msg) :
+local lemma honest_query h pv ws sg i0 tp ks (x:ms_msg) (m0:msg) side :
  equiv [MSc(Log).sig ~ ByHandle(MO).sign :
  ={glob MSc,FO.h,PS.Traced.tr} /\
  (x=enc_top tp /\ keyval h pv ks ws=Some tp.`1 \/ exists m, x=enc_full m) /\
- arg{1}=(MS.MSO.pp{2},oget MS.MSO.sk{2}.[i0],x) /\ arg{2}=(i0,x) /\
+ arg{1}=(MS.MSO.pp{2},oget MS.MSO.sk{2}.[i0],x) /\ arg{2}=(i0,m0,side) /\ app_msp m0 /\ x=signed_encoding m0 side /\
  i0 \in MS.MSO.hon{2} /\ MS.msp MS.MSO.pp{2} x /\
  pending_signature h pv ws sg MS.MSO.sgnd{2} i0 tp ks ==>
  ={res,glob MSc,FO.h,PS.Traced.tr} /\ pending_signature h pv ws sg MS.MSO.sgnd{2} i0 tp ks].
 proof.
-proc*; inline{2} ByHandle(MO).sign MO.sign.
+proc*; inline{2} ByHandle(MO).sign; sp; rcondt{2} 1; first by auto => /> /#.
+inline{2} MO.sign;
 sp; rcondt{2} 1; first by auto => /> /#.
-wp; call sign_trace; auto => /> &2 kind _ _ hp.
-case: kind => [[-> hk]|[m ->]].
-+ apply pending_signature_top => //.
-by apply pending_signature_full.
+wp; call sign_trace; auto => />; smt(pending_signature_top pending_signature_full).
 qed.
 lemma signing_share_forward h (par:rpp*ps_pp) ks0 ws0 i0 j0 m0 sg :
  equiv [SignatureAlgorithms(V,J,MSc,H,P,PS.Traced(FO)).sig ~ HandleSig(V,J,MSc,H,P,FO,MS.MSO(MSc,FO)).sig :
@@ -222,16 +264,16 @@ proc; seq 4 4 : (#pre /\ ={ca,k,pms,pvc,r} /\ r{1}=None /\ (pms,k,pvc){1}=par.`1
 if; first by auto => /> /#.
 + sp; if; first by auto => /> /#.
   - sp; seq 1 1 : (#pre /\ ={stop}).
-    * call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_top m0.`1)).
-      by auto => />; rewrite /mdom; smt(app_msp_ms).
+    * call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_top m0.`1) m0 true).
+      by auto => />; rewrite /signed_encoding /mdom; smt(app_msp_ms).
     seq 1 1 : (#pre /\ ={zf}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
     sp; if; first by auto => /> /#.
     * seq 1 1 : (#pre /\ ={v}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
       if; first by auto => /> /#.
       + seq 1 1 : (#pre /\ ={p}); first by call (: ={FO.h,PS.Traced.tr}); [sim | auto].
         if; first by auto => /> /#.
-        - wp; call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_full m0)).
-          auto => />; rewrite /mdom; smt(app_msp_ms).
+        - wp; call (honest_query h par.`1.`3 ws0 sg i0 m0.`1 ks0 (enc_full m0) m0 false).
+          auto => />; rewrite /signed_encoding /mdom; smt(app_msp_ms).
         by auto => />.
       by auto => />.
     by auto => />.
@@ -612,6 +654,79 @@ lemma real_aggregate_unforgeability &m :
  !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] <=
  Pr[MP.PaperAggUF(MSc,FO,MP.GuardAggUF(ExtractedAggregate(V,J,MSc,H,P,X,A))).main() @ &m : res].
 proof. have := uncounted_score &m; by rewrite (ms_score &m) (handle_aggregate_target &m). qed.
+declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-MS.MSO,-SuppliedMS,-MP.Abort,-MP.Handles,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
+declare axiom membership h pm x : phoare [Dom(FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
+declare axiom app_domain h pm (m:msg) : app_msp m =>
+ domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
+local module QD = DomainPaperO(Dom,MSc,FO).
+local module HG = HandleGuard(QD).
+
+local lemma encoded_sign :
+ equiv [ByHandle(MO).sign ~ ByHandle(HG).sign :
+ ={arg,glob MSc,FO.h} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\
+ MP.Handles.hon{2}=MS.MSO.hon{1} /\ !MP.Abort.failed{2} ==>
+ ={res,glob MSc,FO.h} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2}].
+proof.
+proc; sp; if => //.
+inline MO.sign HG.sign; sp; if; first by auto => />; rewrite /signed_encoding; smt(app_msp_ms).
++ inline QD.sign; sp; rcondt{2} 1; first by auto => /> /#.
+  exlim FO.h{2},MP.MS.MSO.pp{2},m{2},topic_side{2} => h0 pm0 msg0 side.
+  seq 0 1 : (#pre /\ ok{2}).
+  - call{2} (membership h0 pm0 (signed_encoding msg0 side)).
+    by auto => />; rewrite /signed_encoding; smt(app_domain).
+  rcondt{2} 1; first by auto => /> /#.
+  wp; call (: ={FO.h}); first by sim.
+  by auto => />; rewrite /MP.MS.signed_on /#.
+by auto => />.
+qed.
+local lemma domain_aggregate_target &m :
+ Pr[MS.AggUF(MSc,FO,D).main() @ &m : res] =
+ Pr[DomainPaperAggUF(Dom,MSc,HandleAggregate(D)).main() @ &m : res].
+proof.
+byequiv (: ={glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} ==> ={res}) => //; proc.
+seq 4 5 : ((m,vks,t){1}=r{2} /\ ={b,glob MSc,glob FO} /\ !b{1} /\
+ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\ (r{2}.`2<>[] => exists (m:msg), app_msp m /\ r{2}.`1=enc_top m.`1)).
++ inline HandleAggregate(D,MP.PaperRO(FO),QD).run MP.Handles.init.
+  wp; call (_ : ={arg,glob FO,glob MSc,glob H,glob P,glob X,glob A,glob V,glob J,glob PS.Traced,glob STMS.STMSO,SuppliedMS.p} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} ==>
+    ={res,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2} /\ (res{2}.`2<>[] => exists (m:msg), app_msp m /\ res{2}.`1=enc_top m.`1)).
+  - proc; sim (FO.get ~ MP.PaperRO(FO).get : ={glob FO})
+      (MS.MSO(MSc,FO).gen ~ HG.gen : ={glob FO,glob MSc})
+      (MS.MSO(MSc,FO).corrupt ~ HG.corrupt : ={glob FO,glob MSc})
+      (ByHandle(MO).sign ~ ByHandle(HG).sign : ={glob FO,glob MSc})
+      / ((glob MS.MSO){1}=(glob MP.MS.MSO){2} /\ !MP.Abort.failed{2} /\
+ MS.MSO.pp{1}=MP.Handles.pp{2} /\ MS.MSO.hon{1}=MP.Handles.hon{2} /\ MS.MSO.cor{1}=MP.Handles.cor{2}) : (={tau,c,z,glob MSc,glob FO}).
+    * by rewrite /submitted_keys; smt().
+    * conseq encoded_sign => /> /#.
+    * proc*; inline *; by auto => /> /#.
+    * proc*; inline HG.gen QD.gen; sp; rcondt{2} 1; first by auto => /> /#.
+      inline MS.MSO(MSc,FO).gen MP.MS.MSO(MSc,FO).gen; sp; if => //.
+      + wp; call (: ={glob FO}); first by sim.
+        by auto => /> /#.
+      by auto => /> /#.
+    * proc*; inline MP.PaperRO(FO).get FO.get; by auto => /> /#.
+  inline MS.MSO(MSc,FO).init MP.MS.MSO(MSc,FO).init; wp; call (: ={glob FO}); first by sim.
+  inline FO.init; by auto => /> /#.
+rcondt{2} 1; first by auto => /> /#.
+inline DomainAggFinish(Dom,MSc).run; sp.
+exlim FO.h{2},MP.MS.MSO.pp{2},m{2} => h0 pm0 x0.
+seq 0 1 : (#pre /\ ok{2}=domain_at h0 pm0 x0).
++ call{2} (membership h0 pm0 x0); by auto => />.
+if; first by auto => />; rewrite /MP.MS.signed_on /MS.signed_on; smt(app_domain app_msp_ms size_ge0 size_eq0).
++ seq 1 1 : (={avk,glob MSc,glob FO} /\ (glob MS.MSO){1}=(glob MP.MS.MSO){2}
+    /\ m{1}=m{2} /\ t{1}=t{2} /\ !b{1} /\ !b0{2}).
+  - call (: ={glob FO}); first by sim. by auto => /> /#.
+  sp; if => //; last by auto => /> /#.
+  wp; call (: ={glob FO}); first by sim. by auto => /> /#.
+by auto => /> /#.
+qed.
+lemma real_domain_aggregate_unforgeability &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : consistent_registry FO.h STMS.STMSO.pp.`1.`3 STMS.STMSO.ws STMS.STMSO.sgnd res.`2 /\
+ !counted_shares STMS.STMSO.cor STMS.STMSO.vk STMS.STMSO.nn STMS.STMSO.sgnd res.`2] <=
+ Pr[DomainPaperAggUF(Dom,MSc,HandleAggregate(ExtractedAggregate(V,J,MSc,H,P,X,A))).main() @ &m : res].
+proof. have := uncounted_score &m; by rewrite (ms_score &m) (domain_aggregate_target &m). qed.
 end section AggregateGame.
 
 section PaperAggregate.
