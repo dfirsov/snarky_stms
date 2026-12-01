@@ -11,7 +11,7 @@ module Ready (R:T.MS.Oracle) = {
 section NativeCalls.
 declare module R <: N.MS.Oracle {-Side}.
 local module View = NativeOracle(Ready(Route(R))).
-local lemma read : equiv [View.get ~ R.get : ={arg,glob R} ==> ={res,glob R}].
+lemma routed_read : equiv [NativeOracle(Ready(Route(R))).get ~ R.get : ={arg,glob R} ==> ={res,glob R}].
 proof.
 proc*; inline{1} View.get Ready(Route(R)).get Route(R).get; sp.
 match OQ{1} 1; first by move=> &2; auto => />; smt().
@@ -19,9 +19,9 @@ match SchnorrQuery{1} 1; first by move=> &2; auto => />; smt().
 wp; call (: true); by auto => /> /#.
 qed.
 lemma routed_sig : equiv [Native(Ready(Route(R))).sig ~ N.Native(R).sig : ={arg,glob R} ==> ={res,glob R}].
-proof. proc; wp; call read; wp; rnd; wp; call read; by auto. qed.
+proof. proc; wp; call routed_read; wp; rnd; wp; call routed_read; by auto. qed.
 lemma routed_ver : equiv [Native(Ready(Route(R))).ver ~ N.Native(R).ver : ={arg,glob R} ==> ={res,glob R}].
-proof. proc; sp; if => //; wp; call read; wp; call read; by auto. qed.
+proof. proc; sp; if => //; wp; call routed_read; wp; call routed_read; by auto. qed.
 lemma routed_aver : equiv [Native(Ready(Route(R))).aver ~ N.Native(R).aver : ={arg,glob R} ==> ={res,glob R}].
 proof.
 proc; sp; if => //; while (={pp,avk,m,t,b,i,glob R}).

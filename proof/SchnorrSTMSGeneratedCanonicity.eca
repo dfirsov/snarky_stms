@@ -1,0 +1,72 @@
+(* Transport the lottery canonicity game to a native Schnorr candidate
+   experiment. Canonical values are evaluated by the finalizer. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedLottery.
+clone include SchnorrSTMSGeneratedLottery.
+
+module CanonTest (B:T.Adv_ProjCanon) (R:T.MS.Oracle) = {
+ proc test() : bool = {
+   var l,b;
+   T.MS.MSO(Native,Ready(R)).init();
+   l <@ B(Ready(R),T.MS.MSO(Native,Ready(R))).run(T.MS.MSO.pp);
+   b <@ N.OracleFinish(NativeOracle(Ready(R))).run(T.MS.MSO.pp,l);
+   return b;
+ }
+}.
+module CanonWithSide (B:T.Adv_ProjCanon) (R:N.MS.Oracle) (G:N.MS.GOracles) = {
+ proc run(p:N.pp) : (N.elem*N.msg*N.sig) list = {
+   var l; Side.init(); l <@ B(Route(R),G).run(p); return l;
+ }
+}.
+
+lemma canonical_observer (B <: T.Adv_ProjCanon {-T.FO,-T.MS.MSO}) &m :
+ Pr[T.ProjCanon(Native,B).main() @ &m : res]=Pr[Composed(CanonTest(B)).main() @ &m : res].
+proof.
+byequiv (: ={glob B} ==> ={res}) => //; proc; inline CanonTest(B,T.FO).test.
+seq 4 3 : (={l,T.FO.h,glob T.MS.MSO} /\ !b{1}).
++ wp; call (: ={T.FO.h,glob T.MS.MSO}); 1..4: by sim.
+  by inline *; auto.
+inline N.OracleFinish(NativeOracle(Ready(T.FO))).run; sp.
+if; [by auto => /> /# | | by auto => /> /#].
+wp; while (p{2}=T.MS.MSO.pp{1} /\ l{1}=l0{2} /\ k{1}=i{2} /\ b{1}=b1{2} /\ ={T.FO.h}).
++ inline{2} NativeOracle(Ready(T.FO)).get Ready(T.FO).get T.FO.get.
+  wp; call (: ={T.FO.h}); first by sim.
+  by auto => />; rewrite /T.val /canonical /T.omega /honest /native_part /N.projection /=; smt().
+auto => /> /#.
+qed.
+lemma uniform_canonicity (B <: T.Adv_ProjCanon {-Side,-T.MS.MSO,-T.FO,-N.MS.MSO,-N.UniformRO,-N.HashRO.RO,-N.HashRO.FRO,-N.Eager.FunRO}) &m :
+ Pr[T.ProjCanon(Native,B).main() @ &m : res]=Pr[N.LazyTrial(N.CanonicalTrial(CanonWithSide(B))).main() @ &m : res].
+proof.
+rewrite (canonical_observer B &m) (native_oracle (CanonTest(B)) &m).
+byequiv (: ={glob B} ==> ={res}) => //; proc.
+inline NativeTrial(CanonTest(B),N.UniformRO).play CanonTest(B,Route(N.UniformRO)).test
+ N.CanonicalTrial(CanonWithSide(B),N.UniformRO).play CanonWithSide(B,N.UniformRO,G2).run.
+wp; call (: ={glob N.UniformRO}); first last.
++ swap{1} 2 1; wp; call (: ={glob Side,glob N.UniformRO} /\ (glob T.MS.MSO){1}=(glob N.MS.MSO){2}).
+  - by conseq handles_gen => /> /#.
+  - by conseq handles_corrupt => /> /#.
+  - by conseq handles_sign => /> /#.
+  - by sim.
+  inline G1.init G2.init Native(Ready(Route(N.UniformRO))).setup N.Native(N.UniformRO).setup.
+  inline Side.init N.UniformRO.init; auto.
+sp; if; [by auto => /> /# | | by auto => /> /#].
+while (={p,l,i,b,glob N.UniformRO}).
++ wp; call (routed_read N.UniformRO).
+  wp; call (routed_ver N.UniformRO); auto.
+auto => /> /#.
+qed.
+
+lemma sampled_lottery_canonicity &m limit : 0<=limit =>
+ Pr[T.ProjCanon(Native,Canonical).main() @ &m : res] <= limit%r/N.F.p%r +
+ Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m :
+  limit<N.CanonicalRun.used+N.CanonicalRun.outputs].
+proof.
+move=> hl.
+rewrite (uniform_canonicity Canonical &m) (N.score_canonicity (CanonWithSide(Canonical)) &m).
+have h := N.sampled_canonicity (CanonWithSide(Canonical)) limit &m hl.
+have ht : Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m :
+ res /\ !(N.CanonicalRun.used+N.CanonicalRun.outputs<=limit)] <=
+ Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m :
+ limit<N.CanonicalRun.used+N.CanonicalRun.outputs] by rewrite Pr[mu_sub] /#.
+rewrite Pr[mu_split (N.CanonicalRun.used+N.CanonicalRun.outputs<=limit)]; smt().
+qed.
