@@ -1,0 +1,274 @@
+(* Modular (iii) followed by the four-term RO bound for an extracted
+   reduction equipped with a rewindable implementation of its two phases. *)
+require import AllCore Distr List FMap FSet.
+require STMSOracleVCLotteryMachineBounds LotteryCount RealExp.
+clone include STMSOracleVCLotteryMachineBounds.
+
+import B.
+
+section Represented.
+declare module V <: M.OracleVC {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore}.
+declare module Dm <: AuxMember {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V}.
+declare module Jp <: AuxProject {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm}.
+declare module S <: B.Scheme {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp}.
+declare module G <: B.KeyGen {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S}.
+declare module P <: M.PS.PS {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G}.
+declare module X <: M.PS.Extractor {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G, -P}.
+declare module UF <: M.STMS.Adv_UF {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G, -P, -X}.
+declare module As <: B.Attacker {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G, -P}.
+declare module Com <: B.A.CommitEval {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G, -P, -As}.
+declare module Setup <: B.A.CommitSetup {
+ -M.FO, -M.PS.Traced, -M.STMS.STMSO, -M.SlotContext, -M.UGO, -M.Registry, -M.SuppliedVC, -M.MS.MSO, -M.SuppliedMS,
+ -M.MP.Handles, -M.MP.Abort, -M.MP.MS.MSO, -M.Public, -M.Stop, -M.Abort, -M.Watch, -M.Budget, -M.CntO, -A.L.Stop,
+ -A.L.FO, -A.L.UGO, -Weights, -Table, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.UCore, -A.C.ALG, -A.C.HG,
+ -A.C.HGL, -A.C.GLP, -A.C.LC.CO, -A.L.MS.MSO, -A.C.UOL, -A.C.HE, -A.C.UOP, -A.C.HPP, -A.C.Drive, -A.C.HLog,
+ -A.C.Fix, -A.C.FRun, -A.C.CFix, -A.SharedCore, -A.LiveCore, -V, -Dm, -Jp, -S, -G, -P, -As, -Com}.
+
+local module D = Both(Dm,Jp).
+local module Sig = B.MS(S).
+local module H = B.Hash(G).
+local module J = IndividualProject(Jp).
+local module Dom = IndividualMember(Dm).
+local module Raw = M.HandleUG(M.ExtractedSlots(V,J,Sig,H,P,X,M.PaperUFAdapter(UF))).
+local module Step = B.A.C.Drive(Sig,B.Checked(As)).
+
+(* The intermediate relation connects the private states left by the two
+   weight procedures. The challenger installs the declared weights before
+   the forgery procedures run. *)
+declare op between_phases : (glob M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)))) ->
+  (glob B.A.C.Drive(B.MS(S),B.Checked(As))) -> bool.
+declare axiom weights_execution : equiv [M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)),
+  M.AbortRO,M.DomainPaperUGO(IndividualMember(Dm),B.MS(S))).setw ~ B.A.C.Drive(B.MS(S),B.Checked(As),M.AbortRO,
+  M.DomainPaperUGO(Domain(Both(Dm,Jp)),B.MS(S))).setw :
+ ={arg, glob M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF))), glob B.A.C.Drive(B.MS(S),
+   B.Checked(As)), glob V, glob Both(Dm,Jp), glob B.MS(S), glob B.Hash(G), glob M.FO, glob M.UGO, glob M.Abort} ==>
+ ={res, glob V, glob Both(Dm,Jp), glob B.MS(S), glob B.Hash(G), glob M.FO, glob M.UGO, glob M.Abort} /\
+ between_phases (glob M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)))){1} (glob
+   B.A.C.Drive(B.MS(S),B.Checked(As))){2}].
+declare axiom forgery_execution : equiv [M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)),
+  M.AbortRO,M.DomainPaperUGO(IndividualMember(Dm),B.MS(S))).forge ~ B.A.C.Drive(B.MS(S),B.Checked(As),M.AbortRO,
+  M.DomainPaperUGO(Domain(Both(Dm,Jp)),B.MS(S))).forge :
+ ={glob V, glob Both(Dm,Jp), glob B.MS(S), glob B.Hash(G), glob M.FO, glob M.UGO, glob M.Abort} /\
+ between_phases (glob M.HandleUG(M.ExtractedSlots(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)))){1} (glob
+   B.A.C.Drive(B.MS(S),B.Checked(As))){2} ==>
+ ={res, glob V, glob Both(Dm,Jp), glob B.MS(S), glob B.Hash(G), glob M.FO, glob M.UGO, glob M.Abort}].
+
+lemma represented_lottery_score &m :
+ Pr[M.DomainPaperUnGrind(IndividualMember(Dm),V,IndividualProject(Jp),B.MS(S),B.Hash(G),M.HandleUG(M.ExtractedSlots(V,
+   IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,M.PaperUFAdapter(UF)))).main() @ &m : res] =
+ Pr[M.DomainPaperUnGrind(Domain(Both(Dm,Jp)),V,Project(Both(Dm,Jp)),B.MS(S),B.Hash(G),B.A.C.Drive(B.MS(S),B.Checked(As))).main() @ &m : res].
+proof.
+byequiv (: ={glob Raw, glob Step, glob V, glob D, glob Sig, glob H} ==> ={res}) => //.
+proc.
+seq 15 15 : (={w,b,glob V,glob D,glob Sig,glob H,glob M.FO,glob M.UGO,glob M.Abort} /\
+ between_phases (glob Raw){1} (glob Step){2}).
++ seq 14 14 : (={b,glob Raw,glob Step,glob V,glob D,glob Sig,glob H,glob M.FO,glob M.UGO,glob M.Abort}).
+  - by sim.
+  call weights_execution; by auto.
+if; [by auto | | by auto].
+seq 4 4 : (={u,vks,sl,b,glob V,glob D,glob Sig,glob H,glob M.FO,glob M.UGO,glob M.Abort}).
++ call forgery_execution; by auto.
+by sim.
+qed.
+(* Component hypotheses of modular part (iii). *)
+import M.
+declare axiom augmented_setup :
+ equiv [P(OracleRS(V,IndividualProject(Jp),B.MS(S),B.Hash(G),FO),FO).setup ~ X(PS.Traced(FO)).setup_plus : ={arg,glob V,glob
+   IndividualProject(Jp),glob B.MS(S),glob B.Hash(G),glob P,FO.h} ==>
+ res{1}=res{2}.`1 /\ ={glob V,glob IndividualProject(Jp),glob B.MS(S),glob B.Hash(G),glob P,FO.h}].
+declare axiom verify_ll : islossless P(OracleRS(V,IndividualProject(Jp),B.MS(S),B.Hash(G),PS.Traced(FO)),PS.Traced(FO)).verify.
+declare axiom extract_ll : islossless X(PS.Traced(FO)).extract.
+declare axiom relation_ll : islossless OracleRS(V,IndividualProject(Jp),B.MS(S),B.Hash(G),FO).eval.
+declare axiom commit_frame (g:glob V) : phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom setup_valid : hoare [V(FO).setup : true ==> commitment_parameters (auxiliary FO.h) res].
+declare axiom commit_correct h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ commitment_parameters (auxiliary h) p /\ admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+declare axiom check_open h p c i y o : phoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o]=1%r.
+declare axiom positive_position h p c i y o : verifies h p c i y o => 1<=i.
+declare axiom open_registry h p y i : phoare [CommitOpen(V,FO).run :
+ arg=(p,y,i) /\ FO.h=h /\ commitment_parameters (auxiliary h) p /\ admissible y /\ 1<=i<=size y
+ ==> opens h p y i res]=1%r.
+(* The VC setup uses the VC oracle domain, so its calls add no PS
+   transcript entries. Its private setup coins stay with the challenger. *)
+declare axiom setup_trace : equiv [V(PS.Traced(FO)).setup ~ V(FO).setup :
+ ={glob V,FO.h,PS.Traced.tr} ==> ={res,glob V,FO.h,PS.Traced.tr}].
+
+declare axiom ms_setup_trace : equiv [B.MS(S,PS.Traced(FO)).setup ~ B.MS(S,FO).setup :
+ ={glob B.MS(S),FO.h,PS.Traced.tr} ==> ={res,glob B.MS(S),FO.h,PS.Traced.tr}].
+declare axiom ver_value h p k m s : phoare [B.MS(S,FO).ver :
+ arg=(p,k,m,s) /\ FO.h=h ==> res=verify (auxiliary h) p k m s]=1%r.
+declare axiom akey_value h p ks : phoare [B.MS(S,FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks]=1%r.
+declare axiom asig_value h p l : phoare [B.MS(S,FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l]=1%r.
+declare axiom aver_value h p k m u : phoare [B.MS(S,FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
+
+declare axiom proj_value h p s : phoare [IndividualProject(Jp,FO).proj : arg=(p,s) /\ FO.h=h ==> res=projection (auxiliary h) p s]=1%r.
+declare axiom hash_value h k l : phoare [B.Hash(G,FO).eval : arg=(k,l) /\ FO.h=h ==> res=R.hval h (R.hq k l)]=1%r.
+declare axiom sign_trace : equiv [B.MS(S,PS.Traced(FO)).sig ~ B.MS(S,FO).sig :
+ ={arg,glob B.MS(S),FO.h,PS.Traced.tr} ==> ={res,glob B.MS(S),FO.h,PS.Traced.tr}].
+declare axiom gen_trace : equiv [B.MS(S,PS.Traced(FO)).gen ~ B.MS(S,FO).gen :
+ ={arg,glob B.MS(S),FO.h,PS.Traced.tr} ==> ={res,glob B.MS(S),FO.h,PS.Traced.tr}].
+
+declare axiom hash_gen_trace : equiv [B.Hash(G,PS.Traced(FO)).gen ~ B.Hash(G,FO).gen :
+ ={glob B.Hash(G),FO.h,PS.Traced.tr} ==> ={res,glob B.Hash(G),FO.h,PS.Traced.tr}].
+
+declare axiom membership h pm x : phoare [IndividualMember(Dm,FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=member (auxiliary h) pm x]=1%r.
+declare axiom ms_parameters : hoare [B.MS(S,FO).setup : true ==> parameters (auxiliary FO.h) res].
+declare axiom app_domain h pm (m:msg) : parameters (auxiliary h) pm => R.app_msp m =>
+ member (auxiliary h) pm (R.enc_top m.`1) /\ member (auxiliary h) pm (R.enc_full m).
+
+(* Component contracts and budgets of the RO lottery bound. *)
+import B.
+declare axiom member_spec g p x : phoare [Both(Dm,Jp,Table).contains :
+ Table.g=g /\ arg=(p,x) ==> res=member g p x]=1%r.
+declare axiom proj_spec g p t : phoare [Both(Dm,Jp,Table).project :
+ Table.g=g /\ arg=(p,t) ==> res=projection g p t]=1%r.
+declare axiom com_eval g p ks ws : phoare [Com(Table).eval :
+ Table.g=g /\ arg=(p,ks,ws) ==> res=registry_key g p ks ws]=1%r.
+declare axiom com_setup g : equiv [Setup(Table).run ~ A.SetupDraw.run :
+ Table.g{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom honest_setup g : hoare [S(Table).setup : Table.g=g ==> parameters g res].
+declare axiom honest_gen g p : hoare [S(Table).gen : Table.g=g /\ arg=p /\ parameters g p ==> key_ok g p res.`1 res.`2].
+declare axiom honest_sign g p k v x (st:glob S) : phoare [S(Table).sig :
+ Table.g=g /\ arg=(p,k,x) /\ key_ok g p k v /\ member g p x /\ (glob S)=st ==>
+ projection g p res=honest_at g p k x /\ (glob S)=st]=1%r.
+declare axiom verify_spec g p v x t (st:glob S) : phoare [S(Table).ver :
+ Table.g=g /\ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify g p v x t /\ (glob S)=st]=1%r.
+declare axiom hpar_hq k x : A.L.hpar (R.hq k x)=Some (k,x).
+declare axiom honesty g p k v x : key_ok g p k v => member g p x => honest_at g p k x=A.C.val g p v x.
+declare axiom contexts g p tp : parameters g p => R.topic_valid tp => member g p (R.enc_top tp).
+declare axiom phi_exp : A.L.phi_exp.
+declare axiom qlot_ge0 : 0<=A.L.qlot.
+declare axiom positions_ge0 : 0<=A.C.nN.
+declare axiom ms_st (O <: A.C.FOracle {-S}) (s:glob S) :
+ hoare [S(O).setup : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).gen : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).check : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).sig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).ver : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).akey : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).asig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).aver : (glob S)=s ==> (glob S)=s].
+declare axiom gen_st (O <: A.C.FOracle {-G}) (s:glob G) :
+ hoare [G(O).gen : (glob G)=s ==> (glob G)=s].
+declare axiom snapshot (s:glob As) : phoare [As(A.C.OmO,A.C.ALI(B.MS(S),B.Hash(G),A.C.OmO)).getState :
+ (glob As)=s ==> (glob As)=s]=1%r.
+declare axiom ms_setup_ll : islossless S(Table).setup.
+declare axiom ms_gen_ll : islossless S(Table).gen.
+declare axiom ms_sign_ll : islossless S(Table).sig.
+declare axiom ms_verify_ll : islossless S(Table).ver.
+declare axiom hash_gen_ll : islossless G(Table).gen.
+declare axiom positions_bound : hoare [M.DomainPaperUnGrind(Domain(Both(Dm,Jp)),V,Project(Both(Dm,Jp)),B.MS(S),B.Hash(G),
+  A.C.Drive(B.MS(S),Checked(As))).main :
+ true ==> odflt 0 Weights.count<=A.C.nN].
+declare axiom queries_bound : hoare [M.DomainPaperUnGrind(Domain(Both(Dm,Jp)),V,Project(Both(Dm,Jp)),B.MS(S),A.C.HLog(B.Hash(G)),
+  A.C.Drive(B.MS(S),Checked(As))).main :
+ true ==> card (A.C.Drive.qs `|` A.C.HLog.q)<=A.L.qlot].
+declare axiom As_rew : exists (fA : (glob As) -> attacker_state),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(B.MS(S),B.Hash(G),A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(B.MS(S),B.Hash(G),A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(B.MS(S),B.Hash(G),A.C.OmO)).setState.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(B.MS(S),B.Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(B.MS(S),B.Hash(G)),A.LiveFix(Both(Dm,
+  Jp),Checked(As),Com))).loop.
+
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+local module Replay = A.SharedReplay(A.C.ALI(Sig,H),A.LiveFix(D,Checked(As),Com),Com).
+declare axiom completion_preserves_replay (st:glob A.SharedReplay(A.C.ALI(B.MS(S),B.Hash(G)),A.LiveFix(Both(Dm,Jp),Checked(As),Com),Com)) :
+ phoare [M.Components(V,Project(Both(Dm,Jp)),B.MS(S),B.Hash(G),P,M.FO).complete :
+ (glob A.SharedReplay(A.C.ALI(B.MS(S),B.Hash(G)),A.LiveFix(Both(Dm,Jp),Checked(As),Com),Com))=st ==> (glob A.SharedReplay(A.C.ALI(B.MS(S),
+   B.Hash(G)),A.LiveFix(Both(Dm,Jp),Checked(As),Com),Com))=st]=1%r.
+
+lemma represented_modular_iii_ro_bounds &m :
+ Pr[PaperUF(OracleSTMS(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P),UF).main() @ &m : res] <=
+ Pr[PS.Extract(OracleRS(V,IndividualProject(Jp),B.MS(S),B.Hash(G)),P,X,FO,ForgePrefix(OracleSTMS(V,IndividualProject(Jp),B.MS(S),
+   B.Hash(G),P),PaperUFAdapter(UF))).main() @ &m : res] +
+ Pr[OracleBinding(V,OpeningAdversary(V,ExtractedRegistry(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,PaperUFAdapter(UF)))).main() @ &m : res] +
+ Pr[PaperAvkCR(OracleSTMS(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P),FO,CollisionSearch(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,
+   PaperUFAdapter(UF))).main() @ &m : res] +
+ 2%r * Pr[DomainPaperBatch(IndividualMember(Dm),B.MS(S),ExtractedBatch(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,
+   PaperUFAdapter(UF))).main() @ &m : res] +
+ Pr[DomainPaperAggUF(IndividualMember(Dm),B.MS(S),HandleAggregate(ExtractedAggregate(V,IndividualProject(Jp),B.MS(S),B.Hash(G),P,X,
+   PaperUFAdapter(UF)))).main() @ &m : res] +
+ RealExp.sqrt (A.L.qlot%r * Pr[M.PaperAvkCR(M.OracleSTMS(V,Project(Both(Dm,Jp)),B.MS(S),B.Hash(G),P),M.FO,BindingToAVK(V,
+   A.SharedReplay(A.C.ALI(B.MS(S),B.Hash(G)),A.LiveFix(Both(Dm,Jp),Checked(As),Com),Com))).main() @ &m : res])
+ + Pr[A.NativeCanon(Both(Dm,Jp),B.MS(S),A.LiveCanonicalReduction(Both(Dm,Jp),A.C.ALI(B.MS(S),B.Hash(G)),Checked(As),Setup,
+   Com)).main(R.dO) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(Both(Dm,Jp),B.MS(S),A.LivePredictionReduction(Both(Dm,Jp),A.C.ALI(B.MS(S),B.Hash(G)),
+   Checked(As),Setup,Com)).main(R.dO) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt R.n (R.phi R.alpha) R.t.
+
+proof.
+have modular := M.paper_oracle_domain_modular_iii V J Sig H P X UF
+ augmented_setup verify_ll extract_ll relation_ll commit_frame setup_valid commit_correct check_open
+ positive_position open_registry setup_trace ms_setup_trace ver_value akey_value asig_value aver_value
+ proj_value hash_value sign_trace gen_trace hash_gen_trace Dom membership ms_parameters app_domain &m.
+have lottery := modular_ungrind_ro_avk_bounds V D S G As Com Setup member_spec proj_spec
+ com_eval com_setup honest_setup honest_gen honest_sign verify_spec hpar_hq honesty contexts phi_exp
+ qlot_ge0 positions_ge0 ms_st gen_st snapshot ms_setup_ll ms_gen_ll ms_sign_ll ms_verify_ll hash_gen_ll
+ positions_bound queries_bound As_rew replay_ll setup_law commit_correct P _ &m.
++ move=> st; proc*; exlim (glob Replay) => before.
+  call (completion_preserves_replay before); by auto => /> /#.
+have stages := represented_lottery_score &m.
+smt().
+qed.
+end section Represented.

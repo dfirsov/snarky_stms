@@ -66,6 +66,15 @@ clone LotteryPaperBounds as B with
  A.L.enc_lot_distinct by exact R.enc_lot_distinct,
  A.defined_context by exact registry_context, A.encode_injective by exact R.enc_top_inj.
 
+module type AuxMember (O:B.A.C.FOracle) = { proc contains(p:R.ms_pp,x:R.ms_msg) : bool }.
+module type AuxProject (O:B.A.C.FOracle) = { proc project(p:R.ms_pp,s:R.sig) : R.sproj option }.
+module Both (Dm:AuxMember) (Jp:AuxProject) (O:B.A.C.FOracle) = {
+ proc contains = Dm(O).contains
+ proc project = Jp(O).project
+}.
+module IndividualMember (Dm:AuxMember) (O:M.MS.Oracle) = { proc contains = Dm(B.A.C.OmR(O)).contains }.
+module IndividualProject (Jp:AuxProject) (O:M.MS.Oracle) = { proc proj = Jp(B.A.C.OmR(O)).project }.
+
 module SampleOracles = {
  proc init() : unit = {
    var g;

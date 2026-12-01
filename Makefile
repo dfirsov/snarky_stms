@@ -58,7 +58,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/LotteryOraclePrediction.eca proof/LotteryOracleFamily.eca proof/LotteryOracleExperiments.eca \
        proof/LotteryOraclePointwise.eca proof/LotteryOracleMixture.eca proof/LotteryOracleBounds.eca \
        proof/LotteryPaperSource.eca proof/LotteryPaperMonitor.eca proof/LotteryPaperBounds.eca proof/STMSOracleVCCoverageCosts.eca proof/STMSOracleVCHandleCosts.eca proof/STMSOracleVCBatchBudget.eca proof/STMSOracleVCLotteryRO.eca proof/STMSOracleVCLotterySource.eca proof/STMSOracleVCLotteryExtracted.eca proof/STMSOracleVCLotteryQueries.eca proof/STMSOracleVCLotteryBinding.eca proof/STMSOracleVCLotteryComposition.eca \
-       proof/STMSOracleVCLotteryMachine.eca proof/STMSOracleVCLotteryMachineBounds.eca
+       proof/STMSOracleVCLotteryMachine.eca proof/STMSOracleVCLotteryMachineBounds.eca proof/STMSOracleVCRepresentedComposition.eca
 
 .PHONY: check
 check: $(SAMPLED_EXECUTION)

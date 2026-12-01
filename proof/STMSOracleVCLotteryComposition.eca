@@ -5,15 +5,6 @@ require STMSOracleVCLotteryExtracted.
 clone include STMSOracleVCLotteryExtracted.
 import M.
 
-module type AuxMember (O:B.A.C.FOracle) = { proc contains(p:R.ms_pp,x:R.ms_msg) : bool }.
-module type AuxProject (O:B.A.C.FOracle) = { proc project(p:R.ms_pp,s:R.sig) : R.sproj option }.
-module Both (Dm:AuxMember) (Jp:AuxProject) (O:B.A.C.FOracle) = {
- proc contains = Dm(O).contains
- proc project = Jp(O).project
-}.
-module IndividualMember (Dm:AuxMember) (O:M.MS.Oracle) = { proc contains = Dm(B.A.C.OmR(O)).contains }.
-module IndividualProject (Jp:AuxProject) (O:M.MS.Oracle) = { proc proj = Jp(B.A.C.OmR(O)).project }.
-
 section Composition.
 declare module V <: M.OracleVC {-M.FO,-M.PS.Traced,-M.STMS.STMSO,-M.SlotContext,-M.UGO,-M.Registry,-M.SuppliedVC,
  -M.MS.MSO,-M.SuppliedMS,-M.MP.Handles,-M.MP.Abort,-M.MP.MS.MSO,-M.Public,-M.Stop,-M.Abort,-M.Watch,-M.Budget,-M.CntO,
