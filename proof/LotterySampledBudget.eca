@@ -1,0 +1,78 @@
+(* Budgets on the sampled source hold at every auxiliary environment in
+   its support. Both observations are taken after the real finalizer. *)
+require import AllCore Distr FSet.
+require LotteryPointwise LotteryExpectation.
+clone include LotteryPointwise.
+import A.L.
+lemma kernel_state (K <: A.Reflection.RunnableRefl) : equiv [K.main ~ K.main :
+ ={arg,glob K} ==> ={res,glob K}].
+proof. by proc true. qed.
+section Budgets.
+declare module S <: A.L.MS.Scheme {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO}.
+declare module H <: A.L.LH.Scheme {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-S,-H}.
+
+local module Queries = {
+ proc main(g:A.environment) : bool = {
+   A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at(g);
+   return !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot);
+ }
+}.
+lemma support_queries law g :
+ hoare [A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).main : arg=law ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot] =>
+ g \in law =>
+ hoare [A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at : arg=g ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot].
+proof.
+move=> hb hg; bypr => &m ->.
+have same : equiv [A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at ~ A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at :
+ ={arg,glob A.SourceKernel(S,A.C.HLog(H),A.C.Drive(S,As))} ==> ={res,glob A.SourceKernel(S,A.C.HLog(H),A.C.Drive(S,As))}].
++ exact (kernel_state (A.SourceKernel(S,A.C.HLog(H),A.C.Drive(S,As)))).
+have observed : forall x, Pr[Queries.main(x) @ &m : res] =
+ Pr[A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at(x) @ &m : !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)].
++ move=> x; byequiv (: ={arg,glob A.SourceKernel(S,A.C.HLog(H),A.C.Drive(S,As))} ==> res{1}=!(card (A.C.Drive.qs{2} `|` A.C.HLog.q{2}) <= A.L.qlot)) => //.
+  proc*; inline{1} Queries.main; wp; call same; by auto.
+have zero : Pr[A.Mixture(Queries).main(law) @ &m : res]=0%r.
++ have -> : Pr[A.Mixture(Queries).main(law) @ &m : res]=
+   Pr[A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).main(law) @ &m : !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)].
+  - byequiv (: ={arg,glob A.SourceKernel(S,A.C.HLog(H),A.C.Drive(S,As))} ==> res{1}=!(card (A.C.Drive.qs{2} `|` A.C.HLog.q{2}) <= A.L.qlot)) => //.
+    proc; inline{1} Queries.main; wp.
+    call same.
+    by auto.
+  by byphoare (: arg=law ==> !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)) => //; hoare; conseq hb => /> /#.
+rewrite (A.sample_environment Queries law &m) in zero.
+rewrite -(observed g); apply (LotteryExpectation.score_zero law _ g _ zero hg).
+by move=> x; smt(mu_bounded).
+qed.
+
+local module Positions = {
+ proc main(g:A.environment) : bool = {
+   A.Source(S,H,A.C.Drive(S,As)).at(g);
+   return !(A.L.UGO.nn <= A.C.nN);
+ }
+}.
+lemma support_positions law g :
+ hoare [A.Source(S,H,A.C.Drive(S,As)).main : arg=law ==> A.L.UGO.nn <= A.C.nN] =>
+ g \in law =>
+ hoare [A.Source(S,H,A.C.Drive(S,As)).at : arg=g ==> A.L.UGO.nn <= A.C.nN].
+proof.
+move=> hb hg; bypr => &m ->.
+have same : equiv [A.Source(S,H,A.C.Drive(S,As)).at ~ A.Source(S,H,A.C.Drive(S,As)).at :
+ ={arg,glob A.SourceKernel(S,H,A.C.Drive(S,As))} ==> ={res,glob A.SourceKernel(S,H,A.C.Drive(S,As))}].
++ exact (kernel_state (A.SourceKernel(S,H,A.C.Drive(S,As)))).
+have observed : forall x, Pr[Positions.main(x) @ &m : res] =
+ Pr[A.Source(S,H,A.C.Drive(S,As)).at(x) @ &m : !(A.L.UGO.nn <= A.C.nN)].
++ move=> x; byequiv (: ={arg,glob A.SourceKernel(S,H,A.C.Drive(S,As))} ==> res{1}=!(A.L.UGO.nn{2} <= A.C.nN)) => //.
+  proc*; inline{1} Positions.main; wp; call same; by auto.
+have zero : Pr[A.Mixture(Positions).main(law) @ &m : res]=0%r.
++ have -> : Pr[A.Mixture(Positions).main(law) @ &m : res]=
+   Pr[A.Source(S,H,A.C.Drive(S,As)).main(law) @ &m : !(A.L.UGO.nn <= A.C.nN)].
+  - byequiv (: ={arg,glob A.SourceKernel(S,H,A.C.Drive(S,As))} ==> res{1}=!(A.L.UGO.nn{2} <= A.C.nN)) => //.
+    proc; inline{1} Positions.main; wp.
+    call same.
+    by auto.
+  by byphoare (: arg=law ==> !(A.L.UGO.nn <= A.C.nN)) => //; hoare; conseq hb => /> /#.
+rewrite (A.sample_environment Positions law &m) in zero.
+rewrite -(observed g); apply (LotteryExpectation.score_zero law _ g _ zero hg).
+by move=> x; smt(mu_bounded).
+qed.
+end section Budgets.

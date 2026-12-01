@@ -1,0 +1,167 @@
+(* Both source budgets are charged on the sampled experiment. The
+   reductions and the selector are fixed before any oracle is sampled. *)
+require import AllCore Distr List FMap FSet.
+require LotterySampledBudget LotteryExpectation LotteryCount.
+clone include LotterySampledBudget.
+section Sample.
+import A.L A.C.
+declare module MSc <: A.L.MS.Scheme {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore}.
+declare module H <: A.L.LH.Scheme {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore, -MSc}.
+declare module As <: A.C.Adv_UGS {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore, -MSc, -H}.
+declare module Com <: A.CommitEval {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore, -MSc, -H, -As}.
+declare module Setup <: A.CommitSetup {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore, -MSc, -H, -As, -Com}.
+declare op environment_law : A.environment distr.
+declare axiom law_ll : is_lossless environment_law.
+declare axiom setup_public g : equiv [Setup(A.C.OmO).run ~ A.SetupDraw.run :
+ A.C.omega A.L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom evaluate_public g p ks ws : phoare [Com(A.C.OmO).eval :
+ arg=(p,ks,ws) /\ A.C.omega A.L.FO.h=g ==> res=A.evaluate g p ks ws]=1%r.
+
+(* -------------------------------------------------------------------- *)
+(* Hypotheses                                                           *)
+
+(* The outer encoding <hk, .> is injective; Hash.Eval(hk, l) = H(<hk, l>). *)
+declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
+declare axiom eval_ro k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = hval FO.h (hq k x) /\ (glob H) = g] = 1%r.
+
+(* MS and Hash.Gen do not query H.                                       *)
+declare axiom hgen_noH :
+  equiv [H(FO).gen ~ H(FO).gen : ={arg, glob H} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob H}].
+declare axiom setup_noH :
+  equiv [MSc(FO).setup ~ MSc(FO).setup : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom gen_noH :
+  equiv [MSc(FO).gen ~ MSc(FO).gen : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom sig_noH :
+  equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+
+(* MS and Hash are stateless: their algorithms leave their state        *)
+(* unchanged, on any oracle.                                             *)
+declare axiom ms_st (RO <: MS.Oracle {-MSc}) (g : glob MSc) :
+     hoare [MSc(RO).setup : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).gen   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).check : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).sig   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).ver   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).akey  : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).asig  : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).aver  : (glob MSc) = g ==> (glob MSc) = g].
+declare axiom h_st (RO <: MS.Oracle {-H}) (g : glob H) :
+  hoare [H(RO).gen : (glob H) = g ==> (glob H) = g].
+
+(* MS.Ver is deterministic.                                              *)
+declare axiom ver_det pms v m s (g : glob MSc) :
+  phoare [MSc(FO).ver : arg = (pms, v, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms v m s /\ (glob MSc) = g] = 1%r.
+
+(* Honest parameters and keys; honest signatures project to A.C.val          *)
+(* ([def:ms-projection-canonicity]).                                    *)
+declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom mgen_ok pms :
+  hoare [MSc(FO).gen : arg = pms /\ pp_ok FO.h pms ==> kp_valid FO.h pms res.`1 res.`2].
+declare axiom sig_proj pms s v x (g : glob MSc) :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          /\ (glob MSc) = g
+          ==> MS.proj pms res = projf FO.h pms s x /\ (glob MSc) = g] = 1%r.
+declare axiom projf_val h pms s v x :
+  kp_valid h pms s v => MS.msp pms x => projf h pms s x = A.C.val (A.C.omega h) pms v x.
+
+(* Every context belongs to the message space of MS.                    *)
+declare axiom ctx_msp pms tp : MS.msp pms (A.encode tp).
+
+(* PPT: the algorithms and the adversary terminate.                     *)
+declare axiom msig_ll   : islossless MSc(FO).sig.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+declare axiom mgen_ll   : islossless MSc(FO).gen.
+declare axiom mver_ll   : islossless MSc(FO).ver.
+declare axiom hgen_ll   : islossless H(FO).gen.
+
+(* Q_lot and N, on Game UnGrind with the driven adversary: the       *)
+(* complete game makes at most Q_lot distinct raw lottery-hash queries *)
+(* (those of the adversary, A.C.Drive.qs, and of the finalizer, A.C.HLog.q;    *)
+(* the logs are ghost state), and SetW fixes at most N positions.      *)
+declare axiom ge0_qlot : 0 <= qlot.
+declare axiom ge0_nN : 0 <= A.C.nN.
+declare axiom ug_qlot :
+  hoare [A.Source(MSc, A.C.HLog(H), A.C.Drive(MSc, As)).main : arg=environment_law ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= qlot].
+declare axiom ug_nN :
+  hoare [A.Source(MSc, H, A.C.Drive(MSc, As)).main : arg=environment_law ==> UGO.nn <= A.C.nN].
+
+(* phi(r) = 1 - (1 - f)^r.                                              *)
+declare axiom hphi : A.L.phi_exp.
+
+(* Saving the adversary's state does not change it.                     *)
+declare axiom As_get (g : glob As) :
+  phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).getState : (glob As) = g ==> (glob As) = g] = 1%r.
+
+
+
+section At.
+declare op chosen : A.environment.
+local clone Pointwise as P with op point <- chosen.
+lemma fixing_each (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m : chosen \in environment_law =>
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(chosen) @ &m : res] <=
+ Pr[A.FixTrial(A.C.ALI(MSc,H),As,Com).at(chosen,e) @ &m : res]
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(chosen) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(chosen) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+move=> hg.
+apply (P.uniform_fixing_at MSc H As Com Setup setup_public evaluate_public hpar_hq eval_ro
+ hgen_noH setup_noH gen_noH sig_noH check_noH ver_noH akey_noH asig_noH aver_noH
+ ms_st h_st ver_det msetup_ok mgen_ok sig_proj projf_val ctx_msp msig_ll msetup_ll mgen_ll
+ mver_ll hgen_ll ge0_qlot ge0_nN _ _ hphi As_get e &m).
++ exact (support_queries MSc H As environment_law chosen ug_qlot hg).
++ exact (support_positions MSc H As environment_law chosen ug_nN hg).
+qed.
+end section At.
+lemma lottery_sampled_fixing (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m :
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).main(environment_law) @ &m : res] <=
+ Pr[A.FixTrial(A.C.ALI(MSc,H),As,Com).main(environment_law,e) @ &m : res]
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).main(environment_law) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).main(environment_law) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (A.source_mixture MSc H (A.C.Drive(MSc,As)) environment_law &m)
+ (A.fixing_mixture (A.C.ALI(MSc,H)) As Com e environment_law &m)
+ (A.canonicity_mixture MSc (A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))) environment_law &m)
+ (A.prediction_mixture MSc (A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))) environment_law &m).
+apply (LotteryExpectation.lottery_average environment_law _ _ _ _ _ _ law_ll).
++ by move=> x; smt(mu_bounded).
++ apply LotteryExpectation.bounded_score => x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
+by move=> x hx; exact (fixing_each x e &m hx).
+qed.
+end section Sample.

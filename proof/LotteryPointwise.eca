@@ -5,8 +5,7 @@ require import AllCore Distr List FMap FSet.
 require RealExp LotteryCount LotteryEnvironmentBounds.
 clone include LotteryEnvironmentBounds.
 abstract theory Pointwise.
-clone include BoundsAt.
-theory Instance = B.
+clone include BoundsAt rename [theory] "^B$" as "Instance".
 import A.L A.C.
 
 clone ComponentCall as MSetup with type input <- unit, type output <- ms_pp.
