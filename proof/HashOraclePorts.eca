@@ -1,0 +1,64 @@
+(* Couplings of ordinary public oracle calls and public algorithm calls. *)
+require import AllCore Distr List FMap FSet.
+require HashOracleBound.
+clone include HashOracleBound.
+
+op actual_aux (h:R.rin->R.rout) = (R.splitf h).`2.
+lemma actual_erase h : actual_aux (erase h)=aux h.
+proof. by apply fun_ext => x; rewrite /actual_aux /erase /R.splitf. qed.
+
+op label (x:pin) = with x=HQ a => R.HQ a with x=OQ _ => R.OQ witness.
+lemma label_inj : injective label.
+proof. by move=> [a|[]] [b|[]]. qed.
+lemma label_add s a : image label (s `|` fset1 (HQ a))=image label s `|` fset1 (R.HQ a).
+proof. by rewrite imageU image1. qed.
+lemma count_labels (s:pin fset) : card (image label s)=card s.
+proof. by apply inj_fcard_image; exact label_inj. qed.
+lemma has_label (s:pin fset) a : R.HQ a \in image label s <=> HQ a \in s.
+proof. rewrite imageP; split.
++ move=> [x [hx eqx]]; have eqv : label x=label (HQ a) by exact eqx.
+  by move: hx; rewrite (label_inj _ _ eqv).
+by move=> hx; exists (HQ a).
+qed.
+
+lemma aux_ports : equiv [PackedAux(Packed.FO).get ~ Auxiliary(R.FO).get :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /erase /aux. qed.
+lemma public_ports : equiv [View(Packed.FO).get ~ R.FO.get :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res}].
+proof. proc; inline *; auto => /> &1 &2; by case: (x{2}). qed.
+
+section Ports.
+declare module S <: AuxMS.Scheme {-Packed.FO,-R.FO,-Table}.
+declare module G <: KeyGen {-Packed.FO,-R.FO,-Table,-S}.
+lemma port_setup : equiv [S(PackedAux(Packed.FO)).setup ~ S(Auxiliary(R.FO)).setup :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_gen : equiv [S(PackedAux(Packed.FO)).gen ~ S(Auxiliary(R.FO)).gen :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_check : equiv [S(PackedAux(Packed.FO)).check ~ S(Auxiliary(R.FO)).check :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_sig : equiv [S(PackedAux(Packed.FO)).sig ~ S(Auxiliary(R.FO)).sig :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_ver : equiv [S(PackedAux(Packed.FO)).ver ~ S(Auxiliary(R.FO)).ver :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_akey : equiv [S(PackedAux(Packed.FO)).akey ~ S(Auxiliary(R.FO)).akey :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_asig : equiv [S(PackedAux(Packed.FO)).asig ~ S(Auxiliary(R.FO)).asig :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_aver : equiv [S(PackedAux(Packed.FO)).aver ~ S(Auxiliary(R.FO)).aver :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob S}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_keygen : equiv [G(PackedAux(Packed.FO)).gen ~ G(Auxiliary(R.FO)).gen :
+ ={arg,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res,glob G}].
+proof. proc (erase Packed.FO.h{1}=R.FO.h{2}) => //; conseq aux_ports => /> /#. qed.
+lemma port_hash : equiv [PackedHash(G,Packed.FO).eval ~ NativeHash(G,R.FO).eval :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /erase. qed.
+end section Ports.

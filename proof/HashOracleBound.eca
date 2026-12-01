@@ -1,0 +1,91 @@
+(* Apply the hash reduction with the auxiliary table in the comparison
+   parameters. All component hypotheses are on ordinary auxiliary queries. *)
+require import AllCore Distr List FMap FSet.
+require HashOracleLift.
+clone include HashOracleLift.
+
+section Bound.
+declare module S <: AuxMS.Scheme {-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log}.
+declare module G <: KeyGen {-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log,-S}.
+declare module A <: K.Adv_RandExtA {-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log,-S,-G}.
+declare axiom parameters : hoare [S(Table).setup : true ==> params_ok Table.g res].
+declare axiom keys p : hoare [S(Table).gen : arg=p /\ params_ok Table.g p ==> keys_ok Table.g p res.`1 res.`2].
+declare axiom signatures p s v m (state:glob S) : phoare [S(Table).sig :
+ arg=(p,s,m) /\ keys_ok Table.g p s v /\ member_at Table.g p m /\ (glob S)=state ==>
+ project_at Table.g p res=honest Table.g p s m /\ (glob S)=state]=1%r.
+declare axiom encoding w p s v x j : keys_ok w p s v => member_at w p x => 1<=j<=R.n =>
+ (honest w p s x<>None /\ K.inner v x j (oget (honest w p s x))<>None) <=> K.accepts p v x.
+declare axiom parses k l : R.hpar (R.hq k l)=Some (k,l).
+declare axiom decodes v x j z l : K.inner v x j z=Some l => R.dec l=Some z.
+declare axiom ms_ll (O <: AuxMS.Oracle {-S}) : islossless O.get =>
+ islossless S(O).setup /\ islossless S(O).gen /\ islossless S(O).sig /\ islossless S(O).check /\
+ islossless S(O).ver /\ islossless S(O).akey /\ islossless S(O).asig /\ islossless S(O).aver.
+declare axiom keygen_ll (O <: AuxMS.Oracle {-G}) : islossless O.get => islossless G(O).gen.
+declare axiom adversary_ll (RO <: R.MS.Oracle {-A}) (O <: R.RangeOracles {-A}) (MA <: K.MSAlg {-A})
+                   (HA <: K.HAlg {-A}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless A(RO, O, MA, HA).guess.
+local lemma lifted_ll (RO <: Packed.MS.Oracle {-A}) (O <: Packed.RangeOracles {-A}) (MA <: P.MSAlg {-A})
+                   (HA <: P.HAlg {-A}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless LiftAdversary(A,RO,O,MA,HA).guess.
+proof.
+move=> ro reveal challenge setup gen check sign verify akey asig aver kg he.
+proc; call (adversary_ll (View(RO)) O (EraseParameters(MA)) HA) => //; try by proc; auto.
++ by proc; sp; if; wp; call ro; auto.
++ by proc; wp; call setup; auto.
++ by proc; wp; call gen; auto.
++ by proc; wp; call check; auto.
++ by proc; wp; call sign; auto.
++ by proc; wp; call verify; auto.
++ by proc; wp; call akey; auto.
++ by proc; wp; call asig; auto.
++ by proc; wp; call aver; auto.
+qed.
+declare axiom budget_nonnegative : 0<=R.qlot.
+local module U = PackedMS(S).
+local module H = PackedHash(G).
+local module B = LiftAdversary(A).
+lemma packed_hash_bound &m :
+ Pr[P.RandExtA(PackedMS(S),PackedHash(G),Packed.FO,P.LogA(LiftAdversary(A))).main() @ &m : R.qlot < card P.Log.qs]=0%r =>
+ `|2%r*Pr[P.RandExtA(PackedMS(S),PackedHash(G),Packed.FO,LiftAdversary(A)).main() @ &m : res]-1%r| <=
+ R.qlot%r*Pr[Packed.MS.ProjPred(PackedMS(S),Packed.FO,P.BA(PackedMS(S),PackedHash(G),P.CapA(LiftAdversary(A)))).main() @ &m : res].
+proof.
+move=> q.
+have [#] ls lg lsg lc lv lk la lb := ms_ll (PackedAux(Packed.FO)) packed_aux_ll.
+apply (P.ro_hash_unpredictable_outputs_real_budget U H B parses decodes (hash_semantics S G)).
++ exact (keygen_aux_only S G).
++ proc; inline Packed.FO.get; wp; call (setup_aux_only S); auto => />; rewrite /Packed.omeq; smt().
++ proc; wp; call (gen_aux_only S); by auto => />.
++ proc; wp; call (sig_aux_only S); by auto => />.
++ proc; wp; call (check_aux_only S); by auto => />.
++ proc; wp; call (ver_aux_only S); by auto => />.
++ proc; wp; call (akey_aux_only S); by auto => />.
++ proc; wp; call (asig_aux_only S); by auto => />.
++ proc; wp; call (aver_aux_only S); by auto => />.
++ exact (parameters_valid S parameters keys signatures).
++ exact (key_valid S parameters keys signatures).
++ exact (projected_sign S parameters keys signatures).
++ move=> h pe s v x j; rewrite /Packed.kp_valid /Packed.projf; smt(encoding).
++ by proc; call lsg; auto.
++ by proc; inline Packed.FO.get; wp; call ls; auto.
++ by proc; call lg; auto.
++ exact (keygen_ll (PackedAux(Packed.FO)) packed_aux_ll).
++ by proc; call lc; auto.
++ by proc; call lv; auto.
++ by proc; call lk; auto.
++ by proc; call la; auto.
++ by proc; call lb; auto.
++ apply lifted_ll.
++ exact budget_nonnegative.
+exact q.
+qed.
+end section Bound.

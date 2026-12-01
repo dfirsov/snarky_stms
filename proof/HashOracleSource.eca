@@ -1,0 +1,158 @@
+(* The RandExt challenger evaluates the public MS algorithms on ordinary
+   inputs. Its cache and its failure bit agree throughout the execution. *)
+require import AllCore Distr List FMap FSet.
+require HashOraclePorts.
+clone include HashOraclePorts.
+
+op sessions w (l:glob Packed.REO) (r:glob R.REO) =
+ l=(r.`1,r.`2,r.`3,r.`4,r.`5,(r.`6,w),r.`7,r.`8,r.`9,r.`10).
+
+section Source.
+declare module S <: AuxMS.Scheme {-Table,-Packed.FO,-R.FO,-Packed.REO,-R.REO,-P.Log,-K.Log}.
+declare module G <: KeyGen {-Table,-Packed.FO,-R.FO,-Packed.REO,-R.REO,-P.Log,-K.Log,-S}.
+declare module D <: Tests {-Table,-Packed.FO,-R.FO,-Packed.REO,-R.REO,-P.Log,-K.Log,-S,-G}.
+declare axiom membership w p x : phoare [D(Auxiliary(R.FO)).contains :
+ arg=(p,x) /\ actual_aux R.FO.h=w ==> res=member_at w p x]=1%r.
+declare axiom projection w p s : phoare [D(Auxiliary(R.FO)).project :
+ arg=(p,s) /\ actual_aux R.FO.h=w ==> res=project_at w p s]=1%r.
+
+local lemma log_fixed (q:R.rin) : equiv [View(P.LogRO(Packed.FO)).get ~ K.LogRO(R.FO).get :
+ ={arg} /\ arg{1}=q /\ erase Packed.FO.h{1}=R.FO.h{2} /\ Packed.REO.fl{1}=R.REO.fl{2} /\ image label P.Log.qs{1}=K.Log.qs{2} ==>
+ ={res} /\ image label P.Log.qs{1}=K.Log.qs{2}].
+proof.
+case: q => [a|b]; proc; inline *; auto => />; smt(label_add).
+qed.
+local lemma log_query : equiv [View(P.LogRO(Packed.FO)).get ~ K.LogRO(R.FO).get :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ Packed.REO.fl{1}=R.REO.fl{2} /\ image label P.Log.qs{1}=K.Log.qs{2} ==>
+ ={res} /\ image label P.Log.qs{1}=K.Log.qs{2}].
+proof. proc*; exlim x{1} => q; call (log_fixed q); by auto => />. qed.
+local module Q = P.KeyedO(PackedMS(S),PackedHash(G),Packed.FO).
+local module N = Challenge(D,S,G,R.FO).
+local lemma reveal : equiv [Q.reveal ~ N.reveal :
+ ={arg,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res,glob S,glob G} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}].
+proof.
+proc; sp; if; first by auto => />; rewrite /sessions /#.
++ exlim R.REO.pms{2},m{2},R.FO.h{2} => p0 x h.
+  seq 0 1 : (#pre /\ valid{2}=member_at (actual_aux h) p0 x).
+  - call{2} (membership (actual_aux h) p0 x); by auto => />.
+  if; first by auto => />; rewrite /sessions; smt(actual_erase).
+  - inline{1} PackedMS(S,Packed.FO).sig; wp; call (port_sig S); by auto => />; rewrite /sessions /#.
+  by auto => />; rewrite /sessions /#.
+by auto => />.
+qed.
+local lemma challenge : equiv [Q.challenge ~ N.challenge :
+ ={arg,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res,glob S,glob G} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}].
+proof.
+proc; sp; if; first by auto => />; rewrite /sessions /#.
++ exlim R.REO.pms{2},m{2},R.FO.h{2} => p0 x h.
+  seq 0 1 : (#pre /\ valid{2}=member_at (actual_aux h) p0 x).
+  - call{2} (membership (actual_aux h) p0 x); by auto => />.
+  if; first by auto => />; rewrite /sessions; smt(actual_erase).
+  - seq 1 1 : (={m,j,r,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}).
+    * if; first by auto => />; rewrite /sessions /#.
+      + seq 2 2 : (={s,m,j,r,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ R.FO.h{2}=h /\ R.REO.pms{2}=p0 /\
+          sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}).
+        - inline{1} PackedMS(S,Packed.FO).sig; wp; call (port_sig S); by auto => />; rewrite /sessions /#.
+        exlim s{2} => s0; wp; call{2} (projection (actual_aux h) p0 s0).
+        by auto => />; rewrite /sessions; smt(actual_erase).
+      by auto => />.
+    if; first by auto => />; rewrite /sessions /#.
+    * sp; if; first by auto => />; rewrite /sessions /#.
+      + seq 1 1 : (={v,glob G,glob S} /\ r{1}=r{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}).
+        - call (port_hash S G); by auto => />; rewrite /sessions /#.
+        if; first by auto => />; rewrite /sessions /#.
+        - by wp; rnd; auto => />.
+        by auto => />.
+      by auto => />; rewrite /sessions /#.
+    by auto => />; rewrite /sessions /#.
+  by auto => />; rewrite /sessions /#.
+by auto => />.
+qed.
+declare module A <: K.Adv_RandExtA {-Table,-Packed.FO,-R.FO,-Packed.REO,-R.REO,-P.Log,-K.Log,-S,-G,-D}.
+local module U = PackedMS(S,Packed.FO).
+local module PH = PackedHash(G,Packed.FO).
+local module NS = NativeMS(S,R.FO).
+local module NH = NativeHash(G,R.FO).
+local module B = LiftAdversary(A).
+
+local lemma ordinary_guess : equiv [B(Packed.FO,Q,U,PH).guess ~ A(R.FO,N,NS,NH).guess :
+ k{1}=k{2} /\ pe{1}.`1=pms{2} /\ v{1}=v{2} /\ ={glob A,glob S,glob G} /\
+ erase Packed.FO.h{1}=R.FO.h{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}].
+proof.
+proc*; inline{1} B(Packed.FO,Q,U,PH).guess; wp.
+call (_ : ={arg,glob A,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res,glob S,glob G} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}).
++ proc (erase Packed.FO.h{1}=R.FO.h{2} /\ ={glob S,glob G} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}) => //.
+  + proc*; call (port_keygen S G); auto => />.
+  + proc*; call (port_hash S G); by auto => />.
+  + proc*; inline{1} EraseParameters(U).setup U.setup Packed.FO.get; wp; call (port_setup S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).gen U.gen; wp; call (port_gen S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).check U.check; wp; call (port_check S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).sig U.sig; wp; call (port_sig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).ver U.ver; wp; call (port_ver S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).akey U.akey; wp; call (port_akey S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).asig U.asig; wp; call (port_asig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).aver U.aver; wp; call (port_aver S); by auto => />.
+  + proc*; call reveal; by auto => />.
+  + proc*; call challenge; by auto => />.
+  + proc*; call public_ports; by auto => />.
+
+by auto => />.
+qed.
+
+local lemma logged_guess : equiv [P.LogA(B,Packed.FO,Q,U,PH).guess ~ K.LogA(A,R.FO,N,NS,NH).guess :
+ k{1}=k{2} /\ p{1}.`1=p{2} /\ v{1}=v{2} /\ ={glob A,glob S,glob G} /\
+ erase Packed.FO.h{1}=R.FO.h{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res} /\ image label P.Log.qs{1}=K.Log.qs{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}].
+proof.
+proc; inline{1} B(P.LogRO(Packed.FO),Q,U,P.HAo(PH,P.LogRO(Packed.FO))).guess; wp.
+call (_ : ={arg,glob A,glob S,glob G} /\ image label P.Log.qs{1}=K.Log.qs{2} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2} ==>
+ ={res,glob S,glob G} /\ image label P.Log.qs{1}=K.Log.qs{2} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}).
++ proc (image label P.Log.qs{1}=K.Log.qs{2} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ ={glob S,glob G} /\ sessions (aux Packed.FO.h{1}) (glob Packed.REO){1} (glob R.REO){2}) => //.
+  + proc*; call (port_keygen S G); auto => />.
+  + proc; inline P.LogRO(Packed.FO).get K.LogRO(R.FO).get Packed.FO.get R.FO.get; auto => />;
+    rewrite /sessions /erase; smt(label_add).
+  + proc*; inline{1} EraseParameters(U).setup U.setup Packed.FO.get; wp; call (port_setup S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).gen U.gen; wp; call (port_gen S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).check U.check; wp; call (port_check S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).sig U.sig; wp; call (port_sig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).ver U.ver; wp; call (port_ver S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).akey U.akey; wp; call (port_akey S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).asig U.asig; wp; call (port_asig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).aver U.aver; wp; call (port_aver S); by auto => />.
+  + proc*; call reveal; by auto => />.
+  + proc*; call challenge; by auto => />.
+  + proc*; call log_query; by auto => />; rewrite /sessions /#.
+
+by auto => />; rewrite image0.
+qed.
+lemma source_score &m :
+ Pr[P.RandExtA(PackedMS(S),PackedHash(G),Packed.FO,LiftAdversary(A)).main() @ &m : res] =
+ Pr[RandExt(D,S,G,A).main() @ &m : res].
+proof.
+byequiv (: ={glob S,glob G,glob A} ==> _) => //; proc.
+wp; call ordinary_guess.
+wp; inline{1} U.gen; wp; call (port_gen S).
+wp; inline{1} U.setup Packed.FO.get; wp; call (port_setup S).
+wp; call (port_keygen S G); call table_init; wp; rnd; auto => />;
+ rewrite /sessions; smt().
+qed.
+lemma source_budget &m :
+ Pr[P.RandExtA(PackedMS(S),PackedHash(G),Packed.FO,P.LogA(LiftAdversary(A))).main() @ &m : R.qlot<card P.Log.qs] =
+ Pr[RandExt(D,S,G,K.LogA(A)).main() @ &m : R.qlot<card K.Log.qs].
+proof.
+byequiv (: ={glob S,glob G,glob A} ==> _) => //; proc.
+wp; call logged_guess.
+wp; inline{1} U.gen; wp; call (port_gen S).
+wp; inline{1} U.setup Packed.FO.get; wp; call (port_setup S).
+wp; call (port_keygen S G); call table_init; wp; rnd; auto => />;
+ rewrite /sessions; smt(count_labels).
+qed.
+end section Source.
