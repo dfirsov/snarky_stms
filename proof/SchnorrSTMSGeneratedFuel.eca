@@ -1,0 +1,194 @@
+(* The challenge cost of each phase uses the fuel supplied at its actual
+   entry point in the native aggregate game. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedChallenges.
+clone include SchnorrSTMSGeneratedChallenges.
+
+lemma weights_challenges_fuel c b : hoare [T.AM.Direct(T.ASetWOracle(Trace)).main :
+ N.Count.c<=c /\ arg.`2=b ==> N.Count.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ N.Count.c+1*f<=c+1*max 0 b).
++ exlim N.Count.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ N.Count.c<=before+1 /\
+    before+1*fuel<=c+1*max 0 b).
+  - call (weights_query_challenges before); auto => /> /#.
+  rcondt 1; first by auto => /> /#.
+  auto => />; smt().
+auto => />; smt().
+qed.
+
+lemma forge_challenges_fuel c b : hoare [T.AM.Direct(ForgeOracle).main :
+ N.Count.c<=c /\ arg.`2=b ==> N.Count.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ N.Count.c+1*f<=c+1*max 0 b).
++ exlim N.Count.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ N.Count.c<=before+1 /\
+    before+1*fuel<=c+1*max 0 b).
+  - call (forge_query_challenges before); auto => /> /#.
+  rcondt 1; first by auto => /> /#.
+  auto => />; smt().
+auto => />; smt().
+qed.
+
+lemma extractor_challenges_fuel c b : hoare [T.XM.Direct(Trace).main :
+ N.Count.c<=c /\ arg.`2=b ==> N.Count.c<=c+1*max 0 b].
+proof.
+proc; while (0<=f /\ N.Count.c+1*f<=c+1*max 0 b).
++ exlim N.Count.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ N.Count.c<=before+1 /\
+    before+1*fuel<=c+1*max 0 b).
+  - call (traced_query_count before); auto => /> /#.
+  rcondt 1; first by auto => /> /#.
+  auto => />; smt().
+auto => />; smt().
+qed.
+
+lemma verifier_challenges_fuel c b : hoare [T.PM.Direct(ProofOracle).main :
+ N.Count.c<=c /\ arg.`2=b ==> N.Count.c<=c+proof_challenges*max 0 b].
+proof.
+proc; while (0<=f /\ N.Count.c+proof_challenges*f<=c+proof_challenges*max 0 b).
++ exlim N.Count.c,f => before fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ N.Count.c<=before+proof_challenges /\
+    before+proof_challenges*fuel<=c+proof_challenges*max 0 b).
+  - call (proof_query_challenges before); auto => /> /#.
+  rcondt 1; first by auto => /> /#.
+  auto => />; rewrite /proof_challenges; smt().
+auto => />; rewrite /proof_challenges; smt().
+qed.
+
+module Work = { var challenges : int }.
+module FuelAdversary (O:T.MS.Oracle) (G:T.STMS.GOracles) = {
+ proc setw(p:T.rpp*T.ps_pp) : int list = {
+  var w;
+  Work.challenges <- Work.challenges + max 0 (T.raw_budget (T.RawWeights p));
+  w <@ T.Adversary(O,G).setw(p); return w;
+ }
+ proc forge() : N.elem option list * T.avk * T.msg * T.prf = {
+  var v;
+  Work.challenges <- Work.challenges + max 0 (T.raw_budget (T.RawForge T.Adversary.st.`T.raw));
+  v <@ T.Adversary(O,G).forge(); return v;
+ }
+}.
+module FuelPS (R:T.PS.Relation) (O:T.PS.Oracle) = {
+ proc setup = T.MachinePS(R,O).setup
+ proc prove = T.MachinePS(R,O).prove
+ proc verify(p:T.ps_pp,x:T.avk*T.msg,pi:T.prf) : bool = {
+  var v;
+  Work.challenges <- Work.challenges + proof_challenges*max 0 (T.pbudget (T.PVerify p x pi));
+  v <@ T.MachinePS(R,O).verify(p,x,pi); return v;
+ }
+}.
+module FuelExtractor (O:T.PS.Oracle) = {
+ proc setup_plus(p:T.rpp) : T.ps_pp*T.td = {
+  var out;
+  Work.challenges <- Work.challenges + max 0 (T.xbudget (T.XSetup p));
+  out <@ T.Extractor(O).setup_plus(p); return out;
+ }
+ proc extract(t:T.td,p:T.ps_pp,x:T.avk*T.msg,pi:T.prf,tr:(T.rin*T.rout) list) : T.share list option = {
+  var out;
+  Work.challenges <- Work.challenges + max 0 (T.xbudget (T.XExtract t p x pi tr));
+  out <@ T.Extractor(O).extract(t,p,x,pi,tr); return out;
+ }
+}.
+module FuelAggregate (O:T.MS.Oracle) (G:T.MS.GOracles) = {
+ proc run(p:N.pp) : N.msg * N.elem list * N.sig list = {
+   var v; Work.challenges <- 0;
+   v <@ T.BMS(Native,Hash,FuelPS,FuelExtractor,FuelAdversary,O,G).run(p);
+   return v;
+ }
+}.
+module FuelPaper = N.GuardAggUF(AggregateWithSide(FuelAggregate)).
+module FuelSession = N.AggUFBudget.PaperSession(FuelPaper).
+
+lemma fuel_weights_challenges : hoare [FuelAdversary(Trace,Forward).setw :
+ N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges].
+proof.
+proc; exlim Work.challenges => c; inline T.Adversary(Trace,Forward).setw; wp.
+ecall (weights_challenges_fuel c (T.abudget (T.ASetW p0))).
+auto => />; rewrite /T.abudget /=; smt().
+qed.
+lemma fuel_forge_challenges : hoare [FuelAdversary(Trace,Forward).forge :
+ N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges].
+proof.
+proc; exlim Work.challenges => c; inline T.Adversary(Trace,Forward).forge; wp.
+ecall (forge_challenges_fuel c (T.abudget (T.AForge T.Adversary.st))).
+auto => />; rewrite /T.abudget /=; smt().
+qed.
+lemma fuel_setup_challenges : hoare [FuelExtractor(Trace).setup_plus :
+ N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges].
+proof.
+proc; exlim Work.challenges => c; inline T.Extractor(Trace).setup_plus; wp.
+ecall (extractor_challenges_fuel c (T.xbudget (T.XSetup p0))).
+auto => />; smt().
+qed.
+lemma fuel_extract_challenges : hoare [FuelExtractor(Trace).extract :
+ N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges].
+proof.
+proc; exlim Work.challenges => c; inline T.Extractor(Trace).extract; wp.
+ecall (extractor_challenges_fuel c (T.xbudget (T.XExtract t0 p0 x0 pi0 tr0))).
+auto => />; smt().
+qed.
+lemma fuel_verify_challenges : hoare [FuelPS(Relation,Trace).verify :
+ N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges].
+proof.
+proc; exlim Work.challenges => c; inline T.MachinePS(Relation,Trace).verify; wp.
+ecall (verifier_challenges_fuel c (T.pbudget (T.PVerify p0 x0 pi0))).
+auto => />; smt().
+qed.
+
+lemma sampled_challenge_count : hoare [FuelSession.main : true ==> N.Count.c<=Work.challenges].
+proof.
+proc; inline FuelPaper(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+ AggregateWithSide(FuelAggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run FuelAggregate(RO,GO).run.
+wp; call (_ : N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges).
++ proc; seq 4 : (N.Count.c<=Work.challenges); last by conseq (_ : true ==> true); auto.
+  call (_ : N.Count.c<=Work.challenges ==> N.Count.c<=Work.challenges).
+  - proc; seq 14 : (N.Count.c<=Work.challenges).
+    + inline T.STMS.STMSO(T.STMSc(Native,Hash,FuelPS),Trace).setw.
+      wp; call fuel_weights_challenges; wp; call fuel_setup_challenges; auto.
+    if; last by auto.
+    seq 1 : (N.Count.c<=Work.challenges); first by call fuel_forge_challenges; auto.
+    sp; if; last by auto.
+    seq 1 : (N.Count.c<=Work.challenges); first by call fuel_verify_challenges; auto.
+    if; last by auto.
+    call fuel_extract_challenges; auto.
+  conseq (_ : true ==> true); auto.
+inline N.Handles.init Side.init; wp; do 2! (rnd; wp).
+call (_ : true ==> true); first by hoare.
+call (_ : true ==> true); first by hoare.
+auto.
+qed.
+
+lemma measured_challenge_fuel &m :
+ Pr[MeasuredAggregate.main() @ &m : N.qchal<N.Count.c] <=
+ Pr[FuelSession.main() @ &m : N.qchal<Work.challenges].
+proof.
+have hh : Pr[MeasuredAggregate.main() @ &m : N.qchal<N.Count.c] =
+ Pr[FuelSession.main() @ &m : N.qchal<N.Count.c].
++ byequiv (: ={glob MeasuredAggregate} ==> ={N.Count.c}) => //; proc.
+  inline PaperAggregate(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+   FuelPaper(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+   AggregateWithSide(Aggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run
+   AggregateWithSide(FuelAggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run FuelAggregate(RO,GO).run
+   Aggregate(RO,GO).run T.BMS(Native,Hash,FuelPS,FuelExtractor,FuelAdversary,RO,GO).run
+   T.SimR(Native,Hash,T.MachinePS,T.Extractor,T.Adversary,RO,Forward).run
+   T.SimR(Native,Hash,FuelPS,FuelExtractor,FuelAdversary,RO,Forward).run
+   T.STMS.STMSO(T.STMSc(Native,Hash,FuelPS),Trace).setw
+   T.STMS.STMSO(T.STMSc(Native,Hash,T.MachinePS),Trace).setw.
+  sim (T.Extractor(Trace).setup_plus ~ FuelExtractor(Trace).setup_plus : ={glob MeasuredAggregate})
+   (T.Adversary(Trace,Forward).setw ~ FuelAdversary(Trace,Forward).setw : ={glob MeasuredAggregate})
+   (T.Adversary(Trace,Forward).forge ~ FuelAdversary(Trace,Forward).forge : ={glob MeasuredAggregate})
+   (T.MachinePS(Relation,Trace).verify ~ FuelPS(Relation,Trace).verify : ={glob MeasuredAggregate})
+   (T.Extractor(Trace).extract ~ FuelExtractor(Trace).extract : ={glob MeasuredAggregate}).
+  - proc*; inline{2} FuelExtractor(Trace).setup_plus; by sim.
+  - proc*; inline{2} FuelAdversary(Trace,Forward).setw; by sim.
+  - proc*; inline{2} FuelAdversary(Trace,Forward).forge; by sim.
+  - proc*; inline{2} FuelPS(Relation,Trace).verify; by sim.
+  - proc*; inline{2} FuelExtractor(Trace).extract; by sim.
+rewrite hh.
+have hz : Pr[FuelSession.main() @ &m : N.qchal<N.Count.c /\ !(N.qchal<Work.challenges)]=0%r.
++ byphoare => //; hoare; conseq sampled_challenge_count => /> /#.
+have hi : Pr[FuelSession.main() @ &m : N.qchal<N.Count.c /\ N.qchal<Work.challenges] <=
+ Pr[FuelSession.main() @ &m : N.qchal<Work.challenges] by rewrite Pr[mu_sub].
+rewrite Pr[mu_split (N.qchal<Work.challenges)] hz /#.
+qed.
