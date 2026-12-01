@@ -70,3 +70,30 @@ have ht : Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &
  limit<N.CanonicalRun.used+N.CanonicalRun.outputs] by rewrite Pr[mu_sub] /#.
 rewrite Pr[mu_split (N.CanonicalRun.used+N.CanonicalRun.outputs<=limit)]; smt().
 qed.
+
+lemma sampled_candidate_count :
+ hoare [N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main :
+ true ==> N.CanonicalRun.outputs<=max 0 T.t].
+proof.
+proc; seq 7 : (N.CanonicalRun.outputs<=max 0 T.t); last by conseq (_ : true ==> true); auto.
+wp.
+inline CanonWithSide(Canonical,N.Count(N.Lazy),N.MS.MSO(N.Native,N.Lazy)).run.
+wp; call (T.canonical_reduction_output_size Native Hash T.BlotScheduler
+ (Route(N.Count(N.Lazy))) (N.MS.MSO(N.Native,N.Lazy))).
+conseq (_ : true ==> true); auto.
+qed.
+
+lemma sampled_canonicity_challenges &m q : 0<=q =>
+ Pr[T.ProjCanon(Native,Canonical).main() @ &m : res] <= (q+max 0 T.t)%r/N.F.p%r +
+ Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m : q<N.CanonicalRun.used].
+proof.
+move=> hq; have h := sampled_lottery_canonicity &m (q+max 0 T.t) _; first by smt().
+have hs : Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m :
+ q+max 0 T.t<N.CanonicalRun.used+N.CanonicalRun.outputs] <=
+ Pr[N.CanonicalRun(CanonWithSide(Canonical),N.Count(N.Lazy)).main() @ &m : q<N.CanonicalRun.used].
++ byequiv (: ={glob Canonical} ==> q+max 0 T.t<N.CanonicalRun.used{1}+N.CanonicalRun.outputs{1} =>
+  q<N.CanonicalRun.used{2}) => //.
+  conseq (_ : ={glob Canonical} ==> ={N.CanonicalRun.used}) sampled_candidate_count _ => />; first smt().
+  by sim.
+smt().
+qed.

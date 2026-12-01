@@ -661,3 +661,74 @@ by sim.
 qed.
 
 end section OracleForwardingGames.
+
+(* A successful lottery run returns exactly the threshold number of slots. *)
+section CanonicalOutputSize.
+declare module MSc <: MS.Scheme {-UCore,-UOL,-HE}.
+declare module H <: LH.Scheme {-UCore,-UOL,-HE}.
+declare module As <: Adv_UGS {-UCore,-UOL,-HE}.
+declare module O <: MS.Oracle {-UCore,-UOL,-HE}.
+declare module Go <: MS.GOracles {-UCore,-UOL,-HE}.
+local module C = UCore(As,OmR(O),ALI(MSc,H,OmR(O)),HE,UOL(ALI(MSc,H,OmR(O)))).
+local lemma canon_fin_size :
+ hoare [C.fin : true ==> UCore.wn => size UCore.fo.`3=t].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+wp; while (size UCore.fo.`3=t).
++ conseq (_ : true ==> true); auto.
+auto => />; smt().
+qed.
+local lemma canon_peek_size :
+ hoare [C.peek :
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t) ==>
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t)].
+proof.
+proc; case UCore.wn.
++ rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  sp; rcondf 1; first by auto => />; smt().
+  rcondf 1; first by auto => />; smt().
+  auto => />; smt().
+seq 2 : (!UCore.wn).
++ conseq (_ : true ==> true); auto.
+sp; if.
++ conseq (_ : true ==> true); auto.
+wp; if; last by auto.
+seq 3 : (!UCore.wn).
++ conseq (_ : true ==> true); auto.
+if; first by auto.
+wp; call canon_fin_size; auto.
+qed.
+local lemma canon_complete_size :
+ hoare [C.complete :
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t) ==>
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t)].
+proof.
+proc; if.
++ conseq (_ : true ==> true); auto => />; smt().
+if; last by auto => />; smt().
+wp; call canon_fin_size; auto.
+qed.
+local lemma canon_next_size :
+ hoare [C.next :
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t) ==>
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t)].
+proof. proc; call canon_peek_size; call canon_complete_size; auto. qed.
+local lemma canon_init_size :
+ hoare [C.init2 : true ==>
+  (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t)].
+proof.
+proc; call canon_peek_size.
+seq 15 : (!UCore.wn).
++ wp; conseq (_ : true ==> true); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma canonical_reduction_output_size :
+ hoare [BCanOracle(MSc,H,As,O,Go).run : true ==> size res<=max 0 t].
+proof.
+proc; wp; while (UCore.wn => UCore.ph=3 /\ size UCore.fo.`3=t).
++ call canon_next_size; auto.
+call canon_init_size; auto => />; smt(size_map).
+qed.
+end section CanonicalOutputSize.
