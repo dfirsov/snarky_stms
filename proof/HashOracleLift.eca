@@ -1,0 +1,110 @@
+(* Adversaries see only ordinary queries and parameters. The challenger
+   alone carries the auxiliary table in the comparison experiment. *)
+require import AllCore Distr List FMap FSet.
+require HashOracleGames.
+clone include HashOracleGames.
+
+module EraseParameters (M:P.MSAlg) = {
+ proc setup() : R.ms_pp = { var pe; pe <@ M.setup(); return pe.`1; }
+ proc gen(p:R.ms_pp) = { var r; r <@ M.gen((p,witness)); return r; }
+ proc check(p:R.ms_pp,v:R.vk) = { var r; r <@ M.check((p,witness),v); return r; }
+ proc sig(p:R.ms_pp,s:R.sk,m:R.ms_msg) = { var r; r <@ M.sig((p,witness),s,m); return r; }
+ proc ver(p:R.ms_pp,v:R.vk,m:R.ms_msg,s:R.sig) = { var r; r <@ M.ver((p,witness),v,m,s); return r; }
+ proc akey(p:R.ms_pp,ks:R.vk list) = { var r; r <@ M.akey((p,witness),ks); return r; }
+ proc asig(p:R.ms_pp,l:(R.vk*R.sig) list) = { var r; r <@ M.asig((p,witness),l); return r; }
+ proc aver(p:R.ms_pp,k:R.ms_apk,m:R.ms_msg,s:R.ms_asig) = { var r; r <@ M.aver((p,witness),k,m,s); return r; }
+}.
+module LiftAdversary (A:K.Adv_RandExtA) (O:Packed.MS.Oracle) (Q:Packed.RangeOracles)
+ (M:P.MSAlg) (H:P.HAlg) = {
+ proc guess(k:R.hk,pe:R.ms_pp*environment,v:R.vk) : bool = {
+   var b; b <@ A(View(O),Q,EraseParameters(M),H).guess(k,pe.`1,v); return b;
+ }
+}.
+
+lemma same_aux : equiv [PackedAux(Packed.FO).get ~ PackedAux(Packed.FO).get :
+ ={arg} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res}].
+proof. proc; inline *; auto => />; rewrite /Packed.omeq; smt(). qed.
+lemma table_read : equiv [PackedAux(Packed.FO).get ~ Table.get :
+ ={arg} /\ aux Packed.FO.h{1}=Table.g{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /aux /#. qed.
+lemma packed_aux_ll : islossless PackedAux(Packed.FO).get.
+proof. by proc; inline *; auto. qed.
+
+section Components.
+declare module S <: AuxMS.Scheme {-Table,-Packed.FO}.
+declare module G <: KeyGen {-Table,-Packed.FO,-S}.
+
+lemma setup_aux_only : equiv [S(PackedAux(Packed.FO)).setup ~ S(PackedAux(Packed.FO)).setup :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma gen_aux_only : equiv [S(PackedAux(Packed.FO)).gen ~ S(PackedAux(Packed.FO)).gen :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma check_aux_only : equiv [S(PackedAux(Packed.FO)).check ~ S(PackedAux(Packed.FO)).check :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma sig_aux_only : equiv [S(PackedAux(Packed.FO)).sig ~ S(PackedAux(Packed.FO)).sig :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma ver_aux_only : equiv [S(PackedAux(Packed.FO)).ver ~ S(PackedAux(Packed.FO)).ver :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma akey_aux_only : equiv [S(PackedAux(Packed.FO)).akey ~ S(PackedAux(Packed.FO)).akey :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma asig_aux_only : equiv [S(PackedAux(Packed.FO)).asig ~ S(PackedAux(Packed.FO)).asig :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma aver_aux_only : equiv [S(PackedAux(Packed.FO)).aver ~ S(PackedAux(Packed.FO)).aver :
+ ={arg,glob S} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob S}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma keygen_aux_only : equiv [G(PackedAux(Packed.FO)).gen ~ G(PackedAux(Packed.FO)).gen :
+ ={arg,glob G} /\ Packed.omeq Packed.FO.h{1} Packed.FO.h{2} ==> ={res,glob G}].
+proof. proc (Packed.omeq Packed.FO.h{1} Packed.FO.h{2}) => //; conseq same_aux => /> /#. qed.
+lemma hash_semantics k x (g:glob G) : phoare [PackedHash(G,Packed.FO).eval :
+ arg=(k,x) /\ (glob G)=g ==> res=Packed.hval Packed.FO.h (R.hq k x) /\ (glob G)=g]=1%r.
+proof. by proc; inline *; auto. qed.
+
+declare axiom native_setup : hoare [S(Table).setup : true ==> params_ok Table.g res].
+declare axiom native_gen p : hoare [S(Table).gen : arg=p /\ params_ok Table.g p ==> keys_ok Table.g p res.`1 res.`2].
+declare axiom native_sign p s v m (state:glob S) : phoare [S(Table).sig :
+ arg=(p,s,m) /\ keys_ok Table.g p s v /\ member_at Table.g p m /\ (glob S)=state ==>
+ project_at Table.g p res=honest Table.g p s m /\ (glob S)=state]=1%r.
+
+lemma parameters_valid : hoare [PackedMS(S,Packed.FO).setup : true ==> Packed.pp_ok Packed.FO.h res].
+proof.
+proc; inline Packed.FO.get; wp.
+call (_ : true ==> params_ok (aux Packed.FO.h) res); last by auto => />.
+have eqv : equiv [S(PackedAux(Packed.FO)).setup ~ S(Table).setup :
+ ={arg,glob S} /\ aux Packed.FO.h{1}=Table.g{2} ==> ={res} /\ aux Packed.FO.h{1}=Table.g{2}]
+ by proc (aux Packed.FO.h{1}=Table.g{2}) => //; conseq table_read => /> /#.
+conseq eqv native_setup => //.
+by move=> &1 _; exists (glob S){1} (aux Packed.FO.h{1}).
+qed.
+
+lemma key_valid pe : hoare [PackedMS(S,Packed.FO).gen : arg=pe /\ Packed.pp_ok Packed.FO.h pe ==>
+ Packed.kp_valid Packed.FO.h pe res.`1 res.`2].
+proof.
+proc; call (_ : arg=pe.`1 /\ pe.`2=aux Packed.FO.h /\ params_ok pe.`2 pe.`1 ==> keys_ok (aux Packed.FO.h) pe.`1 res.`1 res.`2);
+ last by auto => />; smt().
+have eqv : equiv [S(PackedAux(Packed.FO)).gen ~ S(Table).gen :
+ ={arg,glob S} /\ aux Packed.FO.h{1}=Table.g{2} ==> ={res} /\ aux Packed.FO.h{1}=Table.g{2}]
+ by proc (aux Packed.FO.h{1}=Table.g{2}) => //; conseq table_read => /> /#.
+conseq eqv (native_gen pe.`1) => />.
+by move=> &1 <- hp; exists (glob S){1} pe.`2 pe.`1.
+qed.
+lemma projected_sign pe s v m (state:glob S) :
+ phoare [PackedMS(S,Packed.FO).sig :
+ arg=(pe,s,m) /\ Packed.kp_valid Packed.FO.h pe s v /\ member_at pe.`2 pe.`1 m /\ (glob S)=state ==>
+ project_at pe.`2 pe.`1 res=Packed.projf Packed.FO.h pe s m /\ (glob S)=state]=1%r.
+proof.
+proc; call (_ : arg=(pe.`1,s,m) /\ keys_ok (aux Packed.FO.h) pe.`1 s v /\ member_at (aux Packed.FO.h) pe.`1 m /\ (glob S)=state ==>
+ project_at (aux Packed.FO.h) pe.`1 res=honest (aux Packed.FO.h) pe.`1 s m /\ (glob S)=state);
+ last by auto => />; smt().
+have eqv : equiv [S(PackedAux(Packed.FO)).sig ~ S(Table).sig :
+ ={arg,glob S} /\ aux Packed.FO.h{1}=Table.g{2} ==> ={res,glob S} /\ aux Packed.FO.h{1}=Table.g{2}]
+ by proc (aux Packed.FO.h{1}=Table.g{2}) => //; conseq table_read => /> /#.
+conseq eqv (native_sign pe.`1 s v m state) => />.
+by move=> &1 *; exists state (aux Packed.FO.h{1}) (pe.`1,s,m).
+qed.
+end section Components.

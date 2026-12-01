@@ -1,0 +1,146 @@
+(* The paper source and prediction reduction make ordinary oracle queries.
+   Both use the same public membership and projection implementations. *)
+require import AllCore Distr List FSet FMap.
+require HashOracleInterface.
+clone include HashOracleInterface.
+import R K.
+
+module Challenge (D:Tests) (S:AuxMS.Scheme) (G:KeyGen) (RO:R.MS.Oracle) = {
+  proc reveal(m : ms_msg) : sig option = {
+    var s, r, valid;
+
+    r <- None;
+    if (! REO.fl) {
+      valid <@ D(Auxiliary(RO)).contains(REO.pms,m);
+      if (valid) {
+        REO.q <- REO.q `|` fset1 m;
+        s <@ NativeMS(S,RO).sig(REO.pms, REO.sk, m);
+        r <- Some s;
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var s, l, v, r, valid;
+
+    r <- None;
+    if (! REO.fl) {
+      valid <@ D(Auxiliary(RO)).contains(REO.pms,m);
+      if (valid /\ 1 <= j <= n /\ ! (j \in REO.jj)) {
+        if (REO.mstar = None) {
+          REO.mstar <- Some m;
+          s     <@ NativeMS(S,RO).sig(REO.pms, REO.sk, m);
+          REO.zstar <@ D(Auxiliary(RO)).project(REO.pms,s);
+        }
+        if (REO.mstar = Some m) {
+          REO.jj <- REO.jj `|` fset1 j;
+          l  <- if REO.zstar = None then None else inner REO.vk m j (oget REO.zstar);
+          if (l <> None) {
+            v <@ NativeHash(G,RO).eval(REO.hk, oget l);
+            if (REO.b) {
+              v <$ dvalue;
+            }
+            r <- Some v;
+          } else {
+            REO.fl <- true;
+          }
+        } else {
+          REO.fl <- true;
+        }
+      } else {
+        REO.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+module RandExt (D:Tests) (S:AuxMS.Scheme) (G:KeyGen) (A:K.Adv_RandExtA) =
+ K.RandExtA(NativeMS(S),NativeHash(G),R.FO,A) with {
+ proc main [ ^b'<@ ~ { b' <@ A(R.FO,Challenge(D,S,G,R.FO),NativeMS(S,R.FO),NativeHash(G,R.FO)).guess(REO.hk,REO.pms,REO.vk); } ]
+}.
+
+module Responses (D:Tests) (RO:R.MS.Oracle) (O:R.MS.GOracles) : RangeOracles = {
+  proc reveal(m : ms_msg) : sig option = {
+    var r,valid;
+
+    r <- None;
+    if (! BV.fl) {
+      valid <@ D(Auxiliary(RO)).contains(BV.pms,m);
+      if (valid /\ BV.mstar <> Some m) {
+        BV.q <- BV.q `|` fset1 m;
+        r <@ O.sign(h0, m);
+      } else {
+        BV.fl <- true;
+      }
+    }
+    return r;
+  }
+
+  proc challenge(m : ms_msg, j : int) : value option = {
+    var v,r,valid;
+
+    r <- None;
+    if (! BV.fl) {
+      valid <@ D(Auxiliary(RO)).contains(BV.pms,m);
+      if (valid /\ 1 <= j <= n /\ ! (j \in BV.jj)) {
+        if (BV.mstar = None) {
+          if (m \in BV.q) {
+            BV.fl <- true;
+          } else {
+            BV.mstar <- Some m;
+            BV.encodable <- accepts BV.pms BV.vk m;
+          }
+        }
+        if (! BV.fl) {
+          if (BV.mstar = Some m /\ BV.encodable) {
+            BV.jj <- BV.jj `|` fset1 j;
+            v <$ dvalue;
+            r <- Some v;
+          } else {
+            BV.fl <- true;
+          }
+        }
+      } else {
+        BV.fl <- true;
+      }
+    }
+    return r;
+  }
+}.
+
+module Predictor (D:Tests) (S:AuxMS.Scheme) (G:KeyGen) (A:K.Adv_RandExtA) (O:R.MS.Oracle) (Q:R.MS.GOracles) =
+ K.BA(NativeMS(S),NativeHash(G),A,O,Q) with {
+ proc run [ ^b'<@ ~ { b' <@ A(K.BH(O),Responses(D,O,Q),NativeMS(S,O),K.HAo(NativeHash(G,O),K.BH(O))).guess(BV.hk,BV.pms,BV.vk); } ]
+}.
+module PredictionOracles (D:Tests) (S:AuxMS.Scheme) (O:R.MS.Oracle) = {
+ proc gen = R.MS.MSO(NativeMS(S),O).gen
+ proc corrupt = R.MS.MSO(NativeMS(S),O).corrupt
+ proc sign(i:int,m:ms_msg) : sig option = {
+   var ok,s,r; r <- None;
+   ok <@ D(Auxiliary(O)).contains(R.MS.MSO.pp,m);
+   if (i \in R.MS.MSO.hon /\ ok) {
+     s <@ NativeMS(S,O).sig(R.MS.MSO.pp,oget R.MS.MSO.sk.[i],m);
+     R.MS.MSO.sgnd.[m] <- R.MS.signed_on R.MS.MSO.sgnd m `|` fset1 i;
+     R.MS.MSO.sigs.[i,m] <- odflt [] R.MS.MSO.sigs.[i,m] ++ [s];
+     r <- Some s;
+   }
+   return r;
+ }
+}.
+module ProjPred (D:Tests) (S:AuxMS.Scheme) (B:R.MS.Adv_HMP) = {
+ proc main() : bool = {
+   var i,m,z,ok,s,p,b;
+   b <- false; R.FO.init(); R.MS.MSO(NativeMS(S),R.FO).init();
+   (i,m,z) <@ B(R.FO,PredictionOracles(D,S,R.FO)).run(R.MS.MSO.pp);
+   ok <@ D(Auxiliary(R.FO)).contains(R.MS.MSO.pp,m);
+   if (i \in R.MS.MSO.hon /\ ok /\ i \notin R.MS.signed_on R.MS.MSO.sgnd m) {
+     s <@ NativeMS(S,R.FO).sig(R.MS.MSO.pp,oget R.MS.MSO.sk.[i],m);
+     p <@ D(Auxiliary(R.FO)).project(R.MS.MSO.pp,s);
+     b <- p=Some z;
+   }
+   return b;
+ }
+}.

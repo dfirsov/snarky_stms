@@ -1,0 +1,116 @@
+require import AllCore Distr DMap FMap FSet List.
+require HashRandKeyed MultiSig.
+clone HashRandKeyed as R.
+clone R.KeyedHash as K.
+type environment = R.oin -> R.oout.
+op member_at : environment -> R.ms_pp -> R.ms_msg -> bool.
+op project_at : environment -> R.ms_pp -> R.sig -> R.sproj option.
+op params_ok : environment -> R.ms_pp -> bool.
+op keys_ok : environment -> R.ms_pp -> R.sk -> R.vk -> bool.
+op honest : environment -> R.ms_pp -> R.sk -> R.ms_msg -> R.sproj option.
+(* Only the comparison experiment carries the auxiliary table with the MS
+   parameters. The paper algorithms below receive ordinary query ports. *)
+type pin = [ HQ of R.hin | OQ of unit ].
+type pout = [ HR of R.value | OR of environment ].
+op table (y:pout) : environment = with y=OR g => g with y=HR _ => witness.
+op aux (h:pin->pout) = table (h (OQ ())).
+clone HashRandKeyed as Packed with
+ type hin <- R.hin, type oin <- unit, type oout <- environment, type value <- R.value,
+ type rin <- pin, type rout <- pout,
+ type ms_pp <- R.ms_pp * environment, type ms_msg <- R.ms_msg, type sig <- R.sig,
+ type sk <- R.sk, type vk <- R.vk, type sproj <- R.sproj, type ms_apk <- R.ms_apk, type ms_asig <- R.ms_asig,
+ type hk <- R.hk, type lin <- R.lin,
+ op HinFin.enum <- R.HinFin.enum, op dvalue <- R.dvalue, op fallback <- R.fallback,
+ op dO = dmap R.dO (fun g => fun (_:unit) => g),
+ op MS.msp <- fun (pe:R.ms_pp*environment) => member_at pe.`2 pe.`1,
+ op MS.proj <- fun (pe:R.ms_pp*environment) => project_at pe.`2 pe.`1,
+ op pp_ok = fun h (pe:R.ms_pp*environment) => pe.`2=aux h /\ params_ok pe.`2 pe.`1,
+ op kp_valid = fun h (pe:R.ms_pp*environment) s v => pe.`2=aux h /\ keys_ok pe.`2 pe.`1 s v,
+ op projf = fun h (pe:R.ms_pp*environment) => honest (aux h) pe.`1,
+ (* The imported STMS application domain is unused by this standalone hash game. *)
+ op app_msp <- pred0, op M <- R.M, op t <- R.t, op n <- R.n, op qlot <- R.qlot,
+ op hq <- R.hq, op hpar <- R.hpar, op dec <- R.dec
+ proof HinFin.enum_spec by exact R.HinFin.enum_spec,
+       dO_ll by rewrite dmap_ll R.dO_ll,
+       construction_range_pos by exact R.construction_range_pos,
+       dvalue_ll by exact R.dvalue_ll,
+       app_msp_ms by rewrite /pred0,
+       ge1_t by exact R.ge1_t, t_le_n by exact R.t_le_n.
+clone Packed.KeyedHash as P with op inner <- K.inner,
+ op accepts <- fun (pe:R.ms_pp*environment) => K.accepts pe.`1
+ proof inner_distinct by exact K.inner_distinct.
+
+clone MultiSig as AuxMS with
+ type pp <- R.ms_pp, type sk <- R.sk, type pk <- R.vk, type msg <- R.ms_msg,
+ type sig <- R.sig, type apk <- R.ms_apk, type asig <- R.ms_asig, type proj <- R.sproj,
+ type in_t <- R.oin, type out_t <- R.oout, op msp <- R.MS.msp, op proj <- R.MS.proj.
+
+module type Tests (O:AuxMS.Oracle) = {
+ proc contains(p:R.ms_pp,m:R.ms_msg) : bool
+ proc project(p:R.ms_pp,s:R.sig) : R.sproj option
+}.
+module type KeyGen (O:AuxMS.Oracle) = { proc gen() : R.hk }.
+module Auxiliary (O:R.MS.Oracle) = {
+ proc get(x:R.oin) : R.oout = { var y; y <@ O.get(R.OQ x); return R.ofOR y; }
+}.
+module Table = {
+ var g : environment
+ proc get(x:R.oin) : R.oout = { return g x; }
+}.
+module PackedAux (O:Packed.MS.Oracle) = {
+ proc get(x:R.oin) : R.oout = { var y; y <@ O.get(OQ ()); return table y x; }
+}.
+op aux_input (x:R.rin) = with x=R.OQ q => q with x=R.HQ _ => witness.
+module View (O:Packed.MS.Oracle) = {
+ proc get(x:R.rin) : R.rout = {
+   var y,z;
+   if (R.isHQ x) { y <@ O.get(HQ (R.ofHQ x)); z <- R.HR (Packed.ofHR y); }
+   else { y <@ O.get(OQ ()); z <- R.OR (table y (aux_input x)); }
+   return z;
+ }
+}.
+module NativeMS (S:AuxMS.Scheme) (O:R.MS.Oracle) = S(Auxiliary(O)).
+module NativeHash (G:KeyGen) (O:R.MS.Oracle) = {
+ proc gen = G(Auxiliary(O)).gen
+ proc eval(k:R.hk,x:R.lin) : R.value = {
+   var y; y <@ O.get(R.HQ (R.hq k x)); return R.ofHR y;
+ }
+}.
+module PackedMS (S:AuxMS.Scheme) (O:Packed.MS.Oracle) = {
+ proc setup() : R.ms_pp * environment = {
+   var p,y; p <@ S(PackedAux(O)).setup(); y <@ O.get(OQ ()); return (p,table y);
+ }
+ proc gen(pe:R.ms_pp*environment) = { var r; r <@ S(PackedAux(O)).gen(pe.`1); return r; }
+ proc check(pe:R.ms_pp*environment,v:R.vk) = { var r; r <@ S(PackedAux(O)).check(pe.`1,v); return r; }
+ proc sig(pe:R.ms_pp*environment,s:R.sk,m:R.ms_msg) = { var r; r <@ S(PackedAux(O)).sig(pe.`1,s,m); return r; }
+ proc ver(pe:R.ms_pp*environment,v:R.vk,m:R.ms_msg,s:R.sig) = { var r; r <@ S(PackedAux(O)).ver(pe.`1,v,m,s); return r; }
+ proc akey(pe:R.ms_pp*environment,ks:R.vk list) = { var r; r <@ S(PackedAux(O)).akey(pe.`1,ks); return r; }
+ proc asig(pe:R.ms_pp*environment,l:(R.vk*R.sig) list) = { var r; r <@ S(PackedAux(O)).asig(pe.`1,l); return r; }
+ proc aver(pe:R.ms_pp*environment,k:R.ms_apk,m:R.ms_msg,s:R.ms_asig) = { var r; r <@ S(PackedAux(O)).aver(pe.`1,k,m,s); return r; }
+}.
+module PackedHash (G:KeyGen) (O:Packed.MS.Oracle) = {
+ proc gen = G(PackedAux(O)).gen
+ proc eval(k:R.hk,x:R.lin) = { var y; y <@ O.get(HQ (R.hq k x)); return Packed.ofHR y; }
+}.
+op erase (h:pin->pout) = R.combine (Packed.hval h) (aux h).
+
+lemma erase_combine f w : erase (Packed.combine f (fun (_:unit) => w))=R.combine f w.
+proof. rewrite /erase; congr; first by apply fun_ext. by done. qed.
+
+lemma aux_mass (w:environment) : mu1 Packed.dO (fun (_:unit) => w)=mu1 R.dO w.
+proof.
+rewrite /Packed.dO (dmap1E_can _ _ (fun (t:unit->environment) => t ())) //.
+move=> t; apply fun_ext => u.
+by case: u.
+qed.
+lemma table_init : equiv [Packed.FO.init ~ R.FO.init : true ==> erase Packed.FO.h{1}=R.FO.h{2}].
+proof.
+transitivity Packed.OracleFactors.init (true ==> ={Packed.FO.h}) (true ==> erase Packed.FO.h{1}=R.FO.h{2}) => //.
++ exact Packed.oracle_factors.
+transitivity R.OracleFactors.init (true ==> erase Packed.FO.h{1}=R.FO.h{2}) (true ==> ={R.FO.h}) => //.
++ proc; inline Packed.PSa.S.sample2 R.PSa.S.sample2.
+  wp; rnd (fun (b:unit->environment) => b ()) (fun (w:environment) => fun (_:unit) => w); rnd; auto => />.
+  move=> _ f _ _; split; first by move=> w _; rewrite aux_mass.
+  move=> _ b; rewrite /Packed.dO supp_dmap => -[w [hw ->>]] /=; by auto.
+by symmetry; conseq R.oracle_factors => /> /#.
+qed.

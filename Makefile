@@ -24,7 +24,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/STMSPaperUFKernel.eca proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca proof/STMSPaperUFRun.eca \
        proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca proof/STMSOracleVCCoverage.eca proof/STMSOracleVCAggregation.eca proof/STMSOracleVCCorrectness.eca proof/STMSOracleVCCompleteness.eca \
-       proof/HashRandKeyed.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
+       proof/HashRandKeyed.eca proof/HashOracleInterface.eca proof/HashOracleGames.eca proof/HashOracleLift.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
        proof/LotteryCommitSelector.eca proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
        proof/STMSMachineTermination.eca \
