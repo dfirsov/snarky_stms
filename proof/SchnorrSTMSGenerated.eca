@@ -1,8 +1,8 @@
 (* The composed STMS experiment on native elements with runtime group generation.
    The auxiliary oracle contains independent Schnorr and proof-system tables. *)
 require import AllCore List FSet FMap Distr DProd.
-require SchnorrGeneratedPerfect STMSAggregateTermination.
-clone SchnorrGeneratedPerfect as N with op qgen_pred = 1.
+require SchnorrGeneratedCanonical STMSAggregateTermination.
+clone SchnorrGeneratedCanonical as N with op qgen_pred = 1.
 
 type aux_in, aux_out, hin, lottery_key, lottery_input.
 type aux_query = [ SchnorrQuery of N.in_t | Other of aux_in ].

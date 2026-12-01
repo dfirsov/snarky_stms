@@ -1,0 +1,174 @@
+(* Canonicity for a list of candidates under one sampled Schnorr group.
+   The final verifications each spend at most one additional H2 query. *)
+require import AllCore List FMap Distr DInterval FelTactic StdOrder StdBigop.
+require SchnorrGeneratedPerfect.
+clone include SchnorrGeneratedPerfect.
+import Bigreal.
+
+module type Candidates (R:MS.Oracle) (O:MS.GOracles) = {
+ proc run(p:pp) : (elem*msg*sig) list
+}.
+op projected_value (f:tables) (p:pp) v m =
+ Some (encode p.`1 (power p.`1 (base p.`1 (f.`1 p.`1 p.`2 m)) (log p.`1 v))).
+
+module CanonicalFinish (R:MS.Oracle) = {
+ proc run(p:pp,l:(elem*msg*sig) list) : bool = {
+  var i,b,ok,v,m,s;
+  b <- false;
+  if (1<=size l /\ all (fun (tr:elem*msg*sig) => msp_dom tr.`2) l) {
+   i <- 0;
+   while (i<size l) {
+    (v,m,s) <- nth witness l i;
+    ok <@ Native(R).ver(p,v,m,s);
+    b <- b \/ (ok /\ projection p s<>projected_value Lazy.f p v m);
+    i <- i+1;
+   }
+  }
+  return b;
+ }
+}.
+module CanonicalRun (A:Candidates) (R:MS.Oracle) = {
+ var used, outputs : int
+ proc main() : bool = {
+  var l,b;
+  Watch.hit <- false; Count.c <- 0;
+  Lazy.init(); MS.MSO(Native,Lazy).init();
+  l <@ A(R,MS.MSO(Native,Lazy)).run(MS.MSO.pp);
+  used <- Count.c; outputs <- size l;
+  b <@ CanonicalFinish(R).run(MS.MSO.pp,l);
+  return b;
+ }
+}.
+
+lemma canonical_finish_checked p0 l0 n :
+ hoare [CanonicalFinish(Count(Watch)).run :
+ arg=(p0,l0) /\ checked Lazy.tab Watch.hit /\ Count.c=n ==>
+ (res => Watch.hit) /\ Count.c<=n+size l0].
+proof.
+proc; sp; if; last by auto => />; smt(size_ge0).
+while (p=p0 /\ l=l0 /\ 0<=i<=size l0 /\ (b => Watch.hit) /\
+ checked Lazy.tab Watch.hit /\ Count.c<=n+i).
++ exlim Count.c,Watch.hit,Lazy.f => c0 b0 f0.
+  wp; ecall (ver_outcome p0 (nth witness l0 i).`1 (nth witness l0 i).`2
+    (nth witness l0 i).`3 b0 f0 c0).
+  auto => />; rewrite /projection /projected_value; smt(base_member power_member).
+auto => />; smt(size_ge0).
+qed.
+
+section Canonicity.
+declare module A <: Candidates {-MS.MSO,-Lazy,-Watch,-Count,-CanonicalRun}.
+local module Measured = CanonicalRun(A,Count(Lazy)).
+local module Monitored = CanonicalRun(A,Count(Watch)).
+
+local lemma canonical_monitor : equiv [Measured.main ~ Monitored.main :
+ ={glob A} ==> ={res,CanonicalRun.used,CanonicalRun.outputs}].
+proof.
+proc; seq 7 7 : (={l,glob Lazy,glob MS.MSO,Count.c,CanonicalRun.used,CanonicalRun.outputs}).
++ wp; call (: ={glob Lazy,glob MS.MSO,Count.c}); 1..3: by sim.
+  - by conseq monitored_get => /> /#.
+  by inline *; auto => /> /#.
+inline CanonicalFinish(Count(Lazy)).run CanonicalFinish(Count(Watch)).run.
+sp; if; [by auto => /> /# | | by auto => /> /#].
+wp; while (={p,l0,i,b0,glob Lazy,Count.c,CanonicalRun.used,CanonicalRun.outputs}).
++ wp; call monitored_ver; auto.
+auto.
+qed.
+
+local lemma canonical_hit : hoare [Monitored.main : true ==>
+ (res => Watch.hit) /\ Count.c<=CanonicalRun.used+CanonicalRun.outputs].
+proof.
+proc; seq 4 : (checked Lazy.tab Watch.hit).
++ by inline *; auto => />; rewrite /checked; smt(mem_empty).
+seq 1 : (checked Lazy.tab Watch.hit).
++ call (: checked Lazy.tab Watch.hit).
+  - by conseq (_ : true ==> true); auto.
+  - by proc; auto.
+  - proc; sp; if; last by auto. wp; call sig_checked; auto.
+  - exact watch_checked.
+  auto.
+ecall (canonical_finish_checked MS.MSO.pp l Count.c); auto.
+qed.
+
+local lemma canonical_fel limit &m : 0<=limit =>
+ Pr[Monitored.main() @ &m : Watch.hit /\ Count.c<=limit] <= limit%r/F.p%r.
+proof.
+move=> hl; fel 4 Count.c (fun _ => 1%r/F.p%r) limit Watch.hit
+ [Count(Watch).get : (chal x)] => //.
++ rewrite BRA.sumr_const RField.intmulr count_predT size_range; smt().
++ by inline *; auto.
++ proc; inline Watch.get; rcondt 1; first by auto.
+  sp; rcondt 1; first by auto => /> /#.
+  sp; if; last by hoare; auto => />; smt(F.ge2_p).
+  wp; rnd (bad j); auto => /> &hr *; have := bad_pr (slot x{hr}); smt().
++ move=> n; proc; inline Watch.get; rcondt 1; first by auto.
+  sp; rcondt 1; first by auto => /> /#.
+  by sp; if; auto => /> /#.
+move=> b n; proc; inline Watch.get; rcondf 1; first by auto.
+sp; rcondf 1; by auto => /> /#.
+qed.
+
+lemma sampled_canonicity limit &m : 0<=limit =>
+ Pr[CanonicalRun(A,Count(Lazy)).main() @ &m : res /\ CanonicalRun.used+CanonicalRun.outputs<=limit] <= limit%r/F.p%r.
+proof.
+move=> hl.
+have h : Pr[Measured.main() @ &m : res /\ CanonicalRun.used+CanonicalRun.outputs<=limit] <=
+ Pr[Monitored.main() @ &m : Watch.hit /\ Count.c<=limit].
++ byequiv (: ={glob A} ==> res{1} /\ CanonicalRun.used{1}+CanonicalRun.outputs{1}<=limit =>
+  Watch.hit{2} /\ Count.c{2}<=limit) => //.
+  by conseq canonical_monitor _ canonical_hit => /> /#.
+have := canonical_fel limit &m hl; smt().
+qed.
+end section Canonicity.
+
+(* The finalizer can read H1 at each candidate message to evaluate the
+   canonical projection. This makes its score observable in a lazy RO trial. *)
+module OracleFinish (R:MS.Oracle) = {
+ proc run(p:pp,l:(elem*msg*sig) list) : bool = {
+  var i,b,ok,v,m,s,y,u;
+  b <- false;
+  if (1<=size l /\ all (fun (tr:elem*msg*sig) => msp_dom tr.`2) l) {
+   i <- 0;
+   while (i<size l) {
+    (v,m,s) <- nth witness l i;
+    ok <@ Native(R).ver(p,v,m,s);
+    y <@ R.get(Q1 p.`1 p.`2 m);
+    u <- power p.`1 (ofR1 y) (log p.`1 v);
+    b <- b \/ (ok /\ projection p s<>(if member p.`1 u then Some (encode p.`1 u) else None));
+    i <- i+1;
+   }
+  }
+  return b;
+ }
+}.
+module CanonicalTrial (A:Candidates) (R:MS.Oracle) = {
+ proc play() : bool = {
+  var l,b;
+  MS.MSO(Native,R).init();
+  l <@ A(R,MS.MSO(Native,R)).run(MS.MSO.pp);
+  b <@ OracleFinish(R).run(MS.MSO.pp,l);
+  return b;
+ }
+}.
+lemma first_finish :
+ equiv [OracleFinish(Lazy).run ~ CanonicalFinish(Count(Lazy)).run :
+ ={arg,glob Lazy} ==> ={res,glob Lazy}].
+proof.
+proc; sp; if => //.
+while (={p,l,i,b,glob Lazy}).
++ seq 2 2 : (={p,l,i,b,ok,v,m,s,glob Lazy} /\ i{1}<size l{1}).
+  - call count_ver; auto.
+  inline{1} Lazy.get; rcondf{1} 3; first by auto.
+  auto => />; rewrite /projected_value /=; smt(power_member base_member).
+auto.
+qed.
+lemma score_canonicity
+ (A <: Candidates {-MS.MSO,-Count,-Watch,-CanonicalRun,-UniformRO,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}) &m :
+ Pr[LazyTrial(CanonicalTrial(A)).main() @ &m : res]=Pr[CanonicalRun(A,Count(Lazy)).main() @ &m : res].
+proof.
+rewrite (same_rom (CanonicalTrial(A)) &m).
+byequiv (: ={glob A} ==> ={res}) => //; proc; inline CanonicalTrial(A,Lazy).play.
+wp; call first_finish; wp.
+call (: ={glob MS.MSO,glob Lazy}); 1..3: by sim.
++ by conseq count_get => /> /#.
+by inline *; auto => /> /#.
+qed.
