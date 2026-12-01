@@ -1,0 +1,67 @@
+require import AllCore List FSet FMap Distr.
+require LotteryOracleTargets.
+clone include LotteryOracleTargets.
+import L C.
+
+section Canonicity.
+declare module D <: Tests {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix}.
+declare module S <: MS.Scheme {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix,-D}.
+declare module H <: LH.Scheme {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix,-D,-S}.
+declare module As <: C.Adv_UGS {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix,-D,-S,-H}.
+declare module Com <: CommitEval {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix,-D,-S,-H,-As}.
+declare module Setup <: CommitSetup {-FO,-MS.MSO,-C.UOL,-SharedCore,-LiveCore,-C.HE,-C.Fix,-C.FRun,-C.CFix,-D,-S,-H,-As,-Com}.
+declare op point : environment.
+declare axiom member p x : phoare [D(C.OmO).contains :
+ arg=(p,x) /\ C.omega FO.h=point ==> res=MS.msp p x]=1%r.
+declare axiom projection p s : phoare [D(C.OmO).project :
+ arg=(p,s) /\ C.omega FO.h=point ==> res=MS.proj p s]=1%r.
+local module Algorithms = C.ALI(S,H).
+local module N = LiveCanonicalReduction(D,Algorithms,As,Setup,Com).
+local module F = CanonicalReduction(Algorithms,As,Setup,Com).
+local module MO = MS.MSO(S,FO).
+local lemma reduction : equiv [N(C.OmO).run ~ F(C.OmO).run :
+ ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob FO} /\ C.omega FO.h{1}=point ==>
+ ={res,glob S,glob H,glob As,glob Setup,glob Com,glob FO}].
+proof.
+proc; seq 3 3 : (={s,glob S,glob H,glob As,glob Setup,glob Com,glob FO,glob C.HE,glob C.UOL} /\
+ (glob LiveCore){1}=(glob SharedCore){2} /\ C.omega FO.h{1}=point).
++ call (init2_at D Algorithms As Com C.HE point member projection).
+  call (: ={glob FO}); first by proc; auto.
+  by rnd; auto => />.
+seq 1 1 : (#pre); first by while (#pre); [call (next_at D Algorithms As Com C.HE point member projection); auto => /> | auto].
+by sim.
+qed.
+local lemma routed : equiv [N(C.OmO).run ~ OnMS(F,FO,MO).run :
+ ={arg,glob S,glob H,glob As,glob Setup,glob Com,glob FO} /\ C.omega FO.h{1}=point ==>
+ ={res,glob S,glob H,glob As,glob Setup,glob Com,glob FO}].
+proof.
+transitivity F(C.OmO).run
+ (={arg,glob S,glob H,glob As,glob Setup,glob Com,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob H,glob As,glob Setup,glob Com,glob FO})
+ (={arg,glob F,glob FO} ==> ={res,glob F,glob FO}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact reduction.
+by symmetry; conseq (canonical_aux_router F) => /> /#.
+qed.
+lemma canonical_at_point : equiv [
+ NativeCanon(D,S,LiveCanonicalReduction(D,C.ALI(S,H),As,Setup,Com)).at ~
+ ConditionalCanon(S,OnMS(CanonicalReduction(C.ALI(S,H),As,Setup,Com))).at :
+ ={arg,glob S,glob H,glob As,glob Setup,glob Com} /\ arg{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob H,glob As,glob Setup,glob Com,glob FO} /\ C.omega FO.h{1}=point);
+ first by inline Install.init; wp; rnd; auto => />.
+inline NativeCanonBody(D,S,N).main CanonBody(S,OnMS(F)).main.
+seq 3 3 : (={l,b0,glob S,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point).
++ call routed; inline MO.init; wp; call (: ={glob FO}); first by proc; auto.
+  by auto => />.
+exlim MS.MSO.pp{1},l{1} => p0 l0.
+seq 1 0 : (#pre /\ valid{1}=all (fun (tr:vk*ms_msg*sig) => MS.msp p0 tr.`2) l0).
++ call{1} (members D point member p0 l0); by auto => />.
+wp; if; [by auto => /> /# | | by auto => />].
+while (={l,k,b0,glob S,glob MS.MSO,glob FO} /\ C.omega FO.h{1}=point).
++ sp; exlim MS.MSO.pp{1},tr{1} => p1 tr0.
+  wp; call{1} (projection p1 tr0.`3).
+  call (: ={glob FO}); first by proc; auto.
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+end section Canonicity.

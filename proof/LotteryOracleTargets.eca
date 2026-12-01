@@ -1,0 +1,96 @@
+(* The public projection games evaluate the MS algorithms on the same
+   auxiliary oracle as the simulated lottery. *)
+require import AllCore List FSet FMap Distr.
+require LotteryOracleReplay.
+clone include LotteryOracleReplay.
+import L C.
+
+module ValidList (D:Tests) (O:C.FOracle) = {
+  proc check(p:ms_pp,l:(vk * ms_msg * sig) list) : bool = {
+    var valid,b,k;
+    valid <- true; k <- 0;
+    while (k < size l) {
+      b <@ D(O).contains(p,(nth witness l k).`2);
+      valid <- valid /\ b; k <- k+1;
+    }
+    return valid;
+  }
+}.
+
+module NativeCanonBody (D:Tests) (S:MS.Scheme) (B:CanonicalAux) = {
+  proc main() : bool = {
+    var l,k,b,ok,tr,valid,z;
+    b <- false;
+    MS.MSO(S,FO).init();
+    l <@ B(C.OmO).run(MS.MSO.pp);
+    valid <@ ValidList(D,C.OmO).check(MS.MSO.pp,l);
+    if (1 <= size l /\ valid) {
+      k <- 0;
+      while (k < size l) {
+        tr <- nth witness l k;
+        ok <@ S(FO).ver(MS.MSO.pp,tr.`1,tr.`2,tr.`3);
+        z <@ D(C.OmO).project(MS.MSO.pp,tr.`3);
+        b <- b \/ (ok /\ z <> C.val (C.omega FO.h) MS.MSO.pp tr.`1 tr.`2);
+        k <- k+1;
+      }
+    }
+    return b;
+  }
+}.
+module NativeCanon (D:Tests) (S:MS.Scheme) (B:CanonicalAux) =
+ ConditionalCanon(S,OnMS(B)) with {
+ proc at [ ^b<@ ~ { b <@ NativeCanonBody(D,S,B).main(); } ]
+}.
+
+module SigningHandles (D:Tests) (S:MS.Scheme) = {
+  proc gen = MS.MSO(S,FO).gen
+  proc corrupt = MS.MSO(S,FO).corrupt
+  proc sign(i:int,m:ms_msg) : sig option = {
+    var valid,s,r;
+    r <- None;
+    valid <@ D(C.OmO).contains(MS.MSO.pp,m);
+    if (i \in MS.MSO.hon /\ valid) {
+      s <@ S(FO).sig(MS.MSO.pp,oget MS.MSO.sk.[i],m);
+      MS.MSO.sgnd.[m] <- MS.signed_on MS.MSO.sgnd m `|` fset1 i;
+      MS.MSO.sigs.[i,m] <- odflt [] MS.MSO.sigs.[i,m] ++ [s];
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+module NativePredictionBody (D:Tests) (S:MS.Scheme) (B:PredictionAux) = {
+  proc main() : bool = {
+    var i,m,z,valid,s,p,b;
+    b <- false;
+    MS.MSO(S,FO).init();
+    (i,m,z) <@ B(C.OmO,SigningHandles(D,S)).run(MS.MSO.pp);
+    valid <@ D(C.OmO).contains(MS.MSO.pp,m);
+    if (i \in MS.MSO.hon /\ valid /\ i \notin MS.signed_on MS.MSO.sgnd m) {
+      s <@ S(FO).sig(MS.MSO.pp,oget MS.MSO.sk.[i],m);
+      p <@ D(C.OmO).project(MS.MSO.pp,s);
+      b <- p=Some z;
+    }
+    return b;
+  }
+}.
+module NativePrediction (D:Tests) (S:MS.Scheme) (B:PredictionAux) =
+ ConditionalPrediction(S,OnPredictionMS(B)) with {
+ proc at [ ^b<@ ~ { b <@ NativePredictionBody(D,S,B).main(); } ]
+}.
+
+section Lists.
+declare module D <: Tests {-FO}.
+declare op point : environment.
+declare axiom member p x : phoare [D(C.OmO).contains :
+ arg=(p,x) /\ C.omega FO.h=point ==> res=MS.msp p x]=1%r.
+lemma members p0 l0 : phoare [ValidList(D,C.OmO).check :
+ arg=(p0,l0) /\ C.omega FO.h=point ==>
+ res=all (fun (tr:vk*ms_msg*sig) => MS.msp p0 tr.`2) l0]=1%r.
+proof.
+proc; while (p=p0 /\ l=l0 /\ C.omega FO.h=point /\ 0<=k<=size l /\
+ valid=all (fun (tr:vk*ms_msg*sig) => MS.msp p0 tr.`2) (take k l)) (size l-k).
++ move=> k0; exlim k => j; wp; call (member p0 (nth witness l0 j).`2).
+  auto => />; move=> &hr *; rewrite (take_nth witness) 1:/# -cats1 all_cat /= /#.
+by auto => />; smt(size_ge0 take0 take_size).
+qed.
+end section Lists.
