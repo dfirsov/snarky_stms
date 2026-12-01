@@ -126,6 +126,9 @@ module PredictionOracles (D:Tests) (S:AuxMS.Scheme) (O:R.MS.Oracle) = {
      R.MS.MSO.sgnd.[m] <- R.MS.signed_on R.MS.MSO.sgnd m `|` fset1 i;
      R.MS.MSO.sigs.[i,m] <- odflt [] R.MS.MSO.sigs.[i,m] ++ [s];
      r <- Some s;
+   } else {
+     (* A failed signing check ends this execution with zero success mass. *)
+     r <$ dnull;
    }
    return r;
  }
