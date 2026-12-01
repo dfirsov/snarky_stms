@@ -1,0 +1,113 @@
+(* Only H2 requests consume the native Schnorr challenge budget. Lottery
+   evaluation and auxiliary-oracle traffic leave the counter unchanged. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedSigning.
+clone include SchnorrSTMSGeneratedSigning.
+
+module Trace = T.PS.Traced(RO).
+module Relation = T.RS(Native,Hash,Trace).
+module ProofOracle = T.POracle(Relation,Trace).
+op relation_challenges = 2*max 0 T.t.
+op proof_challenges = max 1 relation_challenges.
+
+lemma paper_query_count c k :
+ hoare [N.PaperRO(N.Count(N.UniformRO)).get : arg=k /\ N.Count.c<=c ==>
+  N.Count.c<=c+b2i (N.chal k)].
+proof.
+proc; sp; if; last by auto => /> /#.
+inline N.Count(N.UniformRO).get; wp; call (_ : true ==> true); first by hoare.
+auto => /> /#.
+qed.
+lemma routed_query_count c : hoare [RO.get : N.Count.c<=c ==> N.Count.c<=c+1].
+proof.
+proc; match; first by auto => /> /#.
+match; last by auto => /> /#.
+wp; ecall (paper_query_count c k); auto => /> /#.
+qed.
+lemma traced_query_count c : hoare [Trace.get : N.Count.c<=c ==> N.Count.c<=c+1].
+proof. proc; wp; call (routed_query_count c); auto. qed.
+lemma schnorr_query_count c k : hoare [NativeOracle(Trace).get :
+ arg=k /\ N.Count.c<=c ==> N.Count.c<=c+b2i (N.chal k)].
+proof.
+proc; inline Trace.get RO.get; sp.
+match OQ 1; first by auto => /> /#.
+match SchnorrQuery 1; first by auto => /> /#.
+wp; call (paper_query_count c k); auto.
+qed.
+lemma native_ver_challenges c : hoare [Native(Trace).ver :
+ N.Count.c<=c ==> N.Count.c<=c+1].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; ecall (schnorr_query_count c (N.Q2 p.`1 p.`3 (N.transcript p.`1 m h v s.`1 s.`2 s.`3))).
+wp; ecall (schnorr_query_count c (N.Q1 p.`1 p.`2 m)); auto => />; smt().
+qed.
+lemma native_aver_challenges c k : hoare [Native(Trace).aver :
+ N.Count.c<=c /\ size arg.`2<=k ==> N.Count.c<=c+max 0 k].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; while (0<=i<=size avk /\ N.Count.c+size avk-i<=c+max 0 k).
++ exlim N.Count.c => before; wp; call (native_ver_challenges before); auto => /> /#.
+auto => /> /#.
+qed.
+lemma hash_challenges c : hoare [Hash(Trace).eval : N.Count.c<=c ==> N.Count.c<=c].
+proof.
+proc; inline Trace.get RO.get; sp; match HQ 1; first by auto => /> /#.
+auto.
+qed.
+lemma eligible_challenges c : hoare [Relation.eligible : N.Count.c<=c ==> N.Count.c<=c].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+wp; call (hash_challenges c); auto.
+qed.
+lemma relation_eval_challenges c : hoare [Relation.eval : N.Count.c<=c ==> N.Count.c<=c+relation_challenges].
+proof.
+proc; sp; if; last by auto => />; rewrite /relation_challenges /#.
+inline Native(Trace).akey Native(Trace).asig.
+sp; if; last by auto => />; rewrite /relation_challenges /#.
+seq 1 : (N.Count.c<=c+max 0 T.t /\ size (oget akms)<=max 0 T.t).
++ call (native_aver_challenges c (max 0 T.t)); auto => />; smt(size_map).
+seq 2 : (N.Count.c<=c+max 0 T.t /\ size (oget akms)<=max 0 T.t).
++ while (N.Count.c<=c+max 0 T.t /\ size (oget akms)<=max 0 T.t).
+  - wp; call (eligible_challenges (c+max 0 T.t)); auto.
+  auto.
+if; last by auto => />; rewrite /relation_challenges /#.
+inline Native(Trace).asig; sp; if; last by auto => />; rewrite /relation_challenges /#.
+wp; call (native_aver_challenges (c+max 0 T.t) (max 0 T.t)); auto => />; rewrite /relation_challenges /#.
+qed.
+lemma proof_query_challenges c : hoare [ProofOracle.get : N.Count.c<=c ==> N.Count.c<=c+proof_challenges].
+proof.
+proc; sp; match.
++ wp; call (traced_query_count c); auto => />; rewrite /proof_challenges /#.
++ conseq (_ : true ==> true); auto => />; rewrite /proof_challenges /#.
++ wp; call (relation_eval_challenges c); auto => />; rewrite /proof_challenges /#.
+qed.
+
+lemma slot_challenges c : hoare [T.SigF(Hash,RO,GO).sig : N.Count.c<=c ==> N.Count.c<=c].
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+seq 4 : (N.Count.c<=c); first by conseq (_ : true ==> true); auto.
+sp; if; last by auto.
+seq 1 : (N.Count.c<=c); first by call (hash_challenges c); auto.
+conseq (_ : true ==> true); auto.
+qed.
+lemma row_challenges c : hoare [Forward.sign : N.Count.c<=c ==> N.Count.c<=c].
+proof.
+proc; sp; if; last by auto.
+wp; while (N.Count.c<=c); last by auto.
+wp; call (slot_challenges c); auto.
+qed.
+lemma forge_query_challenges c : hoare [ForgeOracle.get : N.Count.c<=c ==> N.Count.c<=c+1].
+proof.
+proc; sp; match.
++ wp; call (traced_query_count c); auto.
++ conseq (_ : true ==> true); auto => /> /#.
++ conseq (_ : true ==> true); auto => /> /#.
++ wp; call (row_challenges c); auto => /> /#.
+qed.
+lemma weights_query_challenges c : hoare [T.ASetWOracle(Trace).get : N.Count.c<=c ==> N.Count.c<=c+1].
+proof.
+proc; sp; match; [wp; call (traced_query_count c) | | | ]; auto => /> /#.
+qed.
