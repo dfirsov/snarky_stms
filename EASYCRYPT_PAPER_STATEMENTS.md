@@ -7,19 +7,19 @@ Paper sources through Overleaf `908a98e`. Five theorems, compared at the level o
 | Scope | Proved | Open for fidelity to the paper |
 |---|---|---|
 | Modular STMS | All four probability bounds cover the oracle-aware VC. Part (ii) proves the three paper terms on the paper correctness game under perfect PS completeness. Part (iii) proves all six component terms with the stated coefficients. | Closed for the four probability bounds. |
-| Generic MS interface | Modular (ii) and (iii) allow both membership and projection to consult the shared oracle. Schnorr uses public inputs alone. | The standalone generic lottery and hash bounds still use oracle-free MS membership and projection. |
+| Generic MS interface | Modular (ii), modular (iii), and the standalone hash bound allow MS membership and projection to consult the shared oracle. Schnorr uses public inputs alone. | Both standalone generic lottery bounds still use oracle-free MS membership and projection. |
 | Standalone Schnorr (i)–(viii) | All in-scope probability bounds use a sampled group, a common lazy oracle, and paper games. | Closed. |
 | Both lottery theorems | Both cover a generic commitment whose setup and evaluation query the shared auxiliary oracle. The source and reductions sample the oracle, with the original four terms and coefficients. | The generic MS interface restriction above applies to both. |
 | Lottery fixing only | The bound holds for every formal selector. A transfer lemma covers the paper selector under two premises. | For the actual reduction, prove that projecting the paper prefix preserves its joint law with the valid opening, and that further prefix history gives no additional information about that opening given the formal observation. |
 | Separate Schnorr STMS end-to-end corollary | The original paper UF game is bounded by PS extraction, VC binding, two generated-group DDH advantages, numerical errors and the lottery tail. | Closed for the bounded programs with fixed per-phase budgets. |
 
-The hash theorem’s key-dependent encoding, finite uniform range, normalization, and real-game budget are covered. Its remaining restriction is the shared MS interface above. Modular (iii) scores the extractor and the oracle-aware VC binding reduction in their component games.
+The hash theorem’s key-dependent encoding, finite uniform range, normalization, and real-game budget are covered. Membership and projection can query the auxiliary oracle in both the source and prediction games. Modular (iii) scores the extractor and the oracle-aware VC binding reduction in their component games.
 
 The paper also states costs for the reductions in modular (iii) and Schnorr (iv). EasyCrypt proves the probability inequalities and relevant source-game budgets. A complete accounting of the reductions’ executions, oracle calls, and final verifications is outside the agreed comparison scope.
 
 **Reading the game transfers.** A paper source game can use a one-sided bound when the goal is an upper bound on its success. A reduction on the right needs its own transfer. The Schnorr projection-UF and modular STMS corollaries now provide those target transfers explicitly. The reductions check publicly visible query conditions locally and forward admissible queries. [MS target transfers](proof/MSPaperTargets.eca) · [Modular STMS corollaries](proof/STMSPaperSecurity.eca)
 
-**Shared interface restriction.** The standalone generic lottery and hash proofs use operators on public inputs for MS message membership and signature projection. The paper permits both algorithms to consult the auxiliary oracle. Modular STMS and the concrete Schnorr bounds cover their respective paper interfaces. [Generic MS interface](proof/MultiSig.eca) · [Oracle-aware relation](proof/STMSOracleVCOpening.eca)
+**Shared interface restriction.** The standalone generic lottery proofs use operators on public inputs for MS message membership and signature projection. The paper permits both algorithms to consult the auxiliary oracle. Modular STMS and the concrete Schnorr bounds cover their respective paper interfaces. [Generic MS interface](proof/MultiSig.eca) · [Oracle-aware relation](proof/STMSOracleVCOpening.eca)
 
 ## Modular STMS security · `thm:stms-modular-security`
 
@@ -110,6 +110,8 @@ The corollary assumes finite support for group generation at the chosen security
 ## RO hash unpredictability · `thm:ro-hash-unpredictable-outputs`
 
 **What maps.** `KeyedHash.ro_hash_unpredictable_outputs_real_budget` proves the paper’s normalized RandExt bound $|2\Pr[\mathrm{win}]-1|\le Q_{\mathrm{lot}}\Pr[\mathrm{ProjPred}]$. Its query budget counts distinct adversarial hash inputs in the real execution and excludes the challenger’s internal evaluations. Both the inner encoding and its public applicability test take the verification key. The decoder recovers the projection, and different indices need distinct encodings only for a fixed key, message and projection. The oracle and ideal challenge use the same sampler on an arbitrary output type. Taking it uniform gives the paper’s finite range. [General theorem and reduction](proof/HashRandKeyed.eca)
+
+The stronger `HashOracleSecurity.ro_hash_unpredictable_outputs` proves the same normalized inequality when both MS membership and projection consult the shared auxiliary oracle. The source and the explicit prediction reduction receive ordinary queries and public parameters. For the proof, a second experiment carries the auxiliary table with the MS parameters. EasyCrypt proves equality of source success, the real-game query-budget event, and prediction success across the two experiments. [Public theorem](proof/HashOracleSecurity.eca) · [Source and budget transfers](proof/HashOracleSource.eca) · [Prediction transfer](proof/HashOraclePrediction.eca)
 
 The eager oracle table uses the finite set of possible input strings at a fixed security parameter under the paper’s length bounds. The STMS corollary specializes the theorem to its own encoding and the integer lottery range. [STMS specialization](proof/HashRandRO.eca)
 

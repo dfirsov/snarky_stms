@@ -1,0 +1,188 @@
+(* The public prediction challenger tests messages and projects honest
+   signatures with its own auxiliary oracle. *)
+require import AllCore Distr List FMap FSet.
+require HashOracleSource.
+clone include HashOracleSource.
+
+op handles w (l:glob Packed.MS.MSO) (r:glob R.MS.MSO) =
+ l=(r.`1,r.`2,(r.`3,w),r.`4,r.`5,r.`6,r.`7).
+op predictions w (l:glob P.BV) (r:glob K.BV) =
+ l=(r.`1,r.`2,r.`3,r.`4,r.`5,l.`6,r.`7,r.`8,(r.`9,w),r.`10,r.`11).
+
+section Simulation.
+declare module S <: AuxMS.Scheme {-Table,-Packed.FO,-R.FO,-Packed.MS.MSO,-R.MS.MSO,-P.BV,-K.BV,-P.Seen,-K.Seen}.
+declare module G <: KeyGen {-Table,-Packed.FO,-R.FO,-Packed.MS.MSO,-R.MS.MSO,-P.BV,-K.BV,-P.Seen,-K.Seen,-S}.
+declare module D <: Tests {-Table,-Packed.FO,-R.FO,-Packed.MS.MSO,-R.MS.MSO,-P.BV,-K.BV,-P.Seen,-K.Seen,-S,-G}.
+declare axiom membership w p x : phoare [D(Auxiliary(R.FO)).contains :
+ arg=(p,x) /\ actual_aux R.FO.h=w ==> res=member_at w p x]=1%r.
+declare axiom projection w p s : phoare [D(Auxiliary(R.FO)).project :
+ arg=(p,s) /\ actual_aux R.FO.h=w ==> res=project_at w p s]=1%r.
+local module U = PackedMS(S,Packed.FO).
+local module PH = PackedHash(G,Packed.FO).
+local module NS = NativeMS(S,R.FO).
+local module NH = NativeHash(G,R.FO).
+local module PM = Packed.MS.MSO(PackedMS(S),Packed.FO).
+local module NM = PredictionOracles(D,S,R.FO).
+local module PR = P.BR(PM).
+local module NR = Responses(D,R.FO,NM).
+local module PBH = P.BH(Packed.FO).
+local module NBH = K.BH(R.FO).
+
+local lemma generate : equiv [PM.gen ~ NM.gen :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} ==>
+ ={res,glob S} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}].
+proof.
+proc; if; first by auto => />; rewrite /handles /#.
++ inline{1} U.gen; wp; call (port_gen S); by auto => />; rewrite /handles /#.
+by auto => />; rewrite /handles /#.
+qed.
+local lemma sign : equiv [PM.sign ~ NM.sign :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} ==>
+ ={res,glob S} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}].
+proof.
+proc; sp; exlim R.MS.MSO.pp{2},m{2},R.FO.h{2} => pm x h.
+seq 0 1 : (#pre /\ ok{2}=member_at (actual_aux h) pm x).
++ call{2} (membership (actual_aux h) pm x); by auto => />.
+if; first by auto => />; rewrite /handles; smt(actual_erase).
++ inline{1} U.sig; wp; call (port_sig S); by auto => />; rewrite /handles /R.MS.signed_on /#.
+by auto => />.
+qed.
+
+local lemma reveal : equiv [PR.reveal ~ NR.reveal :
+ ={arg,glob S} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ ={res,glob S} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof.
+proc; sp; if; first by auto => />; rewrite /predictions /#.
++ exlim K.BV.pms{2},m{2},R.FO.h{2} => pm x h.
+  seq 0 1 : (#pre /\ valid{2}=member_at (actual_aux h) pm x).
+  - call{2} (membership (actual_aux h) pm x); by auto => />.
+  if; first by auto => />; rewrite /predictions; smt(actual_erase).
+  - call sign; by auto => />; rewrite /predictions /#.
+  by auto => />; rewrite /predictions /#.
+by auto => />.
+qed.
+local lemma challenge : equiv [PR.challenge ~ NR.challenge :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ ={res} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof.
+proc; sp; if; first by auto => />; rewrite /predictions /#.
++ exlim K.BV.pms{2},m{2},R.FO.h{2} => pm x h.
+  seq 0 1 : (#pre /\ valid{2}=member_at (actual_aux h) pm x).
+  - call{2} (membership (actual_aux h) pm x); by auto => />.
+  if; first by auto => />; rewrite /predictions; smt(actual_erase).
+  - seq 1 1 : (={m,j,r} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}).
+    * by auto => />; rewrite /predictions /#.
+    if; first by auto => />; rewrite /predictions /#.
+    * if; first by auto => />; rewrite /predictions /#.
+      + by wp; rnd; auto => />; rewrite /predictions /#.
+      by auto => />; rewrite /predictions /#.
+    by auto => />.
+  by auto => />; rewrite /predictions /#.
+by auto => />.
+qed.
+local lemma sampled_cell (a:R.hin) : equiv [PBH.get ~ NBH.get :
+ arg{1}=HQ a /\ arg{2}=R.HQ a /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ (exists y, res{1}=HR y /\ res{2}=R.HR y) /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof.
+proc; rcondt{1} 1; first by auto => />.
+rcondt{2} 1; first by auto => />.
+seq 1 1 : (#pre); first by auto => />; rewrite /predictions /#.
+wp; rnd; auto => />; rewrite /predictions; smt().
+qed.
+local module PC = P.CapRO(PBH).
+local module NC = K.CapRO(NBH).
+local lemma capped_cell a : equiv [PC.get ~ NC.get :
+ arg{1}=HQ a /\ arg{2}=R.HQ a /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ (exists y, res{1}=HR y /\ res{2}=R.HR y) /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof.
+proc; sp; if; first by auto => />; smt(has_label count_labels).
++ call (sampled_cell a); by auto => />; smt(label_add).
+by auto => /> /#.
+qed.
+local lemma capped_query_fixed (q:R.rin) : equiv [View(PC).get ~ NC.get :
+ arg{1}=q /\ arg{2}=q /\ erase Packed.FO.h{1}=R.FO.h{2} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ ={res} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof.
+case: q => [a|x].
++ proc*; inline{1} View(PC).get; sp; rcondt{1} 1; first by auto => />.
+  wp; call (capped_cell a); by auto => /> /#.
+proc*; inline{1} View(PC).get; sp; rcondf{1} 1; first by auto => />.
+inline PC.get NC.get; sp; rcondt{1} 1; first by auto => />.
+rcondt{2} 1; first by auto => />.
+rcondf{1} 1; first by auto => />.
+rcondf{2} 1; first by auto => />.
+inline PBH.get NBH.get; sp; rcondf{1} 1; first by auto => />.
+rcondf{2} 1; first by auto => />.
+by inline Packed.FO.get R.FO.get; auto => />.
+qed.
+local lemma capped_query : equiv [View(PC).get ~ NC.get :
+ ={arg} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} ==>
+ ={res} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2}].
+proof. proc*; exlim x{1} => q; call (capped_query_fixed q); by auto => />. qed.
+declare module A <: K.Adv_RandExtA {-Table,-Packed.FO,-R.FO,-Packed.MS.MSO,-R.MS.MSO,-P.BV,-K.BV,-P.Seen,-K.Seen,-S,-G,-D}.
+local module B = LiftAdversary(A).
+local lemma capped_guess : equiv [P.CapA(B,PBH,PR,U,P.HAo(PH,PBH)).guess ~ K.CapA(A,NBH,NR,NS,K.HAo(NH,NBH)).guess :
+ k{1}=k{2} /\ p{1}.`1=p{2} /\ v{1}=v{2} /\ ={glob A,glob S,glob G} /\
+ erase Packed.FO.h{1}=R.FO.h{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} ==>
+ ={res,glob S,glob G} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}].
+proof.
+proc; inline{1} B(PC,PR,U,P.HAo(P.HAo(PH,PBH),PC)).guess; wp.
+call (_ : ={arg,glob A,glob S,glob G} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} ==>
+ ={res,glob S,glob G} /\ image label P.Seen.qs{1}=K.Seen.qs{2} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}).
++ proc (image label P.Seen.qs{1}=K.Seen.qs{2} /\ erase Packed.FO.h{1}=R.FO.h{2} /\ ={glob S,glob G} /\ predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}) => //.
+  + proc*; call (port_keygen S G); auto => />.
+  + proc; exlim k{1},x{1} => k0 x0; wp; call (capped_cell (R.hq k0 x0)); by auto => /> /#.
+  + proc*; inline{1} EraseParameters(U).setup U.setup Packed.FO.get; wp; call (port_setup S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).gen U.gen; wp; call (port_gen S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).check U.check; wp; call (port_check S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).sig U.sig; wp; call (port_sig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).ver U.ver; wp; call (port_ver S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).akey U.akey; wp; call (port_akey S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).asig U.asig; wp; call (port_asig S); by auto => />.
+  + proc*; inline{1} EraseParameters(U).aver U.aver; wp; call (port_aver S); by auto => />.
+  + proc*; call reveal; by auto => />.
+  + proc*; call challenge; by auto => />.
+  + proc*; call capped_query; by auto => />.
+
+by auto => />; rewrite image0.
+qed.
+local module LP = P.BA(PackedMS(S),PackedHash(G),P.CapA(B)).
+local module RP = Predictor(D,S,G,K.CapA(A)).
+local lemma predictor : equiv [LP(Packed.FO,PM).run ~ RP(R.FO,NM).run :
+ pp{1}=(pp{2},aux Packed.FO.h{1}) /\ ={glob A,glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2} ==>
+ ={res,glob S,glob G} /\ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}].
+proof.
+proc; seq 11 11 : (={glob S,glob G} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+  predictions (aux Packed.FO.h{1}) (glob P.BV){1} (glob K.BV){2} /\
+  handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}).
++ wp; call capped_guess; wp; call (port_keygen S G); call generate; by auto => />; rewrite /predictions /#.
+wp; rnd; auto => />; rewrite /predictions /#.
+qed.
+lemma prediction_score &m :
+ Pr[Packed.MS.ProjPred(PackedMS(S),Packed.FO,P.BA(PackedMS(S),PackedHash(G),P.CapA(LiftAdversary(A)))).main() @ &m : res] =
+ Pr[ProjPred(D,S,Predictor(D,S,G,K.CapA(A))).main() @ &m : res].
+proof.
+byequiv (: ={glob A,glob S,glob G} ==> ={res}) => //; proc.
+seq 4 4 : (={i,m,glob S} /\ sf{1}=z{2} /\ !b{1} /\ !b{2} /\ erase Packed.FO.h{1}=R.FO.h{2} /\
+ handles (aux Packed.FO.h{1}) (glob Packed.MS.MSO){1} (glob R.MS.MSO){2}).
++ call predictor; inline PM.init R.MS.MSO(NativeMS(S),R.FO).init U.setup Packed.FO.get.
+  wp; call (port_setup S); wp; call table_init; by auto => />; rewrite /handles /aux /#.
+exlim R.MS.MSO.pp{2},m{2},R.FO.h{2} => pm x h.
+seq 0 1 : (#pre /\ ok{2}=member_at (actual_aux h) pm x).
++ call{2} (membership (actual_aux h) pm x); by auto => />.
+if; first by auto => />; rewrite /handles /Packed.MS.signed_on /R.MS.signed_on; smt(actual_erase).
++ seq 1 1 : (={s} /\ sf{1}=z{2} /\ R.MS.MSO.pp{2}=pm /\ R.FO.h{2}=h /\
+   Packed.MS.MSO.pp{1}=(pm,actual_aux h)).
+  - inline{1} U.sig; wp; call (port_sig S); auto => />; rewrite /handles; smt(actual_erase).
+  exlim s{2} => s0; wp; call{2} (projection (actual_aux h) pm s0); by auto => /> /#.
+by auto => />.
+qed.
+end section Simulation.

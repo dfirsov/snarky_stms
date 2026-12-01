@@ -1,0 +1,48 @@
+(* Random-oracle hashing of unpredictable outputs with oracle-dependent MS
+   membership and projection, on the ordinary public query interfaces. *)
+require import AllCore Distr FSet.
+require HashOraclePrediction.
+clone include HashOraclePrediction.
+
+section Theorem.
+declare module S <: AuxMS.Scheme {-R.FO,-R.MS.MSO,-R.REO,-K.BV,-K.Seen,-K.Log,-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log}.
+declare module G <: KeyGen {-R.FO,-R.MS.MSO,-R.REO,-K.BV,-K.Seen,-K.Log,-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log,-S}.
+declare module D <: Tests {-R.FO,-R.MS.MSO,-R.REO,-K.BV,-K.Seen,-K.Log,-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log,-S,-G}.
+declare module A <: K.Adv_RandExtA {-R.FO,-R.MS.MSO,-R.REO,-K.BV,-K.Seen,-K.Log,-Table,-Packed.FO,-Packed.REO,-Packed.MS.MSO,-Packed.HRO.RO,-Packed.HRO.FRO,-Packed.HFE.FunRO,-P.BV,-P.QH,-P.Seen,-P.Log,-S,-G,-D}.
+declare axiom parameters : hoare [S(Table).setup : true ==> params_ok Table.g res].
+declare axiom keys p : hoare [S(Table).gen : arg=p /\ params_ok Table.g p ==> keys_ok Table.g p res.`1 res.`2].
+declare axiom signatures p s v m (state:glob S) : phoare [S(Table).sig :
+ arg=(p,s,m) /\ keys_ok Table.g p s v /\ member_at Table.g p m /\ (glob S)=state ==>
+ project_at Table.g p res=honest Table.g p s m /\ (glob S)=state]=1%r.
+declare axiom encoding w p s v x j : keys_ok w p s v => member_at w p x => 1<=j<=R.n =>
+ (honest w p s x<>None /\ K.inner v x j (oget (honest w p s x))<>None) <=> K.accepts p v x.
+declare axiom parses k l : R.hpar (R.hq k l)=Some (k,l).
+declare axiom decodes v x j z l : K.inner v x j z=Some l => R.dec l=Some z.
+declare axiom ms_ll (O <: AuxMS.Oracle {-S}) : islossless O.get =>
+ islossless S(O).setup /\ islossless S(O).gen /\ islossless S(O).sig /\ islossless S(O).check /\
+ islossless S(O).ver /\ islossless S(O).akey /\ islossless S(O).asig /\ islossless S(O).aver.
+declare axiom keygen_ll (O <: AuxMS.Oracle {-G}) : islossless O.get => islossless G(O).gen.
+declare axiom adversary_ll (RO <: R.MS.Oracle {-A}) (O <: R.RangeOracles {-A}) (MA <: K.MSAlg {-A})
+                   (HA <: K.HAlg {-A}) :
+  islossless RO.get => islossless O.reveal => islossless O.challenge =>
+  islossless MA.setup => islossless MA.gen => islossless MA.check =>
+  islossless MA.sig => islossless MA.ver => islossless MA.akey =>
+  islossless MA.asig => islossless MA.aver =>
+  islossless HA.gen => islossless HA.eval =>
+  islossless A(RO, O, MA, HA).guess.
+declare axiom membership w p x : phoare [D(Auxiliary(R.FO)).contains :
+ arg=(p,x) /\ actual_aux R.FO.h=w ==> res=member_at w p x]=1%r.
+declare axiom projection w p s : phoare [D(Auxiliary(R.FO)).project :
+ arg=(p,s) /\ actual_aux R.FO.h=w ==> res=project_at w p s]=1%r.
+
+lemma ro_hash_unpredictable_outputs &m : 0<=R.qlot =>
+ Pr[RandExt(D,S,G,K.LogA(A)).main() @ &m : R.qlot<card K.Log.qs]=0%r =>
+ `|2%r*Pr[RandExt(D,S,G,A).main() @ &m : res]-1%r| <=
+ R.qlot%r*Pr[ProjPred(D,S,Predictor(D,S,G,K.CapA(A))).main() @ &m : res].
+proof.
+move=> qpos q.
+rewrite -(source_score S G D membership projection A &m) -(prediction_score S G D membership projection A &m).
+apply (packed_hash_bound S G A parameters keys signatures encoding parses decodes ms_ll keygen_ll adversary_ll qpos &m).
+by rewrite (source_budget S G D membership projection A &m).
+qed.
+end section Theorem.
