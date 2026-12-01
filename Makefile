@@ -50,7 +50,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
        proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/SchnorrSTMSGeneratedDDH.eca proof/Consistency.ec \
        proof/STMSOracleVCLottery.eca proof/STMSOracleVCCoverageHybrid.eca proof/STMSOracleVCReserved.eca \
-       proof/STMSOracleVCCoupledPrefix.eca proof/LotterySampledBounds.eca
+       proof/STMSOracleVCRankedScore.eca proof/LotterySampledBounds.eca
 
 .PHONY: check
 check:

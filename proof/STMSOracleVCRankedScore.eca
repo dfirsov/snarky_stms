@@ -1,0 +1,156 @@
+(* The hybrid score can read the stored rank of each eligible signer.
+   A chronological registration log is used only in its proof. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCCoupledPrefix.
+clone include STMSOracleVCCoupledPrefix.
+
+op assigned_rows cutoff (ranks:(int,int) fmap) (row:int->int list) (ids:int list) (coins:int list list) =
+ map (fun (e:int*int list) => if oget ranks.[e.`1]<=cutoff then e.`2 else row e.`1) (zip ids coins).
+
+lemma merge_by_rank cutoff order0 ranks row ids coins :
+ (forall i, i \in ids => ranks.[i]=Some (index i order0+1)) =>
+ merge_rows cutoff order0 row ids coins=assigned_rows cutoff ranks row ids coins.
+proof.
+move=> rank; rewrite /merge_rows /assigned_rows; apply eq_in_map => e he /=.
+have := rank e.`1 (mem_zip_fst ids coins e he); smt().
+qed.
+
+lemma unused_rank k ranks row ids coins :
+ (forall i, i \in ids => oget ranks.[i]<>k) =>
+ assigned_rows (k-1) ranks row ids coins=assigned_rows k ranks row ids coins.
+proof.
+move=> absent; rewrite /assigned_rows; apply eq_in_map => e he /=.
+have := absent e.`1 (mem_zip_fst ids coins e he); smt().
+qed.
+
+op eligible_ids (hon:int fset) (vkm:(int,vk) fmap) sg (v:corr_output) =
+ tset hon vkm sg v.`1 v.`3 v.`4.
+op score_pass h (pp:rpp*ps_pp) ws nn ww sg (v:corr_output) tt =
+ terminal_pass h pp.`1 v.`1 ws nn ww v.`2 v.`3 tt /\
+ !has (matches h pp.`1.`3 ws v.`2 v.`1) (logged sg).
+
+module RankScore = {
+ proc run(cutoff:int,r:corr_output option,pp:rpp*ps_pp) : bool = {
+   var v,tt,b,coins,rows;
+   v <- oget r; tt <- eligible_ids STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v; b <- false;
+   if (r<>None /\ score_pass FO.h pp STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.sgnd v tt) {
+     coins <$ dlist uniform_row (card tt);
+     rows <- assigned_rows cutoff GR.gid (real_row FO.h pp.`1 v STMS.STMSO.sk STMS.STMSO.vk) (elems tt) coins;
+     b <- cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows<t;
+   }
+   return b;
+ }
+}.
+
+module ReservedHybrid (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (K:GenAt) = {
+ proc main(cutoff:int,rank:int) : bool = {
+   var pp,r,b;
+   FO.init(); pp <@ OracleSTMS(V,J,MSc,H,P,FO).setup();
+   GR.kk <- rank; GR.gc <- 0; GR.gid <- empty; GR.ri <- 0;
+   r <@ ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,K).run(pp);
+   b <@ RankScore.run(cutoff,r,pp);
+   return b;
+ }
+}.
+
+module PresampledHybrid (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) =
+ ReservedHybrid(V,J,MSc,H,P,A,Reservation.EagerGeneration(MSc)) with {
+ proc main [ ^r<@ + ^ { Reservation.ReservedDraw.kr <@ GenD.gen(pp.`1.`1); } ]
+}.
+
+section RealScores.
+declare module V <: OracleVC {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+declare axiom gen_dist : equiv [MSc(FO).gen ~ GenD.gen :
+ ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}].
+local module S = OracleSTMS(V,J,MSc,H,P).
+lemma ranked_score c0 k0 &m :
+ Pr[CoverageHybrid(OracleSTMS(V,J,MSc,H,P),A).main(c0) @ &m : res] =
+ Pr[ReservedHybrid(V,J,MSc,H,P,A,Reservation.LazyGeneration(MSc)).main(c0,k0) @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A} /\ k{1}=c0 /\ arg{2}=(c0,k0) ==> ={res}) => //.
+proc; inline{2} RankScore.run.
+seq 3 7 : (={r,pp,glob STMS.STMSO,FO.h} /\ k{1}=cutoff{2} /\
+ numbering GenerationOrder.ids{1} STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gc{2} GR.gid{2}).
++ call (lazy_prefix V J MSc H P A gen_dist); wp; call (: ={glob FO,glob V,glob J,glob MSc,glob H,glob P}); try by sim.
+  inline FO.init; auto => />.
+sp; if; [by auto => />; rewrite /eligible_ids /score_pass /# | | by auto => />].
+wp; rnd; skip => />.
+move=> &1 &2 ranks ordered *; rewrite /eligible_ids (merge_by_rank _ _ GR.gid{2}) // => i.
+rewrite -memE /tset in_filter.
+smt().
+qed.
+
+declare axiom dgen_lossless h p : is_lossless (dgen h p).
+local lemma draw_terminates : islossless Reservation.ReservedDraw.s.
+proof. by proc; if; auto => />; smt(dgen_lossless). qed.
+
+local module EarlyFind = {
+ proc draw(pp:rpp*ps_pp) : corr_output = {
+   var v; Reservation.ReservedDraw.kr <@ GenD.gen(pp.`1.`1);
+   v <@ A(FO,ReservationOracles(S,Reservation.EagerGeneration(MSc))).find();
+   return v;
+ }
+ proc early() : corr_output = {
+   var v; Reservation.ReservedDraw.s();
+   v <@ A(FO,ReservationOracles(S,Reservation.EagerGeneration(MSc))).find();
+   return v;
+ }
+ proc late() : corr_output = {
+   var v; v <@ A(FO,ReservationOracles(S,Reservation.LazyGeneration(MSc))).find();
+   Reservation.ReservedDraw.s(); return v;
+ }
+}.
+
+local lemma early_find : equiv [EarlyFind.draw ~ A(FO,ReservationOracles(S,Reservation.LazyGeneration(MSc))).find :
+ ={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} /\
+ pp{1}=STMS.STMSO.pp{1} /\ GR.gc{1}<GR.kk{1} ==>
+ ={res,glob FO,glob STMS.STMSO,GR.gid}].
+proof.
+transitivity EarlyFind.early
+ (={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} /\ pp{1}=STMS.STMSO.pp{1} /\ GR.gc{1}<GR.kk{1} ==>
+ ={res,glob FO,glob STMS.STMSO,GR.gid})
+ (={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} ==> ={res,glob FO,glob STMS.STMSO,GR.gid}) => //.
++ by move=> &1 &2 /> *; smt().
++ proc; call (: ={glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}); try by sim.
+  inline GenD.gen Reservation.ReservedDraw.s; rcondt{2} 1; first by auto.
+  by auto => />.
+transitivity EarlyFind.late
+ (={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} ==> ={res,glob FO,glob STMS.STMSO,GR.gid})
+ (={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} ==> ={res,glob FO,glob STMS.STMSO,GR.gid}) => //.
++ by move=> &1 &2 /> *; smt().
++ proc; eager call (reserve_find V J MSc H P A); by auto => />.
+proc*; inline{1} EarlyFind.late; wp; call{1} draw_terminates.
+call (: ={glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}); try by sim.
+by auto.
+qed.
+lemma presampled_score c0 k0 &m : 1<=k0 =>
+ Pr[PresampledHybrid(V,J,MSc,H,P,A).main(c0,k0) @ &m : res] =
+ Pr[ReservedHybrid(V,J,MSc,H,P,A,Reservation.LazyGeneration(MSc)).main(c0,k0) @ &m : res].
+proof.
+move=> hk.
+byequiv (: ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,Reservation.ReservedDraw.kr} /\ rank{1}=k0 ==> ={res}) => //.
+proc; call (_ : ={arg,glob FO,glob STMS.STMSO,GR.gid} ==> ={res}); first by sim.
+inline ReservationPrefix(S,A,Reservation.EagerGeneration(MSc)).run ReservationPrefix(S,A,Reservation.LazyGeneration(MSc)).run.
+swap{1} ^Reservation.ReservedDraw.kr<@ 13.
+seq 19 19 : (={cutoff,ok,r0,pp,glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} /\
+ STMS.STMSO.pp{1}=pp{1} /\ 1<=GR.kk{1} /\ GR.gc{1}=0).
++ inline STMS.STMSO(S,FO).setw; wp; call (: ={glob FO}); first by sim.
+  wp; call (: ={glob FO,glob V,glob J,glob MSc,glob H,glob P}); first by sim.
+  inline FO.init; auto => />.
+case (ok{2}).
++ rcondt{1} 2; first by move=> &m0; inline GenD.gen; auto.
+  rcondt{2} 1; first by auto.
+  outline{1} [1..2] by { v <@ EarlyFind.draw(pp); }.
+  wp; call early_find; by auto => /> /#.
+rcondf{1} 2; first by move=> &m0; inline GenD.gen; auto.
+rcondf{2} 1; first by auto.
+by inline GenD.gen; wp; rnd{1}; auto => />; smt(dgen_lossless).
+qed.
+end section RealScores.
