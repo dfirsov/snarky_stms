@@ -1,0 +1,101 @@
+(* Signing requests in the native aggregate game arise only from the forge
+   phase of the original adversary. Its compiled adapter retains that fuel. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedHandles.
+clone include SchnorrSTMSGeneratedHandles.
+
+op row_cost = 2*max 0 T.n.
+op forge_signs st = row_cost * max 0 (T.raw_budget (T.RawForge st)).
+lemma forge_signs_ge0 st : 0<=forge_signs st.
+proof. rewrite /forge_signs /row_cost; smt(). qed.
+
+lemma native_handle_sign c : hoare [GO.sign :
+ N.MeterKeys.ns<=c ==> N.MeterKeys.ns<=c+1].
+proof.
+proc; sp; if; last by auto => /> /#.
+inline N.AggUFBudget.MeterPaperO.sign; sp; if; last by auto => /> /#.
+inline N.MeterKeys(N.PaperO(N.Native,N.UniformRO)).sign.
+wp; call (_ : true ==> true); first by hoare.
+auto => /> /#.
+qed.
+lemma native_slot_sign c : hoare [T.SigF(Hash,RO,GO).sig :
+ N.MeterKeys.ns<=c ==> N.MeterKeys.ns<=c+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+seq 4 : (N.MeterKeys.ns<=c+1); first by call (native_handle_sign c); auto.
+sp; if; last by auto => /> /#.
+seq 1 : (N.MeterKeys.ns<=c+1); first by conseq (_ : true ==> true); auto.
+if; last by auto => /> /#.
+sp; if; last by auto => /> /#.
+wp; call (native_handle_sign (c+1)); auto => /> /#.
+qed.
+lemma native_row_sign c : hoare [Forward.sign :
+ N.MeterKeys.ns<=c ==> N.MeterKeys.ns<=c+row_cost].
+proof.
+proc; sp; if; last by auto => />; rewrite /row_cost /#.
+wp; while (1<=j<=max 0 T.n+1 /\ N.MeterKeys.ns+2*(max 0 T.n-j+1)<=c+row_cost).
++ exlim N.MeterKeys.ns => before; wp; call (native_slot_sign before); auto => /> /#.
+auto => />; rewrite /row_cost /#.
+qed.
+module ForgeOracle = T.AForgeOracle(T.PS.Traced(RO),Forward).
+lemma native_forge_query c : hoare [ForgeOracle.get :
+ N.MeterKeys.ns<=c ==> N.MeterKeys.ns<=c+row_cost].
+proof.
+proc; sp; match.
++ conseq (_ : true ==> true); auto => />; rewrite /row_cost /#.
++ conseq (_ : true ==> true); auto => />; rewrite /row_cost /#.
++ conseq (_ : true ==> true); auto => />; rewrite /row_cost /#.
++ wp; call (native_row_sign c); auto.
+qed.
+lemma native_forge_fuel c b : hoare [T.AM.Direct(ForgeOracle).main :
+ N.MeterKeys.ns<=c /\ arg.`2=b ==> N.MeterKeys.ns<=c+row_cost*max 0 b].
+proof.
+proc; while (0<=f /\ N.MeterKeys.ns+row_cost*f<=c+row_cost*max 0 b).
++ exlim N.MeterKeys.ns,f => ns fuel.
+  seq 1 : (0<fuel /\ f=fuel /\ N.MeterKeys.ns<=ns+row_cost /\
+    ns+row_cost*fuel<=c+row_cost*max 0 b).
+  - call (native_forge_query ns); auto => /> /#.
+  rcondt 1; first by auto => /> /#.
+  auto => />; rewrite /row_cost; smt().
+auto => />; rewrite /row_cost; smt().
+qed.
+lemma native_adversary_signs st :
+ hoare [T.Adversary(T.PS.Traced(RO),Forward).forge :
+  N.MeterKeys.ns<=0 /\ T.Adversary.st.`T.raw=st ==> N.MeterKeys.ns<=forge_signs st].
+proof.
+proc; wp; ecall (native_forge_fuel 0 (T.abudget (T.AForge T.Adversary.st))).
+auto => />; rewrite /T.abudget /forge_signs /=; smt().
+qed.
+
+lemma sampled_sign_count :
+ hoare [MeasuredAggregate.main : true ==> exists st, N.MeterKeys.ns<=forge_signs st].
+proof.
+proc; inline PaperAggregate(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+ AggregateWithSide(Aggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run.
+wp; call (_ : N.MeterKeys.ns<=0 ==> exists st, N.MeterKeys.ns<=forge_signs st).
++ proc; seq 4 : (exists st, N.MeterKeys.ns<=forge_signs st); last by conseq (_ : true ==> true); auto.
+  call (_ : N.MeterKeys.ns<=0 ==> exists st, N.MeterKeys.ns<=forge_signs st).
+  - proc; seq 14 : (N.MeterKeys.ns<=0); first by conseq (_ : true ==> true); auto.
+    if; last by auto => />; smt(forge_signs_ge0).
+    seq 1 : (exists st, N.MeterKeys.ns<=forge_signs st); last by conseq (_ : true ==> true); auto.
+    exlim T.Adversary.st => s; call (native_adversary_signs s.`T.raw); auto => />; smt().
+  conseq (_ : true ==> true); auto.
+inline N.Handles.init Side.init; wp; do 2! (rnd; wp).
+call (_ : true ==> true); first by hoare.
+call (_ : true ==> true); first by hoare.
+auto.
+qed.
+
+lemma sampled_overflow_challenge &m : T.nmax<=N.qgen =>
+ (forall st, forge_signs st<=N.qsign) =>
+ Pr[MeasuredAggregate.main() @ &m : !N.AggUFBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns] =
+ Pr[MeasuredAggregate.main() @ &m : N.qchal<N.Count.c].
+proof.
+move=> hg hs; rewrite (sampled_overflow_inputs &m hg).
+have hz : Pr[MeasuredAggregate.main() @ &m : N.qsign<N.MeterKeys.ns]=0%r.
++ byphoare => //; hoare; conseq sampled_sign_count => />; smt().
+have hi : Pr[MeasuredAggregate.main() @ &m : N.qchal<N.Count.c /\ N.qsign<N.MeterKeys.ns] <=
+ Pr[MeasuredAggregate.main() @ &m : N.qsign<N.MeterKeys.ns] by rewrite Pr[mu_sub].
+rewrite /input_overflow Pr[mu_or]; smt(mu_bounded).
+qed.
