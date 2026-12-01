@@ -2,37 +2,10 @@
 require import AllCore List FSet FMap Distr.
 require SchnorrSTMSChallengePrimitives.
 clone include SchnorrSTMSChallengePrimitives.
-op relation_size_state (s:T.blot_state) =
- (((s.`mb_pc=41 \/ s.`mb_pc=43) /\ s.`mb_rb) \/ s.`mb_pc=42) =>
- s.`mb_rak<>None /\ size (oget s.`mb_rak)<=max 0 T.t.
+clone T.AggregateSize as Sizes with op small <- (fun vs => size vs<=max 0 T.t).
+abbrev relation_size_state = Sizes.relation_size_state.
 section RelationSize.
 declare module O <: T.FOracle {-T.BlotScheduler}.
-lemma raw_relation_size (base:T.blot_state) :
-  hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).raw : T.BlotScheduler.s=base /\ relation_size_state base /\
-    arg.`2=base.`mb_pc /\ (base.`mb_pc=0 \/ base.`mb_pc=1 \/ base.`mb_pc=3 \/ base.`mb_pc=4 \/ base.`mb_pc=5) ==>
-    relation_size_state T.BlotScheduler.s].
-proof.
-proc; sp; match.
-+ auto => />; rewrite /relation_size_state /T.run_phase; smt().
- + seq 1 : (T.BlotScheduler.s=base /\ relation_size_state base /\ pc=base.`mb_pc /\
-    (pc=0 \/ pc=1 \/ pc=3 \/ pc=4 \/ pc=5)).
-  + by call (_ : true); auto.
-  inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).trace; sp.
-  case (pc=0 \/ pc=5).
-  + rcondt 1; first by auto.
-    rcondf 2; first by inline *; auto => />; smt().
-    rcondf 2; first by inline *; auto => />; smt().
-    inline *; auto => />; rewrite /relation_size_state /T.run_phase; smt().
-  case (pc=1 \/ pc=3).
-  + rcondf 1; first by auto.
-    rcondt 1; first by auto.
-    rcondf 2; first by inline *; auto => />; smt().
-    inline *; auto => />; rewrite /relation_size_state /T.run_phase; smt().
-  rcondf 1; first by auto.
-  rcondf 1; first by auto.
-  rcondt 1; first by auto => />; smt().
-  inline *; auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
 lemma relation_start_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).relation_start : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=40 ==>
     relation_size_state T.BlotScheduler.s].
@@ -43,147 +16,50 @@ sp; if.
 + wp; conseq (_ : true ==> true); auto => />; rewrite /relation_size_state; smt(size_map).
 + auto => />; rewrite /relation_size_state; smt(size_map).
 qed.
+lemma raw_relation_size (base:T.blot_state) :
+  hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).raw : T.BlotScheduler.s=base /\ relation_size_state base /\
+    arg.`2=base.`mb_pc /\ (base.`mb_pc=0 \/ base.`mb_pc=1 \/ base.`mb_pc=3 \/ base.`mb_pc=4 \/ base.`mb_pc=5) ==>
+    relation_size_state T.BlotScheduler.s].
+proof. exact (Sizes.raw_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size base). qed.
 lemma sign_start_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_start : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=30 ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).row_add.
-auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
+proof. exact (Sizes.sign_start_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma sign_topic_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_topic : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=31 ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).row_add.
-auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
+proof. exact (Sizes.sign_topic_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma sign_hash_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_hash : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=32 ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).row_add T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).trace.
-auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
+proof. exact (Sizes.sign_hash_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma sign_body_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_body : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=33 ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).row_add.
-auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
+proof. exact (Sizes.sign_body_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma relation_hash_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).relation_hash : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=42 ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).trace.
-auto => />; rewrite /relation_size_state /T.run_phase; smt().
-qed.
+proof. exact (Sizes.relation_hash_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma relation_prepare_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).relation_prepare : relation_size_state T.BlotScheduler.s /\ T.BlotScheduler.s.`mb_pc=41 ==>
     relation_size_state T.BlotScheduler.s].
-proof. proc; auto => />; rewrite /relation_size_state /T.run_phase; smt(). qed.
+proof. exact (Sizes.relation_prepare_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma resume_relation_size (base:T.blot_state) :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).resume : T.BlotScheduler.s=base /\ relation_size_state base ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; sp; if.
-- auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).trace; sp; if.
-  + inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).xstep.
-    auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  if.
-  + inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-    auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  if; [inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).pstep | ];
-    auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-  auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-  auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call sign_topic_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call sign_hash_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call sign_body_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call relation_hash_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-by auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-qed.
+proof. exact (Sizes.resume_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size base). qed.
 lemma advance_step_relation_size (base:T.blot_state) :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).advance_step : T.BlotScheduler.s=base /\ relation_size_state base ==>
     relation_size_state T.BlotScheduler.s].
-proof.
-proc; sp; if.
-- if.
-  + call (raw_relation_size base); auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  + sp; if.
-    - sp; if; last by auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-      match; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - if; last by auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-      match; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- if.
-  + sp; match.
-    - call (raw_relation_size base); auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-      if; [if | ]; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-      if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_row_begin.
-      if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  + sp; if.
-    - sp; if; last by auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-      match; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - sp; if.
-      + match; sp; if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-      + sp; if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- if.
-  + sp; match.
-    - call (raw_relation_size base); auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).pstep.
-      auto; call (_ : true); auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - by auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  + sp; if.
-    - match; sp; if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-    - sp; if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- if.
-  + call sign_start_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-  + inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).sign_row_finish T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).astep.
-    auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call relation_start_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- call relation_prepare_relation_size; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-if.
-- inline T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).pstep.
-  auto; call (T.relation_finish_frame (T.ALI(Schnorr,Hash,O)) O base).
-  auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-sp; if; auto => />; rewrite /relation_size_state /T.run_phase /=; smt().
-qed.
-
-
+proof. exact (Sizes.advance_step_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size base). qed.
 lemma advance_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).advance : relation_size_state T.BlotScheduler.s ==> relation_size_state T.BlotScheduler.s].
-proof.
-proc; while (relation_size_state T.BlotScheduler.s).
-- exlim T.BlotScheduler.s => base; call (advance_step_relation_size base); auto.
-by auto.
-qed.
+proof. exact (Sizes.advance_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma next_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).next : relation_size_state T.BlotScheduler.s ==> relation_size_state T.BlotScheduler.s].
-proof.
-proc; call advance_relation_size; exlim T.BlotScheduler.s => base; call (resume_relation_size base); auto.
-qed.
+proof. exact (Sizes.next_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 lemma init_relation_size :
   hoare [T.BlotScheduler(O,T.ALI(Schnorr,Hash,O)).init : true ==> relation_size_state T.BlotScheduler.s].
-proof.
-proc; call advance_relation_size; auto => />; rewrite /relation_size_state /T.blot_initial /T.run_phase /=;
- smt().
-qed.
+proof. exact (Sizes.init_relation_size (T.ALI(Schnorr,Hash,O)) O relation_start_relation_size). qed.
 end section RelationSize.

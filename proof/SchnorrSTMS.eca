@@ -1,7 +1,7 @@
 (* Concrete Schnorr realization of the STMS component and split oracle.
    The security composition is developed separately from this realization. *)
 require import AllCore List FMap Distr DMap.
-require SchnorrProduct STMSMachineBudget.
+require SchnorrProduct STMSMachineWork.
 (* The prediction reduction of the composition generates one key, so  *)
 (* its key budget is the paper's Q_gen = 1 ([thm:schnorr-ms-security]  *)
 (* (vii), end of its proof).                                            *)
@@ -20,7 +20,7 @@ op omega_function (h : S.product_in -> S.product_out) x = S.schnorr_part (h (S.S
 op canonical_projection (h : S.product_in -> S.product_out) (p : S.pp) (v : group) (m : S.msg) =
   Some (S.enc (S.ofR1 (omega_function h (S.Q1 p.`1 m)) ^ loge v)).
 
-clone STMSMachineBudget as T with
+clone STMSMachineWork as T with
   type hin <- hin,
   type oin <- S.product_in,
   type oout <- S.product_out,

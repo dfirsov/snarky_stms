@@ -1,0 +1,247 @@
+(* Structural facts used to account for the work of the lottery scheduler. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineBudget.
+clone include STMSMachineBudget.
+
+section StrictSchedulerSteps.
+declare module MA <: MSAlg {-BlotScheduler}.
+declare module O <: FOracle {-BlotScheduler}.
+lemma scheduler_step_strict (base:blot_state) :
+ hoare [BlotScheduler(O,MA).advance_step : BlotScheduler.s=base /\ scheduler_phase base.`mb_pc<>5 ==>
+ run_lt base BlotScheduler.s].
+proof.
+proc; sp; if.
+- if.
+  + call (raw_extract_run MA O base); auto => />; rewrite /run_lt; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+      match; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+    - if; last by auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+      match; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_adversary_run MA O base); auto => />; rewrite /run_lt; smt().
+    - inline BlotScheduler(O, MA).astep.
+      if; [if | ]; auto => />; rewrite /run_lt /run_phase /run_rank /run_astride /=; smt().
+    - inline BlotScheduler(O, MA).astep.
+      if; auto => />; rewrite /run_lt /run_phase /run_rank /run_astride /=; smt().
+    - inline BlotScheduler(O, MA).astep BlotScheduler(O, MA).sign_row_begin.
+      if; auto => />; rewrite /run_lt /run_phase /run_rank /run_astride /rows_left /=; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+      match; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+    - sp; if.
+      + match; sp; if; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+      + sp; if; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_proof_run MA O base); auto => />; rewrite /run_lt; smt().
+    - inline BlotScheduler(O, MA).pstep.
+      auto; call (_ : true); auto => />; rewrite /run_lt /run_phase /run_rank /run_pstride /=; smt().
+    - by auto => />; rewrite /run_lt /run_phase /run_rank /run_pstride /=; smt().
+  + sp; if.
+    - match; sp; if; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+    - sp; if; auto => />; rewrite /run_lt /run_phase /scheduler_phase /=; smt().
+if.
+- if.
+  + call (sign_start_run MA O base); auto => />; rewrite /run_lt; smt().
+  + inline BlotScheduler(O, MA).sign_row_finish BlotScheduler(O, MA).astep.
+    auto => />; rewrite /run_lt /run_phase /run_rank /run_astride /rows_left /=; smt().
+if.
+- call (relation_start_run MA O base); auto => />; rewrite /run_lt; smt().
+if.
+- call (relation_prepare_run MA O base); auto => />; rewrite /run_lt; smt().
+if.
+- inline BlotScheduler(O, MA).pstep.
+  auto; call (relation_finish_frame MA O base).
+  auto => />; rewrite /run_lt /run_phase /run_rank /run_pstride /=; smt().
+sp; if; auto => />; rewrite /run_lt /scheduler_phase /run_phase /=; smt().
+qed.
+
+end section StrictSchedulerSteps.
+
+abstract theory AggregateSize.
+op small : ms_apk -> bool.
+op relation_size_state (s:blot_state) =
+ (((s.`mb_pc=41 \/ s.`mb_pc=43) /\ s.`mb_rb) \/ s.`mb_pc=42) =>
+ s.`mb_rak<>None /\ small (oget s.`mb_rak).
+section ReachableSizes.
+declare module MA <: MSAlg {-BlotScheduler}.
+declare module O <: FOracle {-BlotScheduler}.
+declare axiom relation_start_relation_size :
+  hoare [BlotScheduler(O,MA).relation_start : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=40 ==>
+    relation_size_state BlotScheduler.s].
+
+lemma raw_relation_size (base:blot_state) :
+  hoare [BlotScheduler(O,MA).raw : BlotScheduler.s=base /\ relation_size_state base /\
+    arg.`2=base.`mb_pc /\ (base.`mb_pc=0 \/ base.`mb_pc=1 \/ base.`mb_pc=3 \/ base.`mb_pc=4 \/ base.`mb_pc=5) ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; sp; match.
++ auto => />; rewrite /relation_size_state /run_phase; smt().
+ + seq 1 : (BlotScheduler.s=base /\ relation_size_state base /\ pc=base.`mb_pc /\
+    (pc=0 \/ pc=1 \/ pc=3 \/ pc=4 \/ pc=5)).
+  + by call (_ : true); auto.
+  inline BlotScheduler(O,MA).trace; sp.
+  case (pc=0 \/ pc=5).
+  + rcondt 1; first by auto.
+    rcondf 2; first by inline *; auto => />; smt().
+    rcondf 2; first by inline *; auto => />; smt().
+    inline *; auto => />; rewrite /relation_size_state /run_phase; smt().
+  case (pc=1 \/ pc=3).
+  + rcondf 1; first by auto.
+    rcondt 1; first by auto.
+    rcondf 2; first by inline *; auto => />; smt().
+    inline *; auto => />; rewrite /relation_size_state /run_phase; smt().
+  rcondf 1; first by auto.
+  rcondf 1; first by auto.
+  rcondt 1; first by auto => />; smt().
+  inline *; auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma sign_start_relation_size :
+  hoare [BlotScheduler(O,MA).sign_start : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=30 ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma sign_topic_relation_size :
+  hoare [BlotScheduler(O,MA).sign_topic : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=31 ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma sign_hash_relation_size :
+  hoare [BlotScheduler(O,MA).sign_hash : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=32 ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add BlotScheduler(O,MA).trace.
+auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma sign_body_relation_size :
+  hoare [BlotScheduler(O,MA).sign_body : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=33 ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma relation_hash_relation_size :
+  hoare [BlotScheduler(O,MA).relation_hash : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=42 ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).trace.
+auto => />; rewrite /relation_size_state /run_phase; smt().
+qed.
+lemma relation_prepare_relation_size :
+  hoare [BlotScheduler(O,MA).relation_prepare : relation_size_state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=41 ==>
+    relation_size_state BlotScheduler.s].
+proof. proc; auto => />; rewrite /relation_size_state /run_phase; smt(). qed.
+lemma resume_relation_size (base:blot_state) :
+  hoare [BlotScheduler(O,MA).resume : BlotScheduler.s=base /\ relation_size_state base ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; sp; if.
+- auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- inline BlotScheduler(O,MA).trace; sp; if.
+  + inline BlotScheduler(O,MA).xstep.
+    auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  if.
+  + inline BlotScheduler(O,MA).astep.
+    auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  if; [inline BlotScheduler(O,MA).pstep | ];
+    auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- inline BlotScheduler(O,MA).astep.
+  auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- inline BlotScheduler(O,MA).astep.
+  auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call sign_topic_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call sign_hash_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call sign_body_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call relation_hash_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+by auto => />; rewrite /relation_size_state /run_phase /=; smt().
+qed.
+lemma advance_step_relation_size (base:blot_state) :
+  hoare [BlotScheduler(O,MA).advance_step : BlotScheduler.s=base /\ relation_size_state base ==>
+    relation_size_state BlotScheduler.s].
+proof.
+proc; sp; if.
+- if.
+  + call (raw_relation_size base); auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /relation_size_state /run_phase /=; smt().
+      match; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - if; last by auto => />; rewrite /relation_size_state /run_phase /=; smt().
+      match; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_relation_size base); auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - inline BlotScheduler(O,MA).astep.
+      if; [if | ]; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - inline BlotScheduler(O,MA).astep.
+      if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - inline BlotScheduler(O,MA).astep BlotScheduler(O,MA).sign_row_begin.
+      if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /relation_size_state /run_phase /=; smt().
+      match; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - sp; if.
+      + match; sp; if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+      + sp; if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- if.
+  + sp; match.
+    - call (raw_relation_size base); auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - inline BlotScheduler(O,MA).pstep.
+      auto; call (_ : true); auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - by auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  + sp; if.
+    - match; sp; if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+    - sp; if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- if.
+  + call sign_start_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+  + inline BlotScheduler(O,MA).sign_row_finish BlotScheduler(O,MA).astep.
+    auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call relation_start_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- call relation_prepare_relation_size; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+if.
+- inline BlotScheduler(O,MA).pstep.
+  auto; call (relation_finish_frame (MA) O base).
+  auto => />; rewrite /relation_size_state /run_phase /=; smt().
+sp; if; auto => />; rewrite /relation_size_state /run_phase /=; smt().
+qed.
+
+
+lemma advance_relation_size :
+  hoare [BlotScheduler(O,MA).advance : relation_size_state BlotScheduler.s ==> relation_size_state BlotScheduler.s].
+proof.
+proc; while (relation_size_state BlotScheduler.s).
+- exlim BlotScheduler.s => base; call (advance_step_relation_size base); auto.
+by auto.
+qed.
+lemma next_relation_size :
+  hoare [BlotScheduler(O,MA).next : relation_size_state BlotScheduler.s ==> relation_size_state BlotScheduler.s].
+proof.
+proc; call advance_relation_size; exlim BlotScheduler.s => base; call (resume_relation_size base); auto.
+qed.
+lemma init_relation_size :
+  hoare [BlotScheduler(O,MA).init : true ==> relation_size_state BlotScheduler.s].
+proof.
+proc; call advance_relation_size; auto => />; rewrite /relation_size_state /blot_initial /run_phase /=;
+ smt().
+qed.
+end section ReachableSizes.
+end AggregateSize.

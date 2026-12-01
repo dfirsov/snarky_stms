@@ -8,55 +8,5 @@ declare module O <: T.FOracle {-T.BlotScheduler}.
 lemma scheduler_step_strict (base:T.blot_state) :
  hoare [T.BlotScheduler(O,MA).advance_step : T.BlotScheduler.s=base /\ T.scheduler_phase base.`mb_pc<>5 ==>
  T.run_lt base T.BlotScheduler.s].
-proof.
-proc; sp; if.
-- if.
-  + call (T.raw_extract_run MA O base); auto => />; rewrite /T.run_lt; smt().
-  + sp; if.
-    - sp; if; last by auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-      match; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-    - if; last by auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-      match; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-if.
-- if.
-  + sp; match.
-    - call (T.raw_adversary_run MA O base); auto => />; rewrite /T.run_lt; smt().
-    - inline T.BlotScheduler(O, MA).astep.
-      if; [if | ]; auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_astride /=; smt().
-    - inline T.BlotScheduler(O, MA).astep.
-      if; auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_astride /=; smt().
-    - inline T.BlotScheduler(O, MA).astep T.BlotScheduler(O, MA).sign_row_begin.
-      if; auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_astride /T.rows_left /=; smt().
-  + sp; if.
-    - sp; if; last by auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-      match; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-    - sp; if.
-      + match; sp; if; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-      + sp; if; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-if.
-- if.
-  + sp; match.
-    - call (T.raw_proof_run MA O base); auto => />; rewrite /T.run_lt; smt().
-    - inline T.BlotScheduler(O, MA).pstep.
-      auto; call (_ : true); auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_pstride /=; smt().
-    - by auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_pstride /=; smt().
-  + sp; if.
-    - match; sp; if; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-    - sp; if; auto => />; rewrite /T.run_lt /T.run_phase /T.scheduler_phase /=; smt().
-if.
-- if.
-  + call (T.sign_start_run MA O base); auto => />; rewrite /T.run_lt; smt().
-  + inline T.BlotScheduler(O, MA).sign_row_finish T.BlotScheduler(O, MA).astep.
-    auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_astride /T.rows_left /=; smt().
-if.
-- call (T.relation_start_run MA O base); auto => />; rewrite /T.run_lt; smt().
-if.
-- call (T.relation_prepare_run MA O base); auto => />; rewrite /T.run_lt; smt().
-if.
-- inline T.BlotScheduler(O, MA).pstep.
-  auto; call (T.relation_finish_frame MA O base).
-  auto => />; rewrite /T.run_lt /T.run_phase /T.run_rank /T.run_pstride /=; smt().
-sp; if; auto => />; rewrite /T.run_lt /T.scheduler_phase /T.run_phase /=; smt().
-qed.
-
+proof. exact (T.scheduler_step_strict MA O base). qed.
 end section StrictSchedulerSteps.
