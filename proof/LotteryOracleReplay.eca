@@ -1,0 +1,67 @@
+(* Replay and fixing use the same domain implementation after a rewind. *)
+require import AllCore List FSet FMap Distr.
+require LotteryOracleCore.
+clone include LotteryOracleCore.
+import L C.
+section Replay.
+declare module D <: Tests {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix}.
+declare module Algorithms <: C.FAlg {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D}.
+declare module As <: C.Adv_UGS {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D,-Algorithms}.
+declare module Com <: CommitEval {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D,-Algorithms,-As}.
+declare op point : environment.
+declare axiom member p x : phoare [D(C.OmO).contains :
+ arg=(p,x) /\ C.omega FO.h=point ==> res=MS.msp p x]=1%r.
+declare axiom projection p s : phoare [D(C.OmO).project :
+ arg=(p,s) /\ C.omega FO.h=point ==> res=MS.proj p s]=1%r.
+local module AL = Algorithms(C.OmO).
+local module LN = LiveFix(D,As,Com).
+local module LF = SharedFix(As,Com).
+local module N = LN(C.OmO,AL).
+local module F = LF(C.OmO,AL).
+local module B = SharedReplay(Algorithms,LN,Com,C.OmO).
+local module B0 = SharedReplay(Algorithms,LF,Com,C.OmO).
+local module RN = MachineOn(C.OmO,Algorithms,LN).
+local module RF = MachineOn(C.OmO,Algorithms,LF).
+local module FixN = C.Fix(Algorithms,RN).
+local module FixF = C.Fix(Algorithms,RF).
+local module RunN = C.FRun(Algorithms,RN).
+local module RunF = C.FRun(Algorithms,RF).
+local lemma start : equiv [B.start ~ B0.start :
+ ={arg,glob Algorithms,glob FO,glob Com,glob As} /\ C.omega FO.h{1}=point ==>
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL} /\ ={glob C.FRun,glob C.Fix}].
+proof.
+proc; seq 8 8 : ((glob LiveCore){1}=(glob SharedCore){2} /\
+ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix}).
++ wp; call (init_at D Algorithms As Com C.HL point member projection); by auto => />.
+inline FixN.answer FixF.answer N.getState F.getState; by sim.
+qed.
+local lemma loop : equiv [RunN.loop ~ RunF.loop :
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL} /\ ={glob C.FRun,glob C.Fix} /\ C.omega FO.h{1}=point ==>
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL} /\ ={glob C.FRun,glob C.Fix}].
+proof.
+proc; inline FixN.answer FixF.answer N.getState F.getState.
+sim (N.next ~ F.next : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL}) / (C.omega FO.h{1}=point).
+conseq (next_at D Algorithms As Com C.HL point member projection) => /> /#.
+qed.
+lemma fixing_at_point : equiv [LiveFixTrial(D,Algorithms,As,Com).at ~ FixTrial(Algorithms,As,Com).at :
+ ={arg,glob Algorithms,glob Com,glob As} /\ g{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={g,e,glob Algorithms,glob Com,glob As,glob FO} /\ C.omega FO.h{1}=point); first by inline Install.init; wp; rnd; auto => />.
+seq 2 2 : ((glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix} /\ ={p,e} /\ C.omega FO.h{1}=point).
++ call start; by rnd; auto => /> /#.
+wp; call loop; by auto => /> /#.
+qed.
+local lemma replay : equiv [B.find ~ B0.find :
+ ={arg,glob Algorithms,glob FO,glob Com,glob As} /\ C.omega FO.h{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : ((glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix} /\ ={pvc} /\ C.omega FO.h{1}=point); first by call start; auto => /> /#.
+inline N.setState F.setState.
+sim (RunN.loop ~ RunF.loop : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob Com,glob As,glob C.UOL,glob C.FRun,glob C.Fix}) / (C.omega FO.h{1}=point); conseq loop => /> /#.
+qed.
+lemma binding_at_point : equiv [Binding(SharedReplay(Algorithms,LiveFix(D,As,Com),Com)).at ~ Binding(SharedReplay(Algorithms,SharedFix(As,Com),Com)).at :
+ ={arg,glob Algorithms,glob Com,glob As} /\ arg{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={g,glob Algorithms,glob Com,glob As,glob FO} /\ C.omega FO.h{1}=point); first by inline Install.init; wp; rnd; auto => />.
+wp; call replay; by rnd; auto => /> /#.
+qed.
+end section Replay.

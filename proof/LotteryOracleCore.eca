@@ -1,0 +1,79 @@
+(* Conditional simulation of the fixing and canonicity reductions. *)
+require import AllCore List FSet FMap Distr.
+require LotteryOracleReductions.
+clone include LotteryOracleReductions.
+import L C.
+
+section Conditional.
+declare module D <: Tests {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix}.
+declare module Algorithms <: C.FAlg {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D}.
+declare module As <: C.Adv_UGS {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D,-Algorithms}.
+declare module Com <: CommitEval {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D,-Algorithms,-As}.
+declare module HO <: C.HOr {-FO,-C.UOL,-SharedCore,-LiveCore,-C.Fix,-C.FRun,-C.CFix,-D,-Algorithms,-As,-Com}.
+declare op point : environment.
+declare axiom member p x : phoare [D(C.OmO).contains :
+ arg=(p,x) /\ C.omega FO.h=point ==> res=MS.msp p x]=1%r.
+declare axiom projection p s : phoare [D(C.OmO).project :
+ arg=(p,s) /\ C.omega FO.h=point ==> res=MS.proj p s]=1%r.
+local module AL = Algorithms(C.OmO).
+local module U = LocalHandles(D,C.OmO,AL).
+local module V = C.UOL(AL).
+local module N = LiveCore(D,As,Com,C.OmO,AL,HO,U).
+local module F = SharedCore(As,Com,C.OmO,AL,HO,V).
+
+local lemma project_call : equiv [D(C.OmO).project ~ Static(C.OmO).project :
+ ={arg} /\ C.omega FO.h{1}=point ==> ={res}].
+proof. proc*; inline{2} *; sp; exlim p{2},s{2} => p0 s0; wp; call{1} (projection p0 s0); by auto => /> /#. qed.
+local lemma reveal_at : equiv [U.reveal ~ V.reveal :
+ ={arg,glob AL,glob C.UOL,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob AL,glob C.UOL,glob FO}].
+proof.
+proc; exlim p{1},x{1} => p0 x0.
+seq 1 0 : (#pre /\ valid{1}=MS.msp pms{2} x{2}).
++ call{1} (member p0 x0); by auto => /> /#.
+sp; if; [by auto => /> /# | by sim | by auto => />].
+qed.
+local lemma fq_at : equiv [N.fq ~ F.fq :
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL}].
+proof.
+proc; outline{2} ^if.^if.^if.^zf<- by { zf <@ Static(C.OmO).project(SharedCore.pms,om); }.
+sim (D(C.OmO).project ~ Static(C.OmO).project : true) / (C.omega FO.h{1}=point).
+conseq project_call => /> /#.
+qed.
+local lemma fin_at : equiv [N.fin ~ F.fin :
+ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL}].
+proof.
+proc; outline{2} ^if.^if.^while.^if.^zf<- by { zf <@ Static(C.OmO).project(SharedCore.pms,om); }.
+sim (D(C.OmO).project ~ Static(C.OmO).project : true) / (C.omega FO.h{1}=point).
+conseq project_call => /> /#.
+qed.
+lemma init_at : equiv [LiveCore(D,As,Com,C.OmO,Algorithms(C.OmO),HO,LocalHandles(D,C.OmO,Algorithms(C.OmO))).init ~
+ SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init :
+ ={arg,glob Algorithms,glob FO,glob HO,glob Com,glob As} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL}].
+proof.
+proc; inline N.peek F.peek N.complete F.complete N.decl F.decl.
+sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (U.reveal ~ V.reveal : ={glob AL,glob C.UOL,glob FO}) / (C.omega FO.h{1}=point);
+ (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#) || (by conseq reveal_at => /> /#).
+qed.
+lemma init2_at : equiv [LiveCore(D,As,Com,C.OmO,Algorithms(C.OmO),HO,LocalHandles(D,C.OmO,Algorithms(C.OmO))).init2 ~
+ SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init2 :
+ ={arg,glob Algorithms,glob FO,glob HO,glob Com,glob As} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL}].
+proof.
+proc; inline N.peek F.peek N.complete F.complete N.decl F.decl.
+sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (U.reveal ~ V.reveal : ={glob AL,glob C.UOL,glob FO}) / (C.omega FO.h{1}=point);
+ (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#) || (by conseq reveal_at => /> /#).
+qed.
+lemma next_at : equiv [LiveCore(D,As,Com,C.OmO,Algorithms(C.OmO),HO,LocalHandles(D,C.OmO,Algorithms(C.OmO))).next ~
+ SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).next :
+ ={arg} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL} /\ C.omega FO.h{1}=point ==> ={res} /\ (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL}].
+proof.
+proc; inline N.peek F.peek N.complete F.complete N.decl F.decl.
+sim (N.fq ~ F.fq : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (N.fin ~ F.fin : (glob LiveCore){1}=(glob SharedCore){2} /\ ={glob Algorithms,glob FO,glob HO,glob Com,glob As,glob C.UOL})
+    (U.reveal ~ V.reveal : ={glob AL,glob C.UOL,glob FO}) / (C.omega FO.h{1}=point);
+ (by conseq fq_at => /> /#) || (by conseq fin_at => /> /#) || (by conseq reveal_at => /> /#).
+qed.
+end section Conditional.

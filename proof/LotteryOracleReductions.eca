@@ -1,0 +1,154 @@
+(* The reduction sees point queries through its own challenger. Its private
+   lottery table is separate from the auxiliary oracle shared by MS and Com. *)
+require import AllCore List FSet FMap Distr DInterval.
+require LotteryOracleSource LotteryRegisters.
+clone include LotteryOracleSource.
+import L C.
+
+module LocalHandles (D:Tests) (O:C.FOracle) (AL:C.FAlgI) = {
+  proc init = C.UOL(AL).init
+  proc gen = C.UOL(AL).gen
+  proc corrupt = C.UOL(AL).corrupt
+  proc reveal(p:ms_pp,i:int,x:ms_msg) : sig option = {
+    var valid,s,r;
+    valid <@ D(O).contains(p,x);
+    r <- None;
+    if (i \in C.UOL.hon /\ valid) {
+      C.UOL.rvld.[x] <- odflt fset0 C.UOL.rvld.[x] `|` fset1 i;
+      s <@ AL.sig(p,oget C.UOL.sk.[i],x);
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+module PredictionHandles (D:Tests) (O:C.FOracle) (AL:C.FAlgI) (MO:MS.GOracles) = {
+  proc init = C.UOP(AL,MO).init
+  proc gen = C.UOP(AL,MO).gen
+  proc corrupt = C.UOP(AL,MO).corrupt
+  proc reveal(p:ms_pp,i:int,x:ms_msg) : sig option = {
+    var valid,s,r;
+    valid <@ D(O).contains(p,x);
+    r <- None;
+    if (i \in C.UOL.hon /\ valid) {
+      C.UOL.rvld.[x] <- odflt fset0 C.UOL.rvld.[x] `|` fset1 i;
+      if (i=C.UOP.g) {
+        r <@ MO.sign(L.h0,x);
+      } else {
+        s <@ AL.sig(p,oget C.UOL.sk.[i],x);
+        r <- Some s;
+      }
+    }
+    return r;
+  }
+}.
+
+module LiveCore (D:Tests) (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle)
+  (AL:C.FAlgI) (HO:C.HOr) (UO:C.UOr) = SharedCore(As,Com,O,AL,HO,UO) with {
+  proc fq [ ^if.^if.^if.^zf<- ~ { zf <@ D(O).project(pms,om); } ]
+  proc fin [ ^if.^if.^while.^if.^zf<- ~ { zf <@ D(O).project(pms,om); } ]
+}.
+
+module LiveFix (D:Tests) (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI) = {
+  proc init = LiveCore(D,As,Com,O,AL,C.HL,LocalHandles(D,O,AL)).init
+  proc next = LiveCore(D,As,Com,O,AL,C.HL,LocalHandles(D,O,AL)).next
+
+  proc getState() : C.fstate = {
+    var a;
+
+    a <@ As(O, AL).getState();
+    return (a, {| LotteryRegisters.bv_pms  = LiveCore.pms; LotteryRegisters.bv_pvc = LiveCore.pvc; LotteryRegisters.bv_hk = LiveCore.hk;
+                  LotteryRegisters.bv_ws   = LiveCore.ws;  LotteryRegisters.bv_nn  = LiveCore.nn;  LotteryRegisters.bv_ww = LiveCore.ww;
+                  LotteryRegisters.bv_sk   = C.UOL.sk;    LotteryRegisters.bv_vk  = C.UOL.vk;    LotteryRegisters.bv_hon = C.UOL.hon;
+                  LotteryRegisters.bv_cor  = C.UOL.cor;   LotteryRegisters.bv_rvld = C.UOL.rvld;
+                  LotteryRegisters.bv_lt   = LiveCore.lt;  LotteryRegisters.bv_dc  = LiveCore.dc;  LotteryRegisters.bv_kd = LiveCore.kd;
+                  LotteryRegisters.bv_st   = LiveCore.st;  LotteryRegisters.bv_ph  = LiveCore.ph;  LotteryRegisters.bv_fo = LiveCore.fo;
+                  LotteryRegisters.bv_ok1  = LiveCore.ok1; LotteryRegisters.bv_wn  = LiveCore.wn;  LotteryRegisters.bv_lw = LiveCore.lw;
+                  LotteryRegisters.bv_yw   = LiveCore.yw |});
+  }
+
+  proc setState(s : C.fstate) : unit = {
+    As(O, AL).setState(s.`1);
+    LiveCore.pms <- s.`2.`LotteryRegisters.bv_pms;
+    LiveCore.pvc <- s.`2.`LotteryRegisters.bv_pvc;
+    LiveCore.hk  <- s.`2.`LotteryRegisters.bv_hk;
+    LiveCore.ws  <- s.`2.`LotteryRegisters.bv_ws;
+    LiveCore.nn  <- s.`2.`LotteryRegisters.bv_nn;
+    LiveCore.ww  <- s.`2.`LotteryRegisters.bv_ww;
+    C.UOL.sk    <- s.`2.`LotteryRegisters.bv_sk;
+    C.UOL.vk    <- s.`2.`LotteryRegisters.bv_vk;
+    C.UOL.hon   <- s.`2.`LotteryRegisters.bv_hon;
+    C.UOL.cor   <- s.`2.`LotteryRegisters.bv_cor;
+    C.UOL.rvld  <- s.`2.`LotteryRegisters.bv_rvld;
+    LiveCore.lt  <- s.`2.`LotteryRegisters.bv_lt;
+    LiveCore.dc  <- s.`2.`LotteryRegisters.bv_dc;
+    LiveCore.kd  <- s.`2.`LotteryRegisters.bv_kd;
+    LiveCore.st  <- s.`2.`LotteryRegisters.bv_st;
+    LiveCore.ph  <- s.`2.`LotteryRegisters.bv_ph;
+    LiveCore.fo  <- s.`2.`LotteryRegisters.bv_fo;
+    LiveCore.ok1 <- s.`2.`LotteryRegisters.bv_ok1;
+    LiveCore.wn  <- s.`2.`LotteryRegisters.bv_wn;
+    LiveCore.lw  <- s.`2.`LotteryRegisters.bv_lw;
+    LiveCore.yw  <- s.`2.`LotteryRegisters.bv_yw;
+  }
+}.
+
+(* The selector is a parameter of the fixing game. The challenger evaluates
+   it on the sampled environment and the saved declaration. *)
+module LiveFixTrial (D:Tests) (AL:C.FAlg) (As:C.Adv_UGS) (Com:CommitEval) = {
+ proc at(g:environment,e:C.fenv -> C.fpre -> C.fopen option) : bool = {
+   var p,l,y,b;
+   Install.init(g);
+   p <$ dmap setup_coins (setup (C.omega L.FO.h));
+   SharedReplay(AL,LiveFix(D,As,Com),Com,C.OmO).start(p);
+   C.FRun(AL,MachineOn(C.OmO,AL,LiveFix(D,As,Com))).loop();
+   b <- false;
+   if (!C.Fix.fl) {
+     (l,y) <- C.done_of C.FRun.s;
+     b <- 1 <= l <= C.Fix.k /\ evaluate (C.omega L.FO.h) p y.`1 y.`2 = C.Fix.decl.[l]
+          /\ Some y <> e (C.omega L.FO.h,p) (oget C.Fix.pre.[l]);
+   }
+   return b;
+ }
+ proc main(law:environment distr,e:C.fenv -> C.fpre -> C.fopen option) : bool = {
+   var g,b; g <$ law; b <@ at(g,e); return b;
+ }
+}.
+
+module LiveCanonicalReduction (D:Tests) (Algorithms:C.FAlg) (As:C.Adv_UGS) (Setup:CommitSetup) (Com:CommitEval) (O:C.FOracle) = {
+ module AL = Algorithms(O)
+ module Core = LiveCore(D,As,Com,O,AL,C.HE,LocalHandles(D,O,AL))
+ proc run(pp:L.ms_pp) : (L.vk * L.ms_msg * L.sig) list = {
+   var pv,s,u,vks,sl,d,x,r;
+   C.HE.f <$ L.dH;
+   pv <@ Setup(O).run();
+   s <@ Core.init2(pv,pp);
+   while (C.is_ask s) { s <@ Core.next(C.RDeclare); }
+   r <- [];
+   if (LiveCore.wn) {
+     (u,vks,sl) <- LiveCore.fo;
+     d <@ Com(O).eval(LiveCore.pvc,vks,LiveCore.ws);
+     x <- encode (oget d,u);
+     r <- map (fun (t:int*int*L.sig) => (oget (L.STMS.nth1 vks t.`2),x,t.`3)) sl;
+   }
+   return r;
+ }
+}.
+
+module LivePredictionReduction (D:Tests) (Algorithms:C.FAlg) (As:C.Adv_UGS) (Setup:CommitSetup) (Com:CommitEval) (O:C.FOracle) (MO:L.MS.GOracles) = {
+ module AL = Algorithms(O)
+ module Core = LiveCore(D,As,Com,O,AL,C.HPP,PredictionHandles(D,O,AL,MO))
+ proc run(pp:L.ms_pp) : int * L.ms_msg * L.sproj = {
+   var pv,s;
+   C.UOP.g <$ [1 .. C.nN];
+   C.HPP.l0 <$ [1 .. L.qlot];
+   C.HPP.cnt <- 0;
+   C.UOP.stop <- false;
+   C.UOP.px <- None;
+   C.UOP.out <- witness;
+   pv <@ Setup(O).run();
+   s <@ Core.init2(pv,pp);
+   while (C.is_ask s /\ !C.UOP.stop) { s <@ Core.next(C.RDeclare); }
+   return (L.h0,C.UOP.out.`1,C.UOP.out.`2);
+ }
+}.
