@@ -1,0 +1,121 @@
+(* Distinct coefficient-oracle inputs in the prefix and designated tests
+   of the paper batch and aggregate-UF experiments. *)
+require import AllCore FSet List.
+require STMSOracleVCAggregateUF.
+clone include STMSOracleVCAggregateUF.
+
+op coefficient : in_t -> bool.
+module QuerySets = {
+ var test : bool
+ var before, during : in_t fset
+ proc init() : unit = { test <- false; before <- fset0; during <- fset0; }
+}.
+module Logged (O:MS.Oracle) = {
+ proc get(x:in_t) : out_t = {
+   var r; r <@ O.get(x);
+   if (coefficient x) {
+     if (QuerySets.test) { QuerySets.during <- QuerySets.during `|` fset1 x; }
+     else { QuerySets.before <- QuerySets.before `|` fset1 x; }
+   }
+   return r;
+ }
+}.
+module L = Logged(FO).
+module LoggedScheme (S:MS.Scheme) (O:MS.Oracle) = S(Logged(O)).
+module MeasuredBatch (D:MessageSpace) (S:MS.Scheme) (A:MS.Adv_Batch) = DomainPaperBatch(D,S,A) with {
+ proc main [
+   ^b<- ~ { QuerySets.init(); b <- false; }
+   4 ~ { MP.MS.MSO(S,L).init(); }
+   5 ~ { (m,l) <@ A(MP.PaperRO(L),DomainPaperO(D,S,L)).run(MP.MS.MSO.pp); }
+   ^if.^ok<@ ~ { ok <@ D(L).contains(MP.MS.MSO.pp,m); }
+   ^if.^if.^bad<@ ~ { bad <@ BatchCheck(LoggedScheme(S)).invalid(MP.MS.MSO.pp,m,l); }
+   ^if.^if.^b<@ ~ { QuerySets.test <- true; b <@ MS.ListVer(S,L).run(MP.MS.MSO.pp,m,l); }
+ ]
+}.
+module MeasuredAggFinish (D:MessageSpace) (S:MS.Scheme) = DomainAggFinish(D,S) with {
+ proc run [
+   ^ok<@ ~ { ok <@ D(L).contains(MP.MS.MSO.pp,m); }
+   ^if.^avk<@ ~ { QuerySets.test <- true; avk <@ S(L).akey(MP.MS.MSO.pp,vks); }
+   ^if.^if.^b<@ ~ { b <@ S(L).aver(MP.MS.MSO.pp,oget avk,m,t); }
+ ]
+}.
+module MeasuredAggUF (D:MessageSpace) (S:MS.Scheme) (A:MS.Adv_AggUF) = DomainPaperAggUF(D,S,A) with {
+ proc main [
+   ^b<- ~ { QuerySets.init(); b <- false; }
+   4 ~ { MP.MS.MSO(S,L).init(); }
+   ^r<@ ~ { r <@ A(MP.PaperRO(L),DomainPaperO(D,S,L)).run(MP.MS.MSO.pp); }
+   ^if.^b<@ ~ { b <@ MeasuredAggFinish(D,S).run(r); }
+ ]
+}.
+
+lemma logged_input h b u v x0 : phoare [L.get :
+ FO.h=h /\ QuerySets.test=b /\ QuerySets.before=u /\ QuerySets.during=v /\ x=x0 ==>
+ res=h x0 /\ FO.h=h /\
+ QuerySets.before=(if coefficient x0 /\ !b then u `|` fset1 x0 else u) /\
+ QuerySets.during=(if coefficient x0 /\ b then v `|` fset1 x0 else v)]=1%r.
+proof. proc; inline FO.get; by auto => /> /#. qed.
+
+lemma total_distinct (before during:in_t fset) :
+ card (before `|` during) = card before + card (during `\` before).
+proof.
+have -> : before `|` during = before `|` (during `\` before)
+ by apply/fsetP => x; rewrite !in_fsetU in_fsetD; smt().
+rewrite fcardU; have -> : before `&` (during `\` before) = fset0
+ by apply/fsetP => x; rewrite in_fsetI in_fsetD in_fset0; smt().
+by rewrite fcards0 /#.
+qed.
+
+section Fidelity.
+declare module D <: MessageSpace {-QuerySets,-FO,-MP.MS.MSO,-MP.Abort}.
+declare module S <: MS.Scheme {-QuerySets,-FO,-MP.MS.MSO,-MP.Abort,-D}.
+declare module A <: MS.Adv_Batch {-QuerySets,-FO,-MP.MS.MSO,-MP.Abort,-D,-S}.
+declare module U <: MS.Adv_AggUF {-QuerySets,-FO,-MP.MS.MSO,-MP.Abort,-D,-S}.
+
+local lemma get_value : equiv [L.get ~ FO.get : ={arg,FO.h} ==> ={res,FO.h}].
+proof. proc; inline FO.get; by auto. qed.
+
+lemma batch_budget_score : equiv [MeasuredBatch(D,S,A).main ~ DomainPaperBatch(D,S,A).main :
+ ={glob D,glob S,glob A} ==> ={res}].
+proof.
+proc; inline QuerySets.init.
+sim (L.get ~ FO.get : ={FO.h}) : (={b}); exact get_value.
+qed.
+
+lemma aggregate_budget_score : equiv [MeasuredAggUF(D,S,U).main ~ DomainPaperAggUF(D,S,U).main :
+ ={glob D,glob S,glob U} ==> ={res}].
+proof.
+proc; inline QuerySets.init MeasuredAggFinish(D,S).run DomainAggFinish(D,S).run.
+sim (L.get ~ FO.get : ={FO.h}) : (={b}); exact get_value.
+qed.
+end section Fidelity.
+
+section Reductions.
+declare module V <: OracleVC {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS}.
+declare module D <: MessageSpace {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V}.
+declare module J <: OracleProjection {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D}.
+declare module S <: MS.Scheme {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D,-J,-S}.
+declare module P <: PS.PS {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D,-J,-S,-H}.
+declare module X <: PS.Extractor {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D,-J,-S,-H,-P}.
+declare module A <: STMS.Adv_UF {-FO,-QuerySets,-STMS.STMSO,-PS.Traced,-MP.MS.MSO,-MP.Abort,-MP.Stop,-MP.Handles,-Stop,-Abort,-Public,-SuppliedMS,-V,-D,-J,-S,-H,-P,-X}.
+local module AB = ExtractedBatch(V,J,S,H,P,X,PaperUFAdapter(A)).
+local module AU = HandleAggregate(ExtractedAggregate(V,J,S,H,P,X,PaperUFAdapter(A))).
+
+lemma extracted_batch_budget_score &m :
+ Pr[MeasuredBatch(D,S,ExtractedBatch(V,J,S,H,P,X,PaperUFAdapter(A))).main() @ &m : res] =
+ Pr[DomainPaperBatch(D,S,ExtractedBatch(V,J,S,H,P,X,PaperUFAdapter(A))).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob D,glob J,glob S,glob H,glob P,glob X,glob A,glob STMS.STMSO,glob PS.Traced,glob MP.MS.MSO,glob MP.Handles,glob Stop,glob Public,glob SuppliedMS} ==> ={res}) => //.
+proc; inline QuerySets.init.
+sim (L.get ~ FO.get : ={FO.h}) : (={b}); first by proc; inline FO.get; auto.
+qed.
+
+lemma extracted_aggregate_budget_score &m :
+ Pr[MeasuredAggUF(D,S,HandleAggregate(ExtractedAggregate(V,J,S,H,P,X,PaperUFAdapter(A)))).main() @ &m : res] =
+ Pr[DomainPaperAggUF(D,S,HandleAggregate(ExtractedAggregate(V,J,S,H,P,X,PaperUFAdapter(A)))).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob D,glob J,glob S,glob H,glob P,glob X,glob A,glob STMS.STMSO,glob PS.Traced,glob MP.MS.MSO,glob MP.Handles,glob Stop,glob Public,glob SuppliedMS} ==> ={res}) => //.
+proc; inline QuerySets.init MeasuredAggFinish(D,S).run DomainAggFinish(D,S).run.
+sim (L.get ~ FO.get : ={FO.h}) : (={b}); first by proc; inline FO.get; auto.
+qed.
+end section Reductions.
