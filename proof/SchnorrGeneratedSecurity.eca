@@ -61,17 +61,27 @@ exact (ProjPredBudget.stopped_ll A terminate).
 qed.
 end section AtDescription.
 
+lemma generated_pred_overflow &m : is_finite (support grpgen) =>
+ Pr[PaperProjPred(Native,UniformRO,A).main() @ &m : res] <= (qsign_pred*(qchal+qsign_pred))%r/F.p%r +
+ qgen_pred%r*(`|Pr[Generated(RealDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]|+3%r/F.p%r)
+ + Pr[ProjPredBudget.PaperSession(A).main() @ &m : !ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> hf.
+have hn := paper_native_proj_pred_overflow A &m qchal_ok qsign_ok qgen_ok terminate.
+rewrite (condition_ContinuingPred (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) &m) -(condition (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) &m) in hn.
+have h := generated_ddh_bound (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) (NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))
+ ((qsign_pred*(qchal+qsign_pred))%r/F.p%r + qgen_pred%r*3%r/F.p%r) qgen_pred%r &m hf _ _; first by smt(qgen_ok).
++ move=> g hg; have hp := per_description_pred g &m; smt().
+smt().
+qed.
 lemma generated_pred &m : is_finite (support grpgen) =>
  hoare [ProjPredBudget.PaperSession(A).main : true ==> ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
  Pr[PaperProjPred(Native,UniformRO,A).main() @ &m : res] <= (qsign_pred*(qchal+qsign_pred))%r/F.p%r +
  qgen_pred%r*(`|Pr[Generated(RealDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]-Pr[Generated(RandomDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))).main() @ &m : res]|+3%r/F.p%r).
 proof.
-move=> hf hb.
-have hn := paper_native_proj_pred_normalized A &m qchal_ok qsign_ok qgen_ok terminate hb.
-rewrite (condition_ContinuingPred (ProjPredBudget.Capped(ProjPredBudget.Stopped(A))) &m) -(condition (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) &m) in hn.
-have h := generated_ddh_bound (ContinuingPred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))) (NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A))))
- ((qsign_pred*(qchal+qsign_pred))%r/F.p%r + qgen_pred%r*3%r/F.p%r) qgen_pred%r &m hf _ _; first by smt(qgen_ok).
-+ move=> g hg; have hp := per_description_pred g &m; smt().
+move=> hf hb; have bound := generated_pred_overflow &m hf.
+have hz : Pr[ProjPredBudget.PaperSession(A).main() @ &m : !ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns]=0%r
+ by byphoare (: true ==> !ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
 smt().
 qed.
 end section Sample_pred.
