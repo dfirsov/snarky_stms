@@ -118,7 +118,7 @@ These obligations belong to the fixing theorem. The binding bound eliminates the
 
 ## Schnorr multisignature · `thm:schnorr-ms-security`
 
-**What maps.** The fixed-group and generated-group results below use the same prime order at a given security parameter. Part (ii) here covers aggregate-signature correctness.
+**What maps.** The fixed-group and generated-group results below use the same prime order at a given security parameter. Part (ii) covers aggregate-signature correctness and the aggregate-key clause added in paper revision `a494677` (the local paper checkout is `908a98e`).
 
 - In (i), `schnorr_sig_proj` proves the honest-projection equation and `schnorr_sig_corr` proves zero correctness error. In (ii), `schnorr_agg_corr` proves zero aggregate-signature error. In (viii), `schnorr_batch` proves zero batch error. The same three zero-error results and the projection equation now also hold when setup samples the public group description, with description-dependent hash keys and native group operations. [Generated-group proofs](proof/SchnorrGenerated.eca)
 - In (iv), `paper_schnorr_proj_uf` bounds paper Proj-UF by paper Indv-UF plus paper Proj-Unique. Both reduction adversaries are explicit. `generated_proj_uf` proves the same inequality when the scheme samples the group description. [Fixed-group reduction](proof/SchnorrPaperSecurity.eca) · [Generated-group reduction](proof/SchnorrGeneratedProjUF.eca)
@@ -138,7 +138,7 @@ The two hash keys are sampled independently from separately specified lossless d
 
 Paper: `appendix/appendixD-schnorr-ms-proofs.tex` · [Scheme](proof/SchnorrMS.eca) · [Bounds](proof/SchnorrROM.eca)
 
-**Standalone paper games.** `paper_sig_corr_zero`, `paper_agg_corr_zero`, and `paper_batch_zero` give zero error for any adversary in the paper’s abort-on-failed-signing-query experiments. On a legal run, the adapter preserves the output and all oracle answers. After a failed check it suppresses the final test in the comparison game, yielding equality of success probabilities. [Paper-game theorems](proof/SchnorrPaperPerfect.eca)
+**Standalone paper games.** `paper_sig_corr_zero`, `paper_avk_corr_zero`, `paper_agg_corr_zero`, and `paper_batch_zero` give zero error for any adversary in the paper’s abort-on-failed-signing-query experiments. On a legal run, the adapter preserves the output and all oracle answers. After a failed check it suppresses the final test in the comparison game, yielding equality of success probabilities. [Paper-game theorems](proof/SchnorrPaperPerfect.eca)
 
 **End-to-end STMS corollary.** `sampled_schnorr_paper_end_to_end` bounds the original paper UF adversary against a Schnorr scheme that samples its group at setup. Each of the two DDH reductions runs in the ordinary generated-group experiment. The right-hand side contains PS extraction, three VC-binding probabilities (one under a square root), the aggregate and projection-prediction DDH advantages, explicit Schnorr errors, and the lottery binomial tail. The equality `sampled_blot_driver` connects the actual lottery adversary to the scheduler whose calls were counted. [Final statement and execution equality](proof/SchnorrSTMSGeneratedFinal.eca)
 

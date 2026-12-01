@@ -169,3 +169,45 @@ sp; if; first by auto => /> /#.
 + sim (: ={glob MS.MSO,glob UniformRO}); by auto => /> /#.
 by auto => /> /#.
 qed.
+
+(* Aggregate-key correctness for the revised part (ii). The adversary may
+   return arbitrary keys, including keys it did not obtain from Gen. *)
+module PaperAvkCorr (A : MS.Adv_AvkCorr) = {
+  proc main() : bool = {
+    var vks, ok, b, i, avk;
+    b <- false;
+    Abort.failed <- false;
+    UniformRO.init();
+    MS.MSO(Native, UniformRO).init();
+    vks <@ A(PaperRO(UniformRO), PaperO(Native,UniformRO)).run(MS.MSO.pp);
+    if (!Abort.failed /\ 1 <= size vks) {
+      ok <- true;
+      i <- 0;
+      while (i < size vks) {
+        b <@ Native(UniformRO).check(MS.MSO.pp, nth witness vks i);
+        ok <- ok /\ b;
+        i <- i + 1;
+      }
+      b <- false;
+      if (ok) {
+        avk <@ Native(UniformRO).akey(MS.MSO.pp, vks);
+        b <- avk = None;
+      }
+    }
+    return b;
+  }
+}.
+
+lemma paper_avk_corr_zero (A <: MS.Adv_AvkCorr {-Abort,-MS.MSO,-UniformRO}) &m :
+ Pr[PaperAvkCorr(A).main() @ &m : res] = 0%r.
+proof.
+byphoare (_: true ==> res) => //; hoare; proc.
+seq 5 : (!b); first by sp; conseq (_: true ==> true); trivial.
+if; last by auto.
+seq 3 : (1 <= size vks /\ (ok => all (good MS.MSO.pp.`1) vks)).
++ while (1 <= size vks /\
+    (ok => forall j, 0 <= j < i => good MS.MSO.pp.`1 (nth witness vks j))).
+  - inline *; auto => />; smt().
+  auto => />; smt(all_nthP).
+inline *; auto => />; smt().
+qed.
