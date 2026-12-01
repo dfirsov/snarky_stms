@@ -1,0 +1,320 @@
+(* A single source adversary and the same commitment algorithms work at
+   every auxiliary environment. All scheme hypotheses below refer to the
+   ordinary public oracle interface. *)
+require import AllCore Distr List FMap FSet.
+require RealExp LotteryCount LotteryEnvironmentBounds.
+clone include LotteryEnvironmentBounds.
+abstract theory Pointwise.
+clone include BoundsAt.
+theory Instance = B.
+import A.L A.C.
+
+clone ComponentCall as MSetup with type input <- unit, type output <- ms_pp.
+module MSetupRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).setup }.
+clone ComponentCall as MGen with type input <- ms_pp, type output <- sk * vk.
+module MGenRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).gen }.
+clone ComponentCall as MCheck with type input <- ms_pp * vk, type output <- bool.
+module MCheckRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).check }.
+clone ComponentCall as MSign with type input <- ms_pp * sk * ms_msg, type output <- sig.
+module MSignRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).sig }.
+clone ComponentCall as MVerify with type input <- ms_pp * vk * ms_msg * sig, type output <- bool.
+module MVerifyRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).ver }.
+clone ComponentCall as MAKey with type input <- ms_pp * vk list, type output <- ms_apk option.
+module MAKeyRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).akey }.
+clone ComponentCall as MASig with type input <- ms_pp * (vk * sig) list, type output <- ms_asig option.
+module MASigRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).asig }.
+clone ComponentCall as MAVer with type input <- ms_pp * ms_apk * ms_msg * ms_asig, type output <- bool.
+module MAVerRun (M:A.L.MS.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).aver }.
+clone ComponentCall as HGenCall with type input <- unit, type output <- hk.
+module HGenCallRun (M:A.L.LH.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).gen }.
+clone ComponentCall as HEvalCall with type input <- hk * lin, type output <- int.
+module HEvalCallRun (M:A.L.LH.Scheme) (R:A.L.MS.Oracle) = { proc run = M(R).eval }.
+
+section Proof.
+declare module MSc <: A.L.MS.Scheme {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore,
+ -Instance.L.FO, -Instance.L.MS.MSO, -Instance.L.UGO, -Instance.L.HRO.RO, -Instance.L.HRO.FRO, -Instance.L.HFE.FunRO, -Instance.C.Fix,
+ -Instance.C.FRun, -Instance.C.CFix, -Instance.C.HE, -Instance.C.UOL, -Instance.C.UCore, -Instance.C.Drive, -Instance.C.HLog,
+ -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
+ -Instance.SharedCore}.
+declare module H <: A.L.LH.Scheme {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore,
+ -Instance.L.FO, -Instance.L.MS.MSO, -Instance.L.UGO, -Instance.L.HRO.RO, -Instance.L.HRO.FRO, -Instance.L.HFE.FunRO, -Instance.C.Fix,
+ -Instance.C.FRun, -Instance.C.CFix, -Instance.C.HE, -Instance.C.UOL, -Instance.C.UCore, -Instance.C.Drive, -Instance.C.HLog,
+ -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
+ -Instance.SharedCore, -MSc}.
+declare module As <: A.C.Adv_UGS {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore,
+ -Instance.L.FO, -Instance.L.MS.MSO, -Instance.L.UGO, -Instance.L.HRO.RO, -Instance.L.HRO.FRO, -Instance.L.HFE.FunRO, -Instance.C.Fix,
+ -Instance.C.FRun, -Instance.C.CFix, -Instance.C.HE, -Instance.C.UOL, -Instance.C.UCore, -Instance.C.Drive, -Instance.C.HLog,
+ -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
+ -Instance.SharedCore, -MSc, -H}.
+declare module Com <: A.CommitEval {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore,
+ -Instance.L.FO, -Instance.L.MS.MSO, -Instance.L.UGO, -Instance.L.HRO.RO, -Instance.L.HRO.FRO, -Instance.L.HFE.FunRO, -Instance.C.Fix,
+ -Instance.C.FRun, -Instance.C.CFix, -Instance.C.HE, -Instance.C.UOL, -Instance.C.UCore, -Instance.C.Drive, -Instance.C.HLog,
+ -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
+ -Instance.SharedCore, -MSc, -H, -As}.
+declare module Setup <: A.CommitSetup {
+ -A.L.FO, -A.L.MS.MSO, -A.L.UGO, -A.L.HRO.RO, -A.L.HRO.FRO, -A.L.HFE.FunRO, -A.C.Fix,
+ -A.C.FRun, -A.C.CFix, -A.C.HE, -A.C.UOL, -A.C.UCore, -A.C.Drive, -A.C.HLog,
+ -A.C.ALG, -A.C.UOP, -A.C.HPP, -A.C.HG, -A.C.HGL, -A.C.GLP, -A.C.LC.CO,
+ -A.SharedCore,
+ -Instance.L.FO, -Instance.L.MS.MSO, -Instance.L.UGO, -Instance.L.HRO.RO, -Instance.L.HRO.FRO, -Instance.L.HFE.FunRO, -Instance.C.Fix,
+ -Instance.C.FRun, -Instance.C.CFix, -Instance.C.HE, -Instance.C.UOL, -Instance.C.UCore, -Instance.C.Drive, -Instance.C.HLog,
+ -Instance.C.ALG, -Instance.C.UOP, -Instance.C.HPP, -Instance.C.HG, -Instance.C.HGL, -Instance.C.GLP, -Instance.C.LC.CO,
+ -Instance.SharedCore, -MSc, -H, -As, -Com}.
+declare axiom setup_public g : equiv [Setup(A.C.OmO).run ~ A.SetupDraw.run :
+ A.C.omega A.L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom evaluate_public g p ks ws : phoare [Com(A.C.OmO).eval :
+ arg=(p,ks,ws) /\ A.C.omega A.L.FO.h=g ==> res=A.evaluate g p ks ws]=1%r.
+
+(* -------------------------------------------------------------------- *)
+(* Hypotheses                                                           *)
+
+(* The outer encoding <hk, .> is injective; Hash.Eval(hk, l) = H(<hk, l>). *)
+declare axiom hpar_hq k z : hpar (hq k z) = Some (k, z).
+declare axiom eval_ro k x (g : glob H) :
+  phoare [H(FO).eval : arg = (k, x) /\ (glob H) = g
+          ==> res = hval FO.h (hq k x) /\ (glob H) = g] = 1%r.
+
+(* MS and Hash.Gen do not query H.                                       *)
+declare axiom hgen_noH :
+  equiv [H(FO).gen ~ H(FO).gen : ={arg, glob H} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob H}].
+declare axiom setup_noH :
+  equiv [MSc(FO).setup ~ MSc(FO).setup : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom gen_noH :
+  equiv [MSc(FO).gen ~ MSc(FO).gen : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom sig_noH :
+  equiv [MSc(FO).sig ~ MSc(FO).sig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom check_noH :
+  equiv [MSc(FO).check ~ MSc(FO).check : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom ver_noH :
+  equiv [MSc(FO).ver ~ MSc(FO).ver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom akey_noH :
+  equiv [MSc(FO).akey ~ MSc(FO).akey : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom asig_noH :
+  equiv [MSc(FO).asig ~ MSc(FO).asig : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+declare axiom aver_noH :
+  equiv [MSc(FO).aver ~ MSc(FO).aver : ={arg, glob MSc} /\ omeq FO.h{1} FO.h{2} ==> ={res, glob MSc}].
+
+(* MS and Hash are stateless: their algorithms leave their state        *)
+(* unchanged, on any oracle.                                             *)
+declare axiom ms_st (RO <: MS.Oracle {-MSc}) (g : glob MSc) :
+     hoare [MSc(RO).setup : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).gen   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).check : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).sig   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).ver   : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).akey  : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).asig  : (glob MSc) = g ==> (glob MSc) = g]
+  /\ hoare [MSc(RO).aver  : (glob MSc) = g ==> (glob MSc) = g].
+declare axiom h_st (RO <: MS.Oracle {-H}) (g : glob H) :
+  hoare [H(RO).gen : (glob H) = g ==> (glob H) = g].
+
+(* MS.Ver is deterministic.                                              *)
+declare axiom ver_det pms v m s (g : glob MSc) :
+  phoare [MSc(FO).ver : arg = (pms, v, m, s) /\ (glob MSc) = g
+          ==> res = ver_f FO.h pms v m s /\ (glob MSc) = g] = 1%r.
+
+(* Honest parameters and keys; honest signatures project to A.C.val          *)
+(* ([def:ms-projection-canonicity]).                                    *)
+declare axiom msetup_ok : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom mgen_ok pms :
+  hoare [MSc(FO).gen : arg = pms /\ pp_ok FO.h pms ==> kp_valid FO.h pms res.`1 res.`2].
+declare axiom sig_proj pms s v x (g : glob MSc) :
+  phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
+          /\ (glob MSc) = g
+          ==> MS.proj pms res = projf FO.h pms s x /\ (glob MSc) = g] = 1%r.
+declare axiom projf_val h pms s v x :
+  kp_valid h pms s v => MS.msp pms x => projf h pms s x = A.C.val (A.C.omega h) pms v x.
+
+(* Every context belongs to the message space of MS.                    *)
+declare axiom ctx_msp pms tp : MS.msp pms (A.encode tp).
+
+(* PPT: the algorithms and the adversary terminate.                     *)
+declare axiom msig_ll   : islossless MSc(FO).sig.
+declare axiom msetup_ll : islossless MSc(FO).setup.
+declare axiom mgen_ll   : islossless MSc(FO).gen.
+declare axiom mver_ll   : islossless MSc(FO).ver.
+declare axiom hgen_ll   : islossless H(FO).gen.
+
+(* Q_lot and N, on Game UnGrind with the driven adversary: the       *)
+(* complete game makes at most Q_lot distinct raw lottery-hash queries *)
+(* (those of the adversary, A.C.Drive.qs, and of the finalizer, A.C.HLog.q;    *)
+(* the logs are ghost state), and SetW fixes at most N positions.      *)
+declare axiom ge0_qlot : 0 <= qlot.
+declare axiom ge0_nN : 0 <= A.C.nN.
+declare axiom ug_qlot :
+  hoare [A.Source(MSc, A.C.HLog(H), A.C.Drive(MSc, As)).at : arg=point ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= qlot].
+declare axiom ug_nN :
+  hoare [A.Source(MSc, H, A.C.Drive(MSc, As)).at : arg=point ==> UGO.nn <= A.C.nN].
+
+(* phi(r) = 1 - (1 - f)^r.                                              *)
+declare axiom hphi : A.L.phi_exp.
+
+(* Saving the adversary's state does not change it.                     *)
+declare axiom As_get (g : glob As) :
+  phoare [As(A.C.OmO, A.C.ALI(MSc, H, A.C.OmO)).getState : (glob As) = g ==> (glob As) = g] = 1%r.
+
+
+local lemma aux : equiv [Instance.C.OmO.get ~ A.C.OmO.get :
+ ={arg} /\ Instance.L.FO.h{1}=A.L.FO.h{2} ==> ={res}].
+proof. proc; auto => /> &2; by rewrite omega_eq. qed.
+local lemma public_setup g : equiv [Setup(Instance.C.OmO).run ~ Instance.SetupDraw.run :
+ Instance.C.omega Instance.L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+proof.
+transitivity Setup(A.C.OmO).run
+ (={glob Setup} /\ Instance.L.FO.h{1}=A.L.FO.h{2} ==> ={res})
+ (A.C.omega A.L.FO.h{1}=g /\ arg{2}=g ==> ={res}) => //.
++ move=> &1 &2 />; rewrite omega_eq; by exists (glob Setup){1} Instance.L.FO.h{1}.
++ proc (Instance.L.FO.h{1}=A.L.FO.h{2}) => //; by conseq aux => />.
+transitivity A.SetupDraw.run
+ (A.C.omega A.L.FO.h{1}=g /\ arg{2}=g ==> ={res}) (={arg} ==> ={res}) => //.
++ move=> &1 &2 [hg ha]; exists g; by rewrite hg ha.
++ exact (setup_public g).
+by proc; rnd; auto.
+qed.
+local lemma public_eval g p ks ws : phoare [Com(Instance.C.OmO).eval :
+ arg=(p,ks,ws) /\ Instance.C.omega Instance.L.FO.h=g ==> res=A.evaluate g p ks ws]=1%r.
+proof.
+have step : equiv [Com(Instance.C.OmO).eval ~ Com(A.C.OmO).eval :
+ ={arg,glob Com} /\ Instance.L.FO.h{1}=A.L.FO.h{2} ==> ={res}].
++ proc (Instance.L.FO.h{1}=A.L.FO.h{2}) => //; by conseq aux => />.
+conseq step (evaluate_public g p ks ws) => //.
+move=> &1 [ha hg]; exists (glob Com){1} Instance.L.FO.h{1} (p,ks,ws); by rewrite ha -omega_eq hg.
+qed.
+local lemma point_setup_noH : equiv [MSc(Instance.L.FO).setup ~ MSc(Instance.L.FO).setup :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MSetup.no_lottery (MSetupRun(MSc)) setup_noH). qed.
+local lemma point_gen_noH : equiv [MSc(Instance.L.FO).gen ~ MSc(Instance.L.FO).gen :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MGen.no_lottery (MGenRun(MSc)) gen_noH). qed.
+local lemma point_check_noH : equiv [MSc(Instance.L.FO).check ~ MSc(Instance.L.FO).check :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MCheck.no_lottery (MCheckRun(MSc)) check_noH). qed.
+local lemma point_sig_noH : equiv [MSc(Instance.L.FO).sig ~ MSc(Instance.L.FO).sig :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MSign.no_lottery (MSignRun(MSc)) sig_noH). qed.
+local lemma point_ver_noH : equiv [MSc(Instance.L.FO).ver ~ MSc(Instance.L.FO).ver :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MVerify.no_lottery (MVerifyRun(MSc)) ver_noH). qed.
+local lemma point_akey_noH : equiv [MSc(Instance.L.FO).akey ~ MSc(Instance.L.FO).akey :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MAKey.no_lottery (MAKeyRun(MSc)) akey_noH). qed.
+local lemma point_asig_noH : equiv [MSc(Instance.L.FO).asig ~ MSc(Instance.L.FO).asig :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MASig.no_lottery (MASigRun(MSc)) asig_noH). qed.
+local lemma point_aver_noH : equiv [MSc(Instance.L.FO).aver ~ MSc(Instance.L.FO).aver :
+ ={arg,glob MSc} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob MSc}].
+proof. exact (MAVer.no_lottery (MAVerRun(MSc)) aver_noH). qed.
+local lemma point_hgen_noH : equiv [H(Instance.L.FO).gen ~ H(Instance.L.FO).gen :
+ ={arg,glob H} /\ Instance.L.omeq Instance.L.FO.h{1} Instance.L.FO.h{2} ==> ={res,glob H}].
+proof. exact (HGenCall.no_lottery (HGenCallRun(H)) hgen_noH). qed.
+local lemma point_msetup_ll : islossless MSc(Instance.L.FO).setup.
+proof. exact (MSetup.exact_spec (MSetupRun(MSc)) (fun _ _ _ => true) (fun _ _ _ => true) msetup_ll). qed.
+local lemma point_mgen_ll : islossless MSc(Instance.L.FO).gen.
+proof. exact (MGen.exact_spec (MGenRun(MSc)) (fun _ _ _ => true) (fun _ _ _ => true) mgen_ll). qed.
+local lemma point_msig_ll : islossless MSc(Instance.L.FO).sig.
+proof. exact (MSign.exact_spec (MSignRun(MSc)) (fun _ _ _ => true) (fun _ _ _ => true) msig_ll). qed.
+local lemma point_mver_ll : islossless MSc(Instance.L.FO).ver.
+proof. exact (MVerify.exact_spec (MVerifyRun(MSc)) (fun _ _ _ => true) (fun _ _ _ => true) mver_ll). qed.
+local lemma point_hgen_ll : islossless H(Instance.L.FO).gen.
+proof. exact (HGenCall.exact_spec (HGenCallRun(H)) (fun _ _ _ => true) (fun _ _ _ => true) hgen_ll). qed.
+
+local lemma point_hash k x (st:glob H) :
+ phoare [H(Instance.L.FO).eval : arg=(k,x) /\ (glob H)=st ==> res=Instance.L.hval Instance.L.FO.h (A.L.hq k x) /\ (glob H)=st]=1%r.
+proof.
+apply (HEvalCall.exact_spec (HEvalCallRun(H)) (fun a h f => a=(k,x) /\ f=st)
+ (fun r h f => r=Instance.L.hval h (A.L.hq k x) /\ f=st)).
+conseq (eval_ro k x st) => /> &hr; by rewrite /Instance.L.hval /A.L.hval (ofHR_eq (FO.h{hr} (HQ (hq k x)))).
+qed.
+local lemma point_setup_ok : hoare [MSc(Instance.L.FO).setup : true ==> A.L.pp_ok Instance.L.FO.h res].
+proof. exact (MSetup.support_spec (MSetupRun(MSc)) (fun _ _ _ => true) (fun p h _ => A.L.pp_ok h p) msetup_ok). qed.
+local lemma point_key_ok p : hoare [MSc(Instance.L.FO).gen : arg=p /\ A.L.pp_ok Instance.L.FO.h p ==> A.L.kp_valid Instance.L.FO.h p res.`1 res.`2].
+proof. exact (MGen.support_spec (MGenRun(MSc)) (fun a h _ => a=p /\ A.L.pp_ok h p)
+ (fun (r:sk * vk) h _ => A.L.kp_valid h p r.`1 r.`2) (mgen_ok p)). qed.
+local lemma point_verify p v m s (st:glob MSc) : phoare [MSc(Instance.L.FO).ver :
+ arg=(p,v,m,s) /\ (glob MSc)=st ==> res=A.L.ver_f Instance.L.FO.h p v m s /\ (glob MSc)=st]=1%r.
+proof. exact (MVerify.exact_spec (MVerifyRun(MSc)) (fun a h f => a=(p,v,m,s) /\ f=st)
+ (fun r h f => r=A.L.ver_f h p v m s /\ f=st) (ver_det p v m s st)). qed.
+local lemma point_projection p s v x (st:glob MSc) : phoare [MSc(Instance.L.FO).sig :
+ arg=(p,s,x) /\ A.L.kp_valid Instance.L.FO.h p s v /\ A.L.MS.msp p x /\ (glob MSc)=st ==>
+ A.L.MS.proj p res=A.L.projf Instance.L.FO.h p s x /\ (glob MSc)=st]=1%r.
+proof. exact (MSign.exact_spec (MSignRun(MSc))
+ (fun a h f => a=(p,s,x) /\ A.L.kp_valid h p s v /\ A.L.MS.msp p x /\ f=st)
+ (fun r h f => A.L.MS.proj p r=A.L.projf h p s x /\ f=st) (sig_proj p s v x st)). qed.
+
+local lemma point_val h p s v x : A.L.kp_valid h p s v => A.L.MS.msp p x =>
+ A.L.projf h p s x = A.C.val (Instance.C.omega h) p v x.
+proof. by move=> hk hm; rewrite omega_eq (projf_val h p s v x hk hm). qed.
+local lemma point_get (st:glob As) :
+ phoare [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).getState :
+ (glob As)=st ==> (glob As)=st]=1%r.
+proof.
+have step : equiv [As(Instance.C.OmO,Instance.C.ALI(MSc,H,Instance.C.OmO)).getState ~
+ As(A.C.OmO,A.C.ALI(MSc,H,A.C.OmO)).getState : ={glob As} ==> ={res,glob As}] by proc true.
+conseq step (As_get st) => //; by move=> &1 ->; exists st.
+qed.
+
+local lemma point_positions : hoare [Instance.C.LotUnGrind(MSc,H,Instance.L.FO,Instance.C.Drive(MSc,As)).main : true ==> Instance.L.UGO.nn <= A.C.nN].
+proof.
+have conditional : hoare [Instance.Source(MSc,H,Instance.C.Drive(MSc,As)).at : arg=point ==> Instance.L.UGO.nn <= A.C.nN].
++ have step : equiv [Instance.Source(MSc,H,Instance.C.Drive(MSc,As)).at ~ A.Source(MSc,H,A.C.Drive(MSc,As)).at :
+   ={arg,glob MSc,glob H,glob As} ==> Instance.L.UGO.nn{1} = A.L.UGO.nn{2}].
+  - symmetry; conseq (source_at_point MSc H As) => />.
+  conseq step ug_nN => //; by move=> &1 /> *; smt().
+have step : equiv [Instance.C.LotUnGrind(MSc,H,Instance.L.FO,Instance.C.Drive(MSc,As)).main ~ Instance.Source(MSc,H,Instance.C.Drive(MSc,As)).at :
+ ={glob MSc,glob H,glob As,glob Instance.C.Drive,glob Instance.L.UGO} /\ arg{2}=point ==> Instance.L.UGO.nn{1} = Instance.L.UGO.nn{2}].
++ symmetry; conseq (finished MSc (H) As) => />.
+conseq step conditional => //; by move=> &1 /> *; smt().
+qed.
+
+local lemma point_queries : hoare [Instance.C.LotUnGrind(MSc,Instance.C.HLog(H),Instance.L.FO,Instance.C.Drive(MSc,As)).main : true ==> card (Instance.C.Drive.qs `|` Instance.C.HLog.q) <= A.L.qlot].
+proof.
+have conditional : hoare [Instance.Source(MSc,Instance.C.HLog(H),Instance.C.Drive(MSc,As)).at : arg=point ==> card (Instance.C.Drive.qs `|` Instance.C.HLog.q) <= A.L.qlot].
++ have step : equiv [Instance.Source(MSc,Instance.C.HLog(H),Instance.C.Drive(MSc,As)).at ~ A.Source(MSc,A.C.HLog(H),A.C.Drive(MSc,As)).at :
+   ={arg,glob MSc,glob H,glob As} ==> card (Instance.C.Drive.qs{1} `|` Instance.C.HLog.q{1}) = card (A.C.Drive.qs{2} `|` A.C.HLog.q{2})].
+  - symmetry; conseq (logged_at_point MSc H As) => />.
+  conseq step ug_qlot => //; by move=> &1 /> *; smt().
+have step : equiv [Instance.C.LotUnGrind(MSc,Instance.C.HLog(H),Instance.L.FO,Instance.C.Drive(MSc,As)).main ~ Instance.Source(MSc,Instance.C.HLog(H),Instance.C.Drive(MSc,As)).at :
+ ={glob MSc,glob H,glob As,glob Instance.C.Drive,glob Instance.L.UGO,Instance.C.HLog.q} /\ arg{2}=point ==> card (Instance.C.Drive.qs{1} `|` Instance.C.HLog.q{1}) = card (Instance.C.Drive.qs{2} `|` Instance.C.HLog.q{2})].
++ symmetry; conseq (finished MSc (Instance.C.HLog(H)) As) => />.
+conseq step conditional => //; by move=> &1 /> *; smt().
+qed.
+
+lemma uniform_fixing_at (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m :
+ Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(point) @ &m : res] <=
+ Pr[A.FixTrial(A.C.ALI(MSc,H),As,Com).at(point,e) @ &m : res]
+ + Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+have -> : Pr[A.Source(MSc,H,A.C.Drive(MSc,As)).at(point) @ &m : res] = Pr[Instance.Source(MSc,H,Instance.C.Drive(MSc,As)).at(point) @ &m : res]
+ by byequiv (source_at_point MSc H As) => //.
+have -> : Pr[A.FixTrial(A.C.ALI(MSc,H),As,Com).at(point,e) @ &m : res] = Pr[Instance.FixTrial(Instance.C.ALI(MSc,H),As,Com).at(point,e) @ &m : res]
+ by byequiv (fixing_at_point MSc H As Com) => //.
+have -> : Pr[A.ConditionalCanon(MSc,A.OnMS(A.CanonicalReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res] = Pr[Instance.ConditionalCanon(MSc,Instance.OnMS(Instance.CanonicalReduction(Instance.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ by byequiv (canonicity_at_point MSc H As Com Setup) => //.
+have -> : Pr[A.ConditionalPrediction(MSc,A.OnPredictionMS(A.PredictionReduction(A.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res] = Pr[Instance.ConditionalPrediction(MSc,Instance.OnPredictionMS(Instance.PredictionReduction(Instance.C.ALI(MSc,H),As,Setup,Com))).at(point) @ &m : res]
+ by byequiv (prediction_at_point MSc H As Com Setup) => //.
+apply (Instance.lottery_fixing_at MSc H As Com Setup public_setup public_eval
+ hpar_hq point_hash point_hgen_noH point_setup_noH point_gen_noH point_sig_noH point_check_noH
+ point_ver_noH point_akey_noH point_asig_noH point_aver_noH _ _ point_verify
+ point_setup_ok point_key_ok point_projection point_val ctx_msp point_msig_ll point_msetup_ll point_mgen_ll
+ point_mver_ll point_hgen_ll ge0_qlot ge0_nN point_queries point_positions hphi point_get e &m) => RO st; [exact (ms_st RO st) | exact (h_st RO st)].
+qed.
+end section Proof.
+end Pointwise.
