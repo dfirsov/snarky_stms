@@ -1,0 +1,90 @@
+(* At a fixed auxiliary table the public MS algorithms can be compared
+   with the two operators in the conditional lottery proof. *)
+require import AllCore Distr FMap FSet List.
+require LotterySharedBounds LotteryRegisters.
+clone include LotterySharedBounds.
+import L C.
+
+module type Tests (O:C.FOracle) = {
+  proc contains(p:ms_pp,x:ms_msg) : bool
+  proc project(p:ms_pp,s:sig) : sproj option
+}.
+
+module LiveHandles (D:Tests) (S:MS.Scheme) = {
+  proc gen = UGO(S,FO).gen
+  proc corrupt = UGO(S,FO).corrupt
+  proc reveal(i:int,x:ms_msg) : sig option = {
+    var r,s,valid;
+    valid <@ D(C.OmO).contains(UGO.pms,x);
+    r <- None;
+    if (i \in UGO.hon /\ valid) {
+      UGO.rvld.[x] <- odflt fset0 UGO.rvld.[x] `|` fset1 i;
+      s <@ S(FO).sig(UGO.pms,oget UGO.sk.[i],x);
+      r <- Some s;
+    }
+    return r;
+  }
+}.
+
+module LiveBody (D:Tests) (S:MS.Scheme) (H:LH.Scheme) (A:Adv_UnGrind) =
+ SourceBody(S,H,A) with {
+ proc main [
+   ^w<@ ~ { w <@ A(FO,LiveHandles(D,S)).setw(UGO.pms,UGO.pvc,UGO.hk); }
+   ^if.4 ~ { (u,vks,sl) <@ A(FO,LiveHandles(D,S)).forge(); }
+   ^if.^if.^if.^while.^if.^zf<- ~ { zf <@ D(C.OmO).project(UGO.pms,om); }
+ ]
+}.
+
+module NativeSource (D:Tests) (S:MS.Scheme) (H:LH.Scheme) (A:Adv_UnGrind) =
+ Source(S,H,A) with {
+ proc at [ ^b<@ ~ { b <@ LiveBody(D,S,H,A).main(); } ]
+}.
+
+module Static (O:C.FOracle) = {
+  proc contains(p:ms_pp,x:ms_msg) : bool = { return MS.msp p x; }
+  proc project(p:ms_pp,s:sig) : sproj option = { return MS.proj p s; }
+}.
+
+section SourcePoint.
+declare module D <: Tests {-FO,-UGO,-C.Drive,-C.HLog}.
+declare module S <: MS.Scheme {-FO,-UGO,-C.Drive,-C.HLog,-D}.
+declare module H <: LH.Scheme {-FO,-UGO,-C.Drive,-D,-S}.
+declare module As <: C.Adv_UGS {-FO,-UGO,-C.Drive,-D,-S,-H}.
+local module A = C.Drive(S,As).
+declare op point : environment.
+declare axiom member p x : phoare [D(C.OmO).contains :
+ arg=(p,x) /\ C.omega FO.h=point ==> res=MS.msp p x]=1%r.
+declare axiom projection p s : phoare [D(C.OmO).project :
+ arg=(p,s) /\ C.omega FO.h=point ==> res=MS.proj p s]=1%r.
+
+local lemma project_call : equiv [D(C.OmO).project ~ Static(C.OmO).project :
+ ={arg} /\ C.omega FO.h{1}=point ==> ={res}].
+proof. proc*; inline{2} *; sp; exlim p{2},s{2} => p0 s0; wp; call{1} (projection p0 s0); by auto => /> /#. qed.
+local lemma reveal_at : equiv [LiveHandles(D,S).reveal ~ UGO(S,FO).reveal :
+ ={arg,glob S,glob UGO,glob FO} /\ C.omega FO.h{1}=point ==> ={res,glob S,glob UGO,glob FO}].
+proof.
+proc; exlim UGO.pms{1},x{1} => p0 x0.
+seq 1 0 : (#pre /\ valid{1}=MS.msp UGO.pms{2} x{2}).
++ call{1} (member p0 x0); by auto => /> /#.
+sp; if; [by auto => /> /# | by sim | by auto => />].
+qed.
+local module N = A(FO,LiveHandles(D,S)).
+local module F = A(FO,UGO(S,FO)).
+lemma source_body_at : equiv [LiveBody(D,S,H,C.Drive(S,As)).main ~ SourceBody(S,H,C.Drive(S,As)).main :
+ ={glob As,glob C.Drive,glob S,glob H,glob FO} /\ C.omega FO.h{1}=point ==>
+ ={res,glob As,glob C.Drive,glob S,glob H,glob UGO,glob FO}].
+proof.
+proc.
+outline{2} ^if.^if.^if.^while.^if.^zf<- by { zf <@ Static(C.OmO).project(UGO.pms,om); }.
+inline N.setw F.setw N.forge F.forge N.step0 F.step0 N.step1 F.step1 N.tr F.tr.
+sim (D(C.OmO).project ~ Static(C.OmO).project : true)
+    (LiveHandles(D,S).reveal ~ UGO(S,FO).reveal : ={glob S,glob UGO,glob FO})
+    / (C.omega FO.h{1}=point);
+ (by conseq project_call => /> /#) || (by conseq reveal_at => /> /#).
+qed.
+lemma source_at_point : equiv [NativeSource(D,S,H,C.Drive(S,As)).at ~ Source(S,H,C.Drive(S,As)).at :
+ ={glob As,glob C.Drive,glob S,glob H,arg} /\ arg{1}=point ==> ={res,glob As,glob C.Drive,glob S,glob H,glob UGO,glob FO}].
+proof.
+proc; call source_body_at; inline Install.init; wp; rnd; auto => />.
+qed.
+end section SourcePoint.
