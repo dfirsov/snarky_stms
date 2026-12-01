@@ -1,0 +1,135 @@
+(* The paper aggregate-correctness bound with an oracle-aware vector
+   commitment and projection, on the paper adversary and component games. *)
+require import AllCore List FSet FMap Distr RealExp StdOrder.
+require STMSOracleVCRandExtBound.
+clone include STMSOracleVCRandExtBound.
+
+section Correctness.
+declare module V <: OracleVC {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-Public,-Stop,-Watch,-Budget,-Abort,-CntO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H,-P}.
+declare axiom commit_frame (g:glob V) :
+ phoare [V(FO).commit : (glob V)=g ==> (glob V)=g]=1%r.
+
+declare axiom vc_read g : phoare [V(FO).verify : (glob V)=g ==> (glob V)=g]=1%r.
+declare axiom projection_read g : phoare [J(FO).proj : (glob J)=g ==> (glob J)=g]=1%r.
+declare axiom hash_read g : phoare [H(FO).eval : (glob H)=g ==> (glob H)=g]=1%r.
+declare axiom akey_read g : phoare [MSc(FO).akey : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom asig_read g : phoare [MSc(FO).asig : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom aver_read g : phoare [MSc(FO).aver : (glob MSc)=g ==> (glob MSc)=g]=1%r.
+declare axiom verify_value h p c i y o : hoare [V(FO).verify :
+ arg=(p,c,i,y,o) /\ FO.h=h ==> res=verifies h p c i y o].
+declare axiom proj_value h p s : hoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s].
+declare axiom hash_value h k l : hoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l].
+declare axiom ver_value h p k m s : hoare [MSc(FO).ver : arg=(p,k,m,s) /\ FO.h=h ==> res=ver_f h p k m s].
+declare axiom akey_value h p ks : hoare [MSc(FO).akey :
+ arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
+declare axiom asig_value h p l : hoare [MSc(FO).asig :
+ arg=(p,l) /\ FO.h=h ==> res=asig_f h p l].
+declare axiom aver_value h p k m u : hoare [MSc(FO).aver :
+ arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u].
+declare axiom prove_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).prove.
+declare axiom verify_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).verify.
+declare axiom ms_setup_valid : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom vc_setup_valid : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare op honest_aux : (in_t->out_t) -> vc_pp -> entry list -> aux -> bool.
+declare axiom commit_valid h p y : hoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y /\ honest_aux h p y (oget res).`2].
+declare axiom open_valid h p y a i : hoare [V(FO).vopen :
+ arg=(p,cv h p y,a,i) /\ FO.h=h /\ setup_ok h p /\ honest_aux h p y a /\
+ admissible y /\ 1<=i<=size y ==> opens h p y i res].
+declare axiom sig_value h p s k x : hoare [MSc(FO).sig :
+ arg=(p,s,x) /\ FO.h=h /\ kp_valid h p s k /\ domain_at h p x ==>
+ ver_f h p k x res /\ project_at h p res=projf h p s x].
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom agg_ok h pms x (l : (vk * sig) list) :
+  pp_ok h pms => l <> [] => all (fun (e : vk * sig) => ver_f h pms e.`1 x e.`2) l =>
+  listver_f h pms x l.
+
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+
+declare axiom gen_ll : islossless MSc(FO).gen.
+declare axiom sig_ll : islossless MSc(FO).sig.
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom proj_ll : islossless J(FO).proj.
+declare axiom eval_ll : islossless H(FO).eval.
+declare axiom find_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt =>
+ islossless O.sign => islossless A(R,O).find.
+
+
+declare axiom gen_dist : equiv [MSc(FO).gen ~ GenD.gen :
+ ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}].
+declare axiom pairs_valid h p pair : pp_ok h p => pair \in dgen h p => kp_valid h p pair.`1 pair.`2.
+
+declare axiom vcsetup_ll : islossless V(FO).setup.
+declare axiom mssetup_ll : islossless MSc(FO).setup.
+declare axiom hashgen_ll : islossless H(FO).gen.
+declare axiom pssetup_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).setup.
+declare axiom dgen_lossless h p : is_lossless (dgen h p).
+declare axiom setw_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless A(R,O).setw.
+
+declare axiom msverify_ll : islossless MSc(FO).ver.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module B = PaperCorrectnessAdapter(A).
+
+local lemma valid_key p : hoare [MSc(FO).gen : arg=p /\ pp_ok FO.h p ==> kp_valid FO.h p res.`1 res.`2].
+proof.
+bypr => &m [hv hp].
+have -> : Pr[MSc(FO).gen(arg{m}) @ &m : !kp_valid FO.h p res.`1 res.`2] =
+ Pr[GenD.gen(arg{m}) @ &m : !kp_valid FO.h p res.`1 res.`2] by byequiv gen_dist.
+byphoare (: arg=p /\ pp_ok FO.h p ==> _) => //; proc; rnd; skip => /> &hr good.
+by rewrite mu0_false // => k /(pairs_valid _ _ _ good).
+qed.
+
+local lemma projection h p s : phoare [J(FO).proj : arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+proof. by conseq proj_ll (proj_value h p s). qed.
+local lemma hashing h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+proof. by conseq eval_ll (hash_value h k l). qed.
+local lemma signing h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+proof. by conseq sig_ll (sig_value h p sk0 vk0 x) => />. qed.
+local lemma commit h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==> res<>None /\ (oget res).`1=cv h p y]=1%r.
+proof. by conseq commit_ll (commit_valid h p y) => />. qed.
+local lemma topic_defined h p s v tp j : kp_valid h p s v => domain_at h p (enc_top tp) => 1<=j<=n =>
+ projf h p s (enc_top tp)<>None /\ enc_lot (enc_top tp) j (oget (projf h p s (enc_top tp)))<>None.
+proof. exact (encoded h p s v (enc_top tp) j). qed.
+local lemma vv : islossless V(FO).verify.
+proof. by proc*; exlim (glob V) => g; call (vc_read g); auto. qed.
+
+lemma paper_oracle_vc_modular_ii &m :
+ 0%r<f<1%r => phi=(fun r=>1%r-exp(r*ln(1%r-f))) => t%r/n%r<bminus =>
+ Pr[GenerationCount(OracleSTMS(V,J,MSc,H,P),PaperCorrectnessAdapter(A)).main() @ &m : qgen<res]=0%r =>
+ Pr[PS.Complete(OracleRS(V,J,MSc,H),P,FO,SelectionPrefix(V,J,MSc,H,P,PaperCorrectnessAdapter(A))).main() @ &m : res]=0%r =>
+ Pr[PaperCorrectness(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res] <=
+ Pr[PaperAvkCR(OracleSTMS(V,J,MSc,H,P),FO,CorrCollision(V,OracleSTMS(V,J,MSc,H,P),PaperCorrectnessAdapter(A))).main() @ &m : res] +
+ qgen%r * `|2%r*Pr[OracleRandExt(D,J,MSc,H,FO,CoverageReduction(V,J,MSc,H,P,PaperCorrectnessAdapter(A))).main() @ &m : res]-1%r| +
+ exp(-eta_*n%r).
+proof.
+move=> hf hp hb budget ps.
+have first := paper_oracle_vc_shortfall_ps V J MSc H P A commit_frame vc_read projection_read hash_read
+ akey_read asig_read aver_read verify_value proj_value hash_value ver_value akey_value asig_value aver_value
+ prove_ll verify_ll ms_setup_valid vc_setup_valid valid_key honest_aux commit_valid open_valid sig_value
+ app_domain topic_defined agg_ok &m.
+have collision := shortfall_consistent_registries V J MSc H P B commit_ll open_ll vv sig_ll msverify_ll proj_ll eval_ll vc_setup_valid commit &m.
+have bound := coverage_shortfall_bound V D J MSc H P B membership projection signing hashing encoded commit app_domain
+ gen_ll sig_ll commit_ll open_ll proj_ll eval_ll (paper_find_ll MSc H P A find_ll) gen_dist ms_setup_valid vc_setup_valid pairs_valid
+ vcsetup_ll mssetup_ll hashgen_ll pssetup_ll dgen_lossless (paper_setw_ll MSc H P A setw_ll) &m hf hp hb budget.
+have ge := ge1_qgen; smt(RealOrder.ler_norm).
+qed.
+end section Correctness.

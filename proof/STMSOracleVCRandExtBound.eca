@@ -1,0 +1,99 @@
+(* Telescope the fixed-rank differences in the native hash challenger. *)
+require import AllCore List FSet FMap Distr StdBigop RealExp.
+require STMSOracleVCCoverageDifference.
+clone include STMSOracleVCCoverageDifference.
+
+section Coverage.
+declare module V <: OracleVC {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-REO,-GenerationOrder,-CoverageIndex,-Reservation.ReservedDraw,-STMS.STMSO,-V,-D,-J,-MSc,-H,-P}.
+declare axiom membership h p x : phoare [D(FO).contains :
+ arg=(p,x) /\ FO.h=h ==> res=domain_at h p x]=1%r.
+declare axiom projection h p s : phoare [J(FO).proj :
+ arg=(p,s) /\ FO.h=h ==> res=project_at h p s]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval :
+ arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+
+
+declare axiom commitment h p y : phoare [V(FO).commit :
+ arg=(p,y) /\ FO.h=h /\ setup_ok h p /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h p y]=1%r.
+declare axiom app_domain h p (m:msg) : app_msp m =>
+ domain_at h p (enc_top m.`1) /\ domain_at h p (enc_full m).
+declare axiom gen_ll : islossless MSc(FO).gen.
+declare axiom sig_ll : islossless MSc(FO).sig.
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom proj_ll : islossless J(FO).proj.
+declare axiom eval_ll : islossless H(FO).eval.
+declare axiom find_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt =>
+ islossless O.sign => islossless A(R,O).find.
+
+
+declare axiom gen_dist : equiv [MSc(FO).gen ~ GenD.gen :
+ ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}].
+declare axiom setup_ms : hoare [MSc(FO).setup : true ==> pp_ok FO.h res].
+declare axiom setup_vc : hoare [V(FO).setup : true ==> setup_ok FO.h res].
+declare axiom pairs_valid h p pair : pp_ok h p => pair \in dgen h p => kp_valid h p pair.`1 pair.`2.
+
+declare axiom vcsetup_ll : islossless V(FO).setup.
+declare axiom mssetup_ll : islossless MSc(FO).setup.
+declare axiom hashgen_ll : islossless H(FO).gen.
+declare axiom pssetup_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).setup.
+declare axiom dgen_lossless h p : is_lossless (dgen h p).
+declare axiom setw_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless A(R,O).setw.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module B = CoverageReduction(V,J,MSc,H,P,A).
+local module Game = OracleRandExt(D,J,MSc,H,FO,B).
+local module Fixed = FixedCoverage(D,V,J,MSc,H,P,A).
+local module Hybrid = CoverageHybrid(S,A).
+
+lemma coverage_randext_identity &m :
+ Pr[CoverageHybrid(OracleSTMS(V,J,MSc,H,P),A).main(0) @ &m : res] -
+ Pr[CoverageHybrid(OracleSTMS(V,J,MSc,H,P),A).main(qgen) @ &m : res] =
+ qgen%r*(2%r*Pr[OracleRandExt(D,J,MSc,H,FO,CoverageReduction(V,J,MSc,H,P,A)).main() @ &m : res]-1%r).
+proof.
+pose hy := fun k=>Pr[Hybrid.main(k) @ &m : res].
+pose win := fun (b:bool) k=>Pr[Fixed.main(b,k) @ &m : res].
+have single : forall k, 1<=k => win true k+win false k-1%r=hy (k-1)-hy k.
++ move=> k hk.
+  have atbit := fixed_score V D J MSc H P A membership projection honest_signature hash_value encoded
+   commitment app_domain gen_ll sig_ll commit_ll open_ll proj_ll eval_ll find_ll gen_dist setup_ms setup_vc pairs_valid k.
+  have atcut := presampled_score V J MSc H P A gen_dist dgen_lossless.
+  have atreal := ranked_score V J MSc H P A gen_dist.
+  have diff := pair_difference V J MSc H P A commit_ll open_ll vcsetup_ll mssetup_ll gen_ll sig_ll proj_ll hashgen_ll eval_ll pssetup_ll dgen_lossless setw_ll find_ll k &m hk.
+  by move: diff; rewrite (atbit true &m hk) (atbit false &m hk) (atcut (k-1) k &m hk) (atcut k k &m hk) -(atreal (k-1) k &m) -(atreal k k &m).
+have hq := ge1_qgen.
+have tel : hy 0-hy qgen=Bigreal.BRA.bigi predT (fun k=>win true k+win false k-1%r) 1 (qgen+1).
++ rewrite (Bigreal.BRA.telescoping_sum (fun i=>hy (i-1)) 1 (qgen+1)) /=; first by smt().
+  apply Bigreal.BRA.eq_big_int => k hk /=; by rewrite single /#.
+have total := coverage_average V D J MSc H P A &m.
+rewrite -/((win true)) -/((win false)) in total.
+rewrite -/hy tel total -!Bigreal.BRA.divr_suml -Bigreal.BRA.sumrB -Bigreal.BRA.sumrD Bigreal.sumri_const 1:/# /=.
+field; smt().
+qed.
+
+lemma coverage_shortfall_bound &m :
+ 0%r<f<1%r => phi=(fun r=>1%r-exp(r*ln(1%r-f))) => t%r/n%r<bminus =>
+ Pr[GenerationCount(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : qgen<res]=0%r =>
+ Pr[CorrRows(OracleSTMS(V,J,MSc,H,P),A).main() @ &m : res.`1 /\ !res.`2] <=
+ qgen%r*(2%r*Pr[OracleRandExt(D,J,MSc,H,FO,CoverageReduction(V,J,MSc,H,P,A)).main() @ &m : res]-1%r)+exp(-eta_*n%r).
+proof.
+move=> hf hp hb budget; rewrite (coverage_hybrid_zero S A &m).
+have id := coverage_randext_identity &m.
+have tail := coverage_budget_tail S A qgen &m hf hp hb budget.
+move: tail; rewrite /tailb; smt().
+qed.
+end section Coverage.
