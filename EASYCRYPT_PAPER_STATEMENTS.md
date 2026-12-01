@@ -1,6 +1,6 @@
 # Paper and EasyCrypt fidelity
 
-Paper sources through Overleaf `908a98e`. Five theorems, compared at the level of probability bounds. Paper sources are cited by their path in the Overleaf project, which is not part of this repository.
+The baseline paper revision is Overleaf `908a98e`. The standalone Schnorr comparison also covers the revised theorem at `a494677`. Five theorems, compared at the level of probability bounds. Paper sources are cited by their path in the Overleaf project, which is not part of this repository.
 
 ## Consolidated gap summary
 
@@ -9,7 +9,7 @@ Paper sources through Overleaf `908a98e`. Five theorems, compared at the level o
 | Modular STMS | All four probability bounds cover the oracle-aware VC. Part (ii) gives the three paper terms under perfect PS completeness. Part (iii) gives all six component terms with the stated coefficients. Both use encoding admissibility at setup-valid MS parameters, and (ii) uses aggregate correctness on admissible messages. | The local perfect-correctness contracts are assumed at fixed oracle tables. Their derivation from zero-error PPT games is a separate representation question. |
 | Modular (iii) combined with the RO lottery bound | The concrete reduction transfers to the ordinary sampled lottery source with the same win bit and query set, and uses at most `nmax` positions. A single corollary substitutes all four RO terms into (iii) for a rewindable implementation satisfying the two phase contracts and its budgets. | For arbitrary paper PPT adversaries, the existence of a rewindable implementation preserving the reduction’s interaction is an explicit representation assumption. The separate Schnorr corollary uses its own transfer. |
 | Generic MS interface | Modular (ii) and (iii), both standalone lottery bounds, and the standalone hash bound allow MS membership and projection to query the shared oracle. | Closed for membership and projection. |
-| Standalone Schnorr (i)–(viii) | All in-scope probability bounds use a sampled group, a common lazy oracle, and paper games. | Closed. |
+| Standalone Schnorr (i)–(viii) | All eight parts have their probability statements in the sampled-group model with a common lazy oracle. Part (ii) includes Avk-Corr. Parts (iii), (iv) and (vi) compose to DDH from the original Proj-UF budget. | Closed for probability bounds. The reductions in (iv) and (v) use the implementations described below. |
 | Both lottery theorems | Both cover a generic commitment, including oracle-dependent setup and evaluation. The same public reductions work for every sampled auxiliary table, with all four coefficients from the paper. | Closed for source and prediction game conventions and both source budgets. |
 | Lottery fixing only | The bound holds for every formal selector. A transfer lemma covers the paper selector under two premises. | For the actual reduction, prove that projecting the paper prefix preserves its joint law with the valid opening, and that further prefix history gives no additional information about that opening given the formal observation. |
 | Separate Schnorr STMS end-to-end corollary | The original paper UF game is bounded by PS extraction, VC binding, two generated-group DDH advantages, numerical errors and the lottery tail. | Closed for the bounded programs with fixed per-phase budgets. |
@@ -118,7 +118,7 @@ These obligations belong to the fixing theorem. The binding bound eliminates the
 
 ## Schnorr multisignature · `thm:schnorr-ms-security`
 
-**What maps.** The fixed-group and generated-group results below use the same prime order at a given security parameter. Part (ii) covers aggregate-signature correctness and the aggregate-key clause added in paper revision `a494677` (the local paper checkout is `908a98e`).
+**What maps.** The fixed-group and generated-group results below use the same prime order at a given security parameter. Part (ii) covers both aggregate-key and aggregate-signature correctness.
 
 - In (i), `schnorr_sig_proj` proves the honest-projection equation and `schnorr_sig_corr` proves zero correctness error. In (ii), `schnorr_agg_corr` proves zero aggregate-signature error. In (viii), `schnorr_batch` proves zero batch error. The same three zero-error results and the projection equation now also hold when setup samples the public group description, with description-dependent hash keys and native group operations. [Generated-group proofs](proof/SchnorrGenerated.eca)
 - In (iv), `paper_schnorr_proj_uf` bounds paper Proj-UF by paper Indv-UF plus paper Proj-Unique. Both reduction adversaries are explicit. `generated_proj_uf` proves the same inequality when the scheme samples the group description. [Fixed-group reduction](proof/SchnorrPaperSecurity.eca) · [Generated-group reduction](proof/SchnorrGeneratedProjUF.eca)
@@ -127,6 +127,17 @@ These obligations belong to the fixing theorem. The binding bound eliminates the
 The paper returns an optional verification key from Gen. `option_projection_split` states (iv) with that interface for the source and both targets. For any adversary output type, `to_core_session` and `from_core_session` preserve the output, challenger state and shared oracle in both directions. Corrupting a never-generated handle makes subsequent Gen calls return `None`. Corrupting an already-generated handle preserves its original key. [Oracle correspondence and part (iv)](proof/SchnorrOptionGames.eca)
 
 In (iv), `projection_target_budgets` transfers all three bounds from the original real Proj-UF session to both explicit targets. Fresh generations and adversarial $H_2$ queries agree exactly. The target forwards at most as many signing calls because its guard can filter the rejected call. Each reduction invokes the adversary once. The uniqueness budget is taken before the two terminal verifications. [Resource transfers](proof/SchnorrProjectionBudget.eca)
+
+**Composing (iv) with (iii) and (vi).** `paper_projection_uf_to_ddh` takes one budget hypothesis on the original optional-Gen adversary in `OptionProjectionSession`. Write $G=Q_{\rm gen}$, $S=Q_{\rm sign}$, and $C=Q_{\rm chal}$. For the explicit reduction $B$ defined by `ProjectionDDH`, EasyCrypt proves
+
+$$
+\Pr[\mathsf{Proj\text{-}UF}(A)] \le
+\frac{C+1+S(C+S)}q
++G\left(\operatorname{Adv}^{\mathsf{DDH}}(B)+\frac{C+2}q\right)
++\frac{C+2}q.
+$$
+
+The final term comes from projection uniqueness. The DDH advantage is the absolute difference of the real and random probabilities with the same group sampler as the source. The theorem assumes injective encoding on group members, finite sampler support at the chosen security parameter, and adversary termination on lossless oracles. `paper_projection_target_budgets` also states the three budget bounds directly for both optional-interface targets. [Composed theorem and target budgets](proof/SchnorrProjectionSecurity.eca)
 
 For (iii) and (vii), `generated_uf` and `generated_pred` prove the bounds for the paper games using the same group sampler as ordinary DDH. The absolute value is outside both sampled-group experiments. The reductions receive group elements, and the budget is measured on the real paper interaction. The finite support of group generation is explicit at a fixed security parameter. [Generated-group security theorems](proof/SchnorrGeneratedSecurity.eca)
 
@@ -137,6 +148,8 @@ For (vi), `generated_proj_unique` proves the same $(Q_{\mathrm{chal}}+2)/q$ boun
 All five quantitative parts (iii)–(vii) also hold in one generated-group model with both oracles lazy. The lemma `same_rom` transfers any Boolean experiment between the two oracle implementations, including the experiment that measures the uniqueness budget. The paper-game corollaries for (iv) and (vi) are `uniform_proj_uf` and `uniform_proj_unique`. [Common oracle and corollaries](proof/SchnorrGeneratedROM.eca)
 
 Parts (i), (ii), and (viii) also check with the same `UniformRO`. The lemma `uniform_sig_proj` identifies the projection with the power of the actual cached $H_1$ answer, and `uniform_sig_corr`, `uniform_agg_corr`, and `uniform_batch` give zero error. [Common-oracle correctness and batch proofs](proof/SchnorrGeneratedPerfect.eca)
+
+**Reduction implementations.** In (iv), the paper’s uniqueness reduction generates local keys and signs locally. EasyCrypt’s reduction forwards admissible calls to the honest challenger and records the answers. In (v), the paper’s reduction runs the terminal aggregate checks after it selects a constituent. EasyCrypt proves that aggregate acceptance implies acceptance of the selected constituent, then uses its individual verifier in the DDH reduction. The probability bounds and the budgets used in composition hold for these explicit reductions. Uniform polynomial running time and low-level per-entry sampling costs remain outside the mechanized claims. [Projection reduction](proof/SchnorrGeneratedProjUF.eca) · [Constituent selection](proof/SchnorrGeneratedAggregate.eca)
 
 The two hash keys are sampled independently from separately specified lossless distributions, which include uniform bit-string samplers as a special case.
 

@@ -1,0 +1,280 @@
+(* The DDH normalizer also suppresses queries after a failed signature.
+   Give the nested reduction its own flag so the two sessions are disjoint. *)
+require import AllCore FMap FSet Distr Finite.
+require SchnorrProjectionBudget.
+clone include SchnorrProjectionBudget.
+
+module Inner = { var failed : bool }.
+module InnerR (R:MS.Oracle) = {
+ proc get(x:in_t) = {
+   var r; r <- witness;
+   if (!Inner.failed) { r <@ R.get(x); }
+   return r;
+ }
+}.
+module InnerO (O:MS.GOracles) = {
+ proc gen(i:int) = {
+   var r; r <- witness; if (!Inner.failed) { r <@ O.gen(i); } return r;
+ }
+ proc corrupt(i:int) = {
+   var r; r <- None; if (!Inner.failed) { r <@ O.corrupt(i); } return r;
+ }
+ proc sign(i:int,m:msg) = {
+   var r; r <- None;
+   if (!Inner.failed) { r <@ O.sign(i,m); if (r=None) { Inner.failed <- true; } }
+   return r;
+ }
+}.
+module Independent (A:MS.Adv_HMS) (R:MS.Oracle) (O:MS.GOracles) = {
+ proc run(p:pp) = {
+   var a; Inner.failed <- false; a <@ A(InnerR(R),InnerO(O)).run(p); return a;
+ }
+}.
+module Individual (A:MS.Adv_HMS) = GuardIndvUF(Independent(A)).
+module Uniqueness (A:MS.Adv_HMS) = GuardProjUnique(CU(ProjUFAdapter(A))).
+
+module ProjectionDDH (A:MS.Adv_HMS) = NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(Individual(A)))).
+
+section ProjectionComposition.
+declare module A <: MS.Adv_HMS {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort,-Inner,-CUL,
+ -Given,-Reduction,-IndvUFBudget.Limit,-Watch,-Metered,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}.
+local lemma independent_score_run :
+ equiv [GuardIndvUF(ProjUFAdapter(A),PaperRO(UniformRO),RealO).run ~ Individual(A,PaperRO(UniformRO),RealO).run :
+ ={arg,glob A,glob MS.MSO,glob UniformRO,glob Abort} ==> ={res,glob A,glob MS.MSO,glob UniformRO,glob Abort}].
+proof.
+proc; inline Handles.init ProjUFAdapter(A,PaperRO(UniformRO),Guard(RealO)).run Independent(A,PaperRO(UniformRO),Guard(RealO)).run.
+wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob Handles} /\ Stop.failed{1}=Inner.failed{2}).
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob Abort,glob UniformRO}); [sim | by auto => /> /#].
+by auto.
+qed.
+
+local lemma independent_meter_run :
+ equiv [GuardIndvUF(ProjUFAdapter(A),SourceR,SourceO).run ~ Individual(A,SourceR,SourceO).run :
+ ={arg,glob A,glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c} ==> ={res,glob A,glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c}].
+proof.
+proc; inline Handles.init ProjUFAdapter(A,SourceR,Guard(SourceO)).run Independent(A,SourceR,Guard(SourceO)).run.
+wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c,glob Handles} /\ Stop.failed{1}=Inner.failed{2}).
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob MS.MSO,glob UniformRO,glob Abort,glob MeterKeys,Count.c,glob Handles}); [sim | by auto => /> /#].
++ proc; sp; if => //; wp; call (: ={glob Abort,glob UniformRO,Count.c}); [sim | by auto => /> /#].
+by auto.
+qed.
+lemma independent_score &m :
+ Pr[PaperIndvUF(Native,UniformRO,GuardIndvUF(ProjUFAdapter(A))).main() @ &m : res] =
+ Pr[PaperIndvUF(Native,UniformRO,Individual(A)).main() @ &m : res].
+proof.
+byequiv (: ={glob A} ==> ={res}) => //; proc.
+seq 5 5 : (={r,b,glob MS.MSO,glob Abort,glob UniformRO}).
++ call (independent_score_run); by inline *; auto.
+by sim.
+qed.
+lemma independent_counts :
+ equiv [IndvUFBudget.PaperSession(Individual(A)).main ~
+        IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main :
+ ={glob A} ==> ={Count.c,MeterKeys.ng,MeterKeys.ns}].
+proof.
+symmetry; proc; call (independent_meter_run); by inline *; auto.
+qed.
+
+lemma individual_terminates :
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ forall (R <: MS.Oracle {-Individual(A)}) (O <: MS.GOracles {-Individual(A)}), islossless R.get =>
+ islossless O.gen => islossless O.corrupt => islossless O.sign => islossless Individual(A,R,O).run.
+proof.
+move=> ha R O hr hg hc hs; proc; inline Handles.init Independent(A,R,Guard(O)).run.
+wp; call (ha (InnerR(R)) (InnerO(Guard(O)))); try by proc; inline *; islossless.
+by auto.
+qed.
+
+
+lemma generated_projection_uf &m :
+ (forall d u v, member d u => member d v => encode d u=encode d v => u=v) =>
+ (forall (R <: MS.Oracle {-A}) (O <: MS.GOracles {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=qsign => 1<=qgen => is_finite (support grpgen) =>
+ hoare [IndvUFBudget.PaperSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[PaperProjUF(Native,UniformRO,A).main() @ &m : res] <=
+ (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*(`|Pr[Generated(RealDH(ProjectionDDH(A))).main() @ &m : res] -
+              Pr[Generated(RandomDH(ProjectionDDH(A))).main() @ &m : res]|+(qchal+2)%r/F.p%r) +
+ (qchal+2)%r/F.p%r.
+proof.
+move=> enc ha hc hs hg hf budget.
+have [hi hu] := projection_target_budgets A budget.
+have hbudget : hoare [IndvUFBudget.PaperSession(Individual(A)).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
++ bypr => &s _.
+  have -> : Pr[IndvUFBudget.PaperSession(Individual(A)).main() @ &s : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+   Pr[IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(A))).main() @ &s : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+   by byequiv independent_counts.
+  byphoare => //; hoare; conseq hi => /> /#.
+have hz : forall &s, Pr[LazyTrial(UniqueLimit(Uniqueness(A))).main() @ &s : res]=0%r.
++ move=> &s; rewrite (budget_before_unique_finalizer (Uniqueness(A)) &s).
+  byphoare => //; hoare; conseq hu => />; rewrite /IndvUFBudget.within; smt().
+have reduction := uniform_proj_uf A &m; rewrite (independent_score &m) in reduction.
+have indv := generated_uf (Individual(A)) enc (individual_terminates ha) hc hs hg &m hf hbudget.
+have unique := uniform_proj_unique (Uniqueness(A)) &m hc hz.
+smt().
+qed.
+end section ProjectionComposition.
+
+(* Measure the optional-interface adversary directly. Gen returns the
+   actual verification-key table entry after the measured query. *)
+module MeteredTableKeys = {
+ proc gen(i:int) = {
+   var v; v <@ SourceO.gen(i);
+   return if Abort.failed then None else MS.MSO.vk.[i];
+ }
+ proc corrupt = SourceO.corrupt
+ proc sign = SourceO.sign
+}.
+module OptionProjectionSession (A:HandleForgery.Player) = {
+ proc main() = {
+   var a;
+   UniformRO.init(); MS.MSO(Native,UniformRO).init(); Abort.failed <- false;
+   Count.c <- 0; MeterKeys.ng <- 0; MeterKeys.ns <- 0; MeterKeys.seen <- fset0;
+   a <@ A(SourceR,MeteredTableKeys).run(MS.MSO.pp); return a;
+ }
+}.
+
+lemma option_projection_counts (A <: HandleForgery.Player {-View,-MS.MSO,-UniformRO,-Count,-MeterKeys,-Abort}) :
+ equiv [OptionProjectionSession(A).main ~ IndvUFBudget.PaperSession(HandleForgery.ToCore(A)).main :
+ ={glob A} ==> ={res,Count.c,MeterKeys.ng,MeterKeys.ns}].
+proof.
+proc; inline HandleForgery.ToCore(A,SourceR,SourceO).run View.init; wp.
+call (: ={glob MS.MSO,glob Abort,glob UniformRO,Count.c,glob MeterKeys} /\ Abort.failed{1}=View.stopped{2} /\
+ history View.missing{2} MS.MSO.hon{2} MS.MSO.cor{2} MS.MSO.sk{2} MS.MSO.vk{2}).
++ proc; inline SourceO.gen; sp; if; first by auto => /> /#.
+  - inline MeterKeys(RealO).gen RealO.gen; sp; rcondt{1} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    inline MS.MSO(Native,UniformRO).gen; sp; if; first by auto => /> /#.
+    + wp; call (: true); first by sim.
+      auto => />; smt(get_setE in_fsetU in_fset1).
+    by auto => />; smt(some_oget).
+  by auto => /> /#.
++ proc*; inline *; auto => />; smt(in_fsetU in_fset1 in_fsetD).
++ proc*; inline PublicKeys(SourceO).sign SourceO.sign MeterKeys(RealO).sign RealO.sign MS.MSO(Native,UniformRO).sign.
+  case: (Abort.failed{1}).
+  - sp; rcondf{1} 1; first by auto => /> /#.
+    rcondf{2} 1; first by auto => /> /#.
+    by auto => /> /#.
+  case: (i{1} \in MS.MSO.hon{1} /\ msp_dom m{1}).
+  - do ! (sp; rcondt{1} 1; first by auto => /> /#).
+    do ! (sp; rcondt{2} 1; first by auto => /> /#).
+    wp; call (: ={glob UniformRO}); [sim | by auto => /> /#].
+  do 2! (sp; rcondt{1} 1; first by auto => /> /#).
+  do 2! (sp; rcondt{2} 1; first by auto => /> /#).
+  sp; rcondf{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto => /> /#.
+  by auto => /> /#.
++ proc*; call (: ={glob UniformRO,glob Abort,Count.c}); [sim | by auto => /> /#].
+by inline *; auto => />; smt(in_fset0 emptyE).
+qed.
+
+lemma option_projection_budget (A <: HandleForgery.Player {-View,-MS.MSO,-UniformRO,-Count,-MeterKeys,-Abort}) :
+ hoare [OptionProjectionSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ hoare [IndvUFBudget.PaperSession(HandleForgery.ToCore(A)).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> budget; bypr => &s _.
+have <- : Pr[OptionProjectionSession(A).main() @ &s : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+ Pr[IndvUFBudget.PaperSession(HandleForgery.ToCore(A)).main() @ &s : !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+ by byequiv (option_projection_counts A).
+byphoare => //; hoare; conseq budget => /> /#.
+qed.
+
+section OptionalProjection.
+declare module A <: HandleForgery.Player {-View,-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort,-Inner,-CUL,
+ -Given,-Reduction,-IndvUFBudget.Limit,-Watch,-Metered,-Lazy,-Second,-FirstRO.RO,-FirstRO.FRO,-FirstEager.FunRO}.
+
+lemma paper_projection_uf_to_ddh &m :
+ (forall d u v, member d u => member d v => encode d u=encode d v => u=v) =>
+ (forall (R <: MS.Oracle {-A}) (O <: OptionKeys {-A}), islossless R.get =>
+  islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).run) =>
+ 0<=qchal => 0<=qsign => 1<=qgen => is_finite (support grpgen) =>
+ hoare [OptionProjectionSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ Pr[OptionProjUF(A).main() @ &m : res] <=
+ (qchal+1+qsign*(qchal+qsign))%r/F.p%r +
+ qgen%r*(`|Pr[Generated(RealDH(ProjectionDDH(HandleForgery.ToCore(A)))).main() @ &m : res] -
+              Pr[Generated(RandomDH(ProjectionDDH(HandleForgery.ToCore(A)))).main() @ &m : res]|+(qchal+2)%r/F.p%r) +
+ (qchal+2)%r/F.p%r.
+proof.
+move=> enc ha hc hs hg hf budget; rewrite (option_ProjUF A &m).
+apply (generated_projection_uf (HandleForgery.ToCore(A)) &m enc _ hc hs hg hf).
++ move=> R O hr hgen hcor hsig; proc; inline View.init; wp.
+  call (ha R (PublicKeys(O))); try by proc; islossless.
+  by auto.
+exact (option_projection_budget A budget).
+qed.
+end section OptionalProjection.
+
+(* Both costs in the optional-interface split can also be inspected
+   before the targets return their outputs to the two finalizers. *)
+module OptionUniqueQueries (B:TwoSignatures.Player) (R:MS.Oracle) (O:OptionKeys) = {
+ proc run(p:pp) : int * msg * sig = { var a; a <@ B(R,O).run(p); return witness; }
+}.
+lemma erased_session_counts (B <: MS.Adv_HMS {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Abort}) :
+ equiv [OptionProjectionSession(HandleForgery.FromCore(B)).main ~ IndvUFBudget.PaperSession(B).main :
+ ={glob B} ==> ={Count.c,MeterKeys.ng,MeterKeys.ns}].
+proof.
+proc; inline HandleForgery.FromCore(B,SourceR,MeteredTableKeys).run; wp.
+call (: ={glob MS.MSO,glob Abort,glob UniformRO,Count.c,glob MeterKeys}).
++ proc*; inline ErasedKeys(MeteredTableKeys).gen MeteredTableKeys.gen SourceO.gen; sp; if; first by auto => /> /#.
+  - inline MeterKeys(RealO).gen RealO.gen; sp; rcondt{1} 1; first by auto => /> /#.
+    rcondt{2} 1; first by auto => /> /#.
+    inline MS.MSO(Native,UniformRO).gen; sp; if; first by auto => /> /#.
+    + wp; call (: true); [sim | by auto => /> /#].
+    by auto => /> /#.
+  by auto => />; smt(oget_none).
++ by sim.
++ by sim.
++ by sim.
+by inline *; auto.
+qed.
+lemma erased_unique_counts (B <: MS.Adv_ProjUnique {-MS.MSO,-UniformRO,-Count,-MeterKeys,-Abort}) :
+ equiv [OptionProjectionSession(OptionUniqueQueries(TwoSignatures.FromCore(B))).main ~
+        OptionProjectionSession(HandleForgery.FromCore(UniqueQueries(B))).main :
+ ={glob B} ==> ={Count.c,MeterKeys.ng,MeterKeys.ns}].
+proof.
+proc; inline OptionUniqueQueries(TwoSignatures.FromCore(B),SourceR,MeteredTableKeys).run
+ TwoSignatures.FromCore(B,SourceR,MeteredTableKeys).run
+ HandleForgery.FromCore(UniqueQueries(B),SourceR,MeteredTableKeys).run
+ UniqueQueries(B,SourceR,ErasedKeys(MeteredTableKeys)).run.
+wp; call (: ={glob MS.MSO,glob Abort,glob UniformRO,Count.c,glob MeterKeys}); try by sim.
+by inline *; auto.
+qed.
+
+lemma paper_projection_target_budgets
+ (A <: HandleForgery.Player {-View,-MS.MSO,-UniformRO,-Count,-MeterKeys,-Handles,-Stop,-Abort,-CUL}) :
+ hoare [OptionProjectionSession(A).main : true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+ hoare [OptionProjectionSession(HandleForgery.FromCore(GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A))))).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] /\
+ hoare [OptionProjectionSession(OptionUniqueQueries(TwoSignatures.FromCore(Uniqueness(HandleForgery.ToCore(A))))).main :
+ true ==> IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns].
+proof.
+move=> hb.
+have [h1 h2] := projection_target_budgets (HandleForgery.ToCore(A)) (option_projection_budget A hb).
+split; bypr => &m _.
++ have -> : Pr[OptionProjectionSession(HandleForgery.FromCore(GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A))))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+   Pr[IndvUFBudget.PaperSession(GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A)))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+   by byequiv (erased_session_counts (GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A))))).
+  byphoare => //; hoare; conseq h1 => /> /#.
+have -> : Pr[OptionProjectionSession(OptionUniqueQueries(TwoSignatures.FromCore(Uniqueness(HandleForgery.ToCore(A))))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+   Pr[OptionProjectionSession(HandleForgery.FromCore(UniqueQueries(Uniqueness(HandleForgery.ToCore(A))))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+ by byequiv (erased_unique_counts (Uniqueness(HandleForgery.ToCore(A)))).
+have -> : Pr[OptionProjectionSession(HandleForgery.FromCore(UniqueQueries(Uniqueness(HandleForgery.ToCore(A))))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =
+   Pr[IndvUFBudget.PaperSession(UniqueQueries(Uniqueness(HandleForgery.ToCore(A)))).main() @ &m :
+    !IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns]
+ by byequiv (erased_session_counts (UniqueQueries(Uniqueness(HandleForgery.ToCore(A))))).
+byphoare => //; hoare; conseq h2 => /> /#.
+qed.
