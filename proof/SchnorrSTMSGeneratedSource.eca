@@ -1,0 +1,100 @@
+(* From the original bounded paper adversary to the concrete native
+   aggregate-forgery reduction, with group generation inside setup. *)
+require import AllCore List FSet FMap Distr.
+require SchnorrSTMSGeneratedReduction.
+clone include SchnorrSTMSGeneratedReduction.
+
+section NativeVerification.
+declare module O <: T.MS.Oracle.
+declare axiom oracle_ll : islossless O.get.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+
+local lemma relation_setup_ll : islossless T.RS(Native,Hash,O).setup.
+proof.
+have hash_ll : islossless Hash(O).gen by proc; auto => />; apply keys_ll.
+proc; call hash_ll; rnd; call (native_setup_ll O).
+auto => />; smt(T.VC.dsetup_ll).
+qed.
+local lemma eligible_ll : islossless T.RS(Native,Hash,O).eligible.
+proof.
+proc; sp; if; last by auto.
+sp; if; last by auto.
+sp; if; last by auto.
+by wp; inline Hash(O).eval; wp; call oracle_ll; auto.
+qed.
+local lemma relation_eval_ll : islossless T.RS(Native,Hash,O).eval.
+proof.
+proc; sp; if => //; seq 2 : true => //.
++ by call (native_asig_ll O); call (native_akey_ll O).
+if => //; seq 3 : true => //.
++ wp; while true (T.t-i).
+  - by move=> z; wp; call eligible_ll; auto => /#.
+  by wp; call (native_aver_ll O oracle_ll); auto => /#.
+if => //; seq 2 : true => //; first by wp; call (native_asig_ll O).
+by if => //; call (native_aver_ll O oracle_ll).
+qed.
+lemma native_ps_verify_ll : islossless T.MachinePS(T.RS(Native,Hash,O),O).verify.
+proof.
+have hh : islossless T.POracle(T.RS(Native,Hash,O),O).get.
++ proc; sp; match; wp; [call oracle_ll | call relation_setup_ll | call relation_eval_ll]; auto.
+have hl := T.PM.direct_ll (T.POracle(T.RS(Native,Hash,O),O)) pstart_ll pstep_ll hh.
+proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+by sp; if; [match; auto | auto].
+qed.
+end section NativeVerification.
+
+section PaperSource.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Native,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Native,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Native,glob Hash}].
+local lemma public_table_ll : islossless T.FO.get.
+proof. by proc; auto. qed.
+local lemma traced_table_ll : islossless T.PS.Traced(T.FO).get.
+proof. by proc; wp; call public_table_ll; auto. qed.
+
+lemma compiled_native_source &m :
+ Pr[T.PaperUF(T.STMSc(Native,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res] <=
+ Pr[T.STMS.UF(T.STMSc(Native,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res].
+proof.
+have term : islossless T.STMSc(Native,Hash,T.MachinePS,T.FO).aver.
++ proc; sp; if; last by auto.
+  wp; call (native_ps_verify_ll T.FO public_table_ll keys_ll pstart_ll pstep_ll); auto.
+have h := T.paper_unforgeability Native Hash T.MachinePS T.RawAdversary &m term.
+have -> : Pr[T.STMS.UF(T.STMSc(Native,Hash,T.MachinePS),T.FO,T.Adversary).main() @ &m : res]=
+ Pr[T.STMS.UF(T.STMSc(Native,Hash,T.MachinePS),T.FO,T.PaperUFAdapter(T.RawAdversary)).main() @ &m : res]
+ by byequiv (T.compiled_uf_game (T.STMSc(Native,Hash,T.MachinePS)) idfun idfun _ _ _ _); done.
+exact h.
+qed.
+
+lemma sampled_compiled_modular &m :
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),T.MachinePS,T.Extractor,T.FO,T.BPS(Native,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Native,Hash,T.MachinePS,T.FO,T.BAvk(Native,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + Pr[N.PaperAggUF(N.Native,N.UniformRO,PaperAggregate).main() @ &m : res]
+  + Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res].
+proof.
+move=> hd hw hc; have hs := compiled_native_source &m.
+have hx : islossless T.Extractor(T.PS.Traced(T.FO)).extract.
++ have hl := T.XM.direct_ll (T.PS.Traced(T.FO)) xstart_ll xstep_ll traced_table_ll.
+  proc; sp; seq 1 : true 1%r 1%r 0%r 0%r => //; first by call hl.
+  by sp; if; [match; auto | auto].
+have hm := T.stms_modular_security_iii Native Hash T.MachinePS T.Extractor T.Adversary
+ modular_ver_det modular_akey_det modular_asig_det modular_aver_det modular_hash_det
+ setup_plus_sim modular_setup_trace modular_gen_trace modular_hash_trace modular_sig_trace hx
+ (native_ps_verify_ll (T.PS.Traced(T.FO)) traced_table_ll keys_ll pstart_ll pstep_ll) &m hc.
+have hb := schnorr_stms_batch (T.BBatch(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)) &m.
+have hv := T.stms_modular_security_iv T.FO Native Hash T.MachinePS (T.BAvk(Native,Hash,T.MachinePS,T.Adversary)) &m hd hw hc.
+have ha := paper_agguf Aggregate &m.
+smt().
+qed.
+end section PaperSource.
