@@ -15,6 +15,7 @@ require import AllCore List FSet FMap Distr DBool DInterval RealExp.
 require import StdOrder StdBigop.
 import RealOrder Bigreal.
 require LotteryCommitSelector LotteryCount.
+require import LotteryRegisters.
 
 clone include LotteryCommitSelector.
 

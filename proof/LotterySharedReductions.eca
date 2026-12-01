@@ -1,7 +1,7 @@
 (* Concrete lottery reductions run the public commitment on the auxiliary
    oracle supplied by their challenger, including during replay. *)
 require import AllCore List FSet FMap Distr.
-require LotteryConditioned.
+require LotteryConditioned LotteryRegisters.
 clone include LotteryConditioned.
 
 module SharedCore (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI)
@@ -102,39 +102,39 @@ module SharedFix (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI) = {
     var a;
 
     a <@ As(O, AL).getState();
-    return (a, {| C.bv_pms  = SharedCore.pms; C.bv_pvc = SharedCore.pvc; C.bv_hk = SharedCore.hk;
-                  C.bv_ws   = SharedCore.ws;  C.bv_nn  = SharedCore.nn;  C.bv_ww = SharedCore.ww;
-                  C.bv_sk   = C.UOL.sk;    C.bv_vk  = C.UOL.vk;    C.bv_hon = C.UOL.hon;
-                  C.bv_cor  = C.UOL.cor;   C.bv_rvld = C.UOL.rvld;
-                  C.bv_lt   = SharedCore.lt;  C.bv_dc  = SharedCore.dc;  C.bv_kd = SharedCore.kd;
-                  C.bv_st   = SharedCore.st;  C.bv_ph  = SharedCore.ph;  C.bv_fo = SharedCore.fo;
-                  C.bv_ok1  = SharedCore.ok1; C.bv_wn  = SharedCore.wn;  C.bv_lw = SharedCore.lw;
-                  C.bv_yw   = SharedCore.yw |});
+    return (a, {| LotteryRegisters.bv_pms  = SharedCore.pms; LotteryRegisters.bv_pvc = SharedCore.pvc; LotteryRegisters.bv_hk = SharedCore.hk;
+                  LotteryRegisters.bv_ws   = SharedCore.ws;  LotteryRegisters.bv_nn  = SharedCore.nn;  LotteryRegisters.bv_ww = SharedCore.ww;
+                  LotteryRegisters.bv_sk   = C.UOL.sk;    LotteryRegisters.bv_vk  = C.UOL.vk;    LotteryRegisters.bv_hon = C.UOL.hon;
+                  LotteryRegisters.bv_cor  = C.UOL.cor;   LotteryRegisters.bv_rvld = C.UOL.rvld;
+                  LotteryRegisters.bv_lt   = SharedCore.lt;  LotteryRegisters.bv_dc  = SharedCore.dc;  LotteryRegisters.bv_kd = SharedCore.kd;
+                  LotteryRegisters.bv_st   = SharedCore.st;  LotteryRegisters.bv_ph  = SharedCore.ph;  LotteryRegisters.bv_fo = SharedCore.fo;
+                  LotteryRegisters.bv_ok1  = SharedCore.ok1; LotteryRegisters.bv_wn  = SharedCore.wn;  LotteryRegisters.bv_lw = SharedCore.lw;
+                  LotteryRegisters.bv_yw   = SharedCore.yw |});
   }
 
   proc setState(s : C.fstate) : unit = {
     As(O, AL).setState(s.`1);
-    SharedCore.pms <- s.`2.`C.bv_pms;
-    SharedCore.pvc <- s.`2.`C.bv_pvc;
-    SharedCore.hk  <- s.`2.`C.bv_hk;
-    SharedCore.ws  <- s.`2.`C.bv_ws;
-    SharedCore.nn  <- s.`2.`C.bv_nn;
-    SharedCore.ww  <- s.`2.`C.bv_ww;
-    C.UOL.sk    <- s.`2.`C.bv_sk;
-    C.UOL.vk    <- s.`2.`C.bv_vk;
-    C.UOL.hon   <- s.`2.`C.bv_hon;
-    C.UOL.cor   <- s.`2.`C.bv_cor;
-    C.UOL.rvld  <- s.`2.`C.bv_rvld;
-    SharedCore.lt  <- s.`2.`C.bv_lt;
-    SharedCore.dc  <- s.`2.`C.bv_dc;
-    SharedCore.kd  <- s.`2.`C.bv_kd;
-    SharedCore.st  <- s.`2.`C.bv_st;
-    SharedCore.ph  <- s.`2.`C.bv_ph;
-    SharedCore.fo  <- s.`2.`C.bv_fo;
-    SharedCore.ok1 <- s.`2.`C.bv_ok1;
-    SharedCore.wn  <- s.`2.`C.bv_wn;
-    SharedCore.lw  <- s.`2.`C.bv_lw;
-    SharedCore.yw  <- s.`2.`C.bv_yw;
+    SharedCore.pms <- s.`2.`LotteryRegisters.bv_pms;
+    SharedCore.pvc <- s.`2.`LotteryRegisters.bv_pvc;
+    SharedCore.hk  <- s.`2.`LotteryRegisters.bv_hk;
+    SharedCore.ws  <- s.`2.`LotteryRegisters.bv_ws;
+    SharedCore.nn  <- s.`2.`LotteryRegisters.bv_nn;
+    SharedCore.ww  <- s.`2.`LotteryRegisters.bv_ww;
+    C.UOL.sk    <- s.`2.`LotteryRegisters.bv_sk;
+    C.UOL.vk    <- s.`2.`LotteryRegisters.bv_vk;
+    C.UOL.hon   <- s.`2.`LotteryRegisters.bv_hon;
+    C.UOL.cor   <- s.`2.`LotteryRegisters.bv_cor;
+    C.UOL.rvld  <- s.`2.`LotteryRegisters.bv_rvld;
+    SharedCore.lt  <- s.`2.`LotteryRegisters.bv_lt;
+    SharedCore.dc  <- s.`2.`LotteryRegisters.bv_dc;
+    SharedCore.kd  <- s.`2.`LotteryRegisters.bv_kd;
+    SharedCore.st  <- s.`2.`LotteryRegisters.bv_st;
+    SharedCore.ph  <- s.`2.`LotteryRegisters.bv_ph;
+    SharedCore.fo  <- s.`2.`LotteryRegisters.bv_fo;
+    SharedCore.ok1 <- s.`2.`LotteryRegisters.bv_ok1;
+    SharedCore.wn  <- s.`2.`LotteryRegisters.bv_wn;
+    SharedCore.lw  <- s.`2.`LotteryRegisters.bv_lw;
+    SharedCore.yw  <- s.`2.`LotteryRegisters.bv_yw;
   }
 }.
 

@@ -255,4 +255,112 @@ sim
    (by conseq component_read => /> /#) || (by conseq target_aux_read => /> /#) || (by proc; auto)).
 qed.
 end section Targets.
+section Replay.
+declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix}.
+declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S,-H}.
+declare module Com <: A.CommitEval {-A.L.FO,-B.L.FO,-A.L.MS.MSO,-B.L.MS.MSO,-A.C.HE,-B.C.HE,-A.C.UOP,-B.C.UOP,-A.C.HPP,-B.C.HPP,-A.C.UOL,-B.C.UOL,-A.SharedCore,-B.SharedCore,-A.C.Fix,-B.C.Fix,-A.C.FRun,-B.C.FRun,-A.C.CFix,-B.C.CFix,-S,-H,-As}.
+local module AO = A.C.OmO.
+local module RA = A.C.OmW(AO).
+local module AlA = A.C.ALI(S,H,AO).
+local module KA = As(AO,AlA).
+local module BO = B.C.OmO.
+local module RB = B.C.OmW(BO).
+local module AlB = B.C.ALI(S,H,BO).
+local module KB = As(BO,AlB).
+local lemma replay_aux_read : equiv [AO.get ~ BO.get :
+ ={arg} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res}].
+proof. proc; auto => /> &2; by rewrite omega_eq. qed.
+local lemma replay_component_read : equiv [RA.get ~ RB.get :
+ ={arg} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res}].
+proof. proc; inline *; proc rewrite {2} omega_eq; by sim. qed.
+local lemma replay_init : equiv [KA.init ~ KB.init :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq replay_aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by conseq replay_component_read => />).
+qed.
+local lemma replay_next : equiv [KA.next ~ KB.next :
+ ={arg,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}].
+proof.
+proc (={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2}) => //;
+ (conseq replay_aux_read => />) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by conseq replay_component_read => />).
+qed.
+lemma binding_at_point : equiv [A.Binding(A.SharedReplay(A.C.ALI(S,H),A.SharedFix(As,Com),Com)).at ~ B.Binding(B.SharedReplay(B.C.ALI(S,H),B.SharedFix(As,Com),Com)).at :
+ ={arg,glob S,glob H,glob As,glob Com} ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob H,glob As,glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2}).
++ call install_at; by auto => />.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim
+ (AO.get ~ BO.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (RA.get ~ RB.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).setup ~ S(RB).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.getState ~ KB.getState : ={glob As})
+ (KA.setState ~ KB.setState : ={glob As})
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Com(AO).eval ~ Com(BO).eval : ={glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).gen ~ S(RB).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).sig ~ S(RB).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).ver ~ S(RB).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(RA).gen ~ H(RB).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (by conseq replay_init => /> /#) || (by conseq replay_next => /> /#) ||
+ (by conseq replay_aux_read => /> /#) || (by conseq replay_component_read => /> /#) ||
+ (by proc true) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
+   (by conseq replay_component_read => /> /#) || (by conseq replay_aux_read => /> /#) || (by proc; auto)).
+qed.
+lemma fixing_at_point : equiv [A.FixTrial(A.C.ALI(S,H),As,Com).at ~ B.FixTrial(B.C.ALI(S,H),As,Com).at :
+ ={arg,glob S,glob H,glob As,glob Com} ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob H,glob As,glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ ={e}).
++ call install_at; by auto => />.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim
+ (AO.get ~ BO.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (RA.get ~ RB.get : A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).setup ~ S(RB).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.getState ~ KB.getState : ={glob As})
+ (KA.setState ~ KB.setState : ={glob As})
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (Com(AO).eval ~ Com(BO).eval : ={glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).gen ~ S(RB).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).sig ~ S(RB).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(RA).ver ~ S(RB).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(RA).gen ~ H(RB).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (by conseq replay_init => /> /#) || (by conseq replay_next => /> /#) ||
+ (by conseq replay_aux_read => /> /#) || (by conseq replay_component_read => /> /#) ||
+ (by proc true) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //;
+   (by conseq replay_component_read => /> /#) || (by conseq replay_aux_read => /> /#) || (by proc; auto)).
+qed.
+end section Replay.
 end FiberAt.
