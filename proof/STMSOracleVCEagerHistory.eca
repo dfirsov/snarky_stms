@@ -1,0 +1,96 @@
+(* Reachable states of the eager experiment retain valid honest keys and
+   the complete relative order needed to score the eligible rows. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCCoverageAverage.
+clone include STMSOracleVCCoverageAverage.
+
+op rank_history hon cor gid gc kk ri =
+ (exists order, numbering order hon cor gc gid) /\
+ reserved_slot hon cor gid gc kk ri /\ 0 \notin hon /\
+ (forall i, i \in hon => oget gid.[i]=kk => i=ri).
+
+lemma history_empty kk : 1<=kk => rank_history fset0 fset0 empty 0 kk 0.
+proof.
+move=> hk; rewrite /rank_history /reserved_slot; split; first by exists []; exact numbering_initial.
+smt(in_fset0).
+qed.
+
+lemma history_new hon cor ranks gc kk ri i :
+ rank_history hon cor ranks gc kk ri => 1<=i => i \notin hon => i \notin cor =>
+ rank_history (hon `|` fset1 i) cor ranks.[i<-gc+1] (gc+1) kk (if gc+1=kk then i else ri).
+proof.
+move=> [[order hnum] [slot [nz old]]] hi hh hc; split.
++ exists (order++[i]); exact (numbering_append order hon cor gc ranks i hnum hh hc).
+split; first exact (slot_new hon cor ranks gc kk ri i slot hi hh hc).
+split; first by rewrite in_fsetU in_fset1 /#.
+move=> j; rewrite in_fsetU in_fset1 get_setE; case: (j=i) => //= hji hj.
+have memj : j \in order by move: hnum; rewrite /numbering; smt().
+have idx := index_mem j order; move: hnum; rewrite /numbering; smt().
+qed.
+
+lemma history_remove hon cor ranks gc kk ri i : rank_history hon cor ranks gc kk ri =>
+ rank_history (hon `\` fset1 i) (cor `|` fset1 i) ranks gc kk ri.
+proof.
+move=> [[order hist] [slot [nz hk]]]; split; first by exists order; apply numbering_corrupt.
+split; first by apply slot_corrupt.
+smt(in_fsetD).
+qed.
+
+lemma eligible_rank_order hon cor ranks gc kk ri vkm sg v :
+ rank_history hon cor ranks gc kk ri =>
+ exists order, forall i, i \in elems (eligible_ids hon vkm sg v) =>
+  ranks.[i]=Some (index i order+1) /\ (i=ri <=> oget ranks.[i]=kk).
+proof.
+move=> [[order num] [slot [nz hk]]]; exists order => i; rewrite -memE /eligible_ids /tset in_filter => hit.
+move: num slot; rewrite /numbering /reserved_slot; smt().
+qed.
+
+lemma extend_honest_keys h p skm vkm hon i s v : honest_keys h p skm vkm hon => kp_valid h p s v =>
+ honest_keys h p skm.[i<-s] vkm.[i<-v] (hon `|` fset1 i).
+proof. rewrite /honest_keys => prev good j; rewrite in_fsetU in_fset1 !get_setE; case: (j=i); smt(). qed.
+
+section HonestHistory.
+declare module V <: OracleVC {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module E = ReservationOracles(S,Reservation.EagerGeneration(MSc)).
+declare axiom gen_valid h p : hoare [MSc(FO).gen :
+ arg=p /\ FO.h=h /\ pp_ok h p ==> kp_valid h p res.`1 res.`2].
+
+lemma eager_history h (par:rpp*ps_pp) :
+ hoare [ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.EagerGeneration(MSc)).run :
+ arg=par /\ FO.h=h /\ pp_ok h par.`1.`1 /\
+ kp_valid h par.`1.`1 Reservation.ReservedDraw.kr.`1 Reservation.ReservedDraw.kr.`2 /\
+ 1<=GR.kk /\ GR.gc=0 /\ GR.ri=0 /\ GR.gid=empty ==>
+ honest_keys h par.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon /\
+ rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri].
+proof.
+proc; seq 12 : (STMS.STMSO.pp=par /\ FO.h=h /\ pp_ok h par.`1.`1 /\
+ kp_valid h par.`1.`1 Reservation.ReservedDraw.kr.`1 Reservation.ReservedDraw.kr.`2 /\
+ honest_keys h par.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon /\
+ rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri).
++ inline STMS.STMSO(S,FO).setw; wp; call (_ : true ==> true); first by hoare.
+  auto => />; rewrite /honest_keys; smt(in_fset0 history_empty).
+if; last by auto.
+wp; call (: STMS.STMSO.pp=par /\ FO.h=h /\ pp_ok h par.`1.`1 /\
+ kp_valid h par.`1.`1 Reservation.ReservedDraw.kr.`1 Reservation.ReservedDraw.kr.`2 /\
+ honest_keys h par.`1.`1 STMS.STMSO.sk STMS.STMSO.vk STMS.STMSO.hon /\
+ rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri).
++ proc; sp; if; last by auto.
+  if; last by auto.
+  case (GR.gc+1=GR.kk).
+  - rcondt 3; first by auto.
+    auto; smt(history_new extend_honest_keys).
+  rcondf 3; first by auto.
+  wp; call (gen_valid h par.`1.`1).
+  auto; smt(history_new extend_honest_keys).
++ proc; auto; smt(history_remove in_fsetD).
++ conseq (_ : true ==> true); auto.
++ by proc; auto.
+by auto.
+qed.
+end section HonestHistory.
