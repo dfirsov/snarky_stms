@@ -1,0 +1,174 @@
+(* Average public executions over the law of the auxiliary oracle. The
+   budget events use the logs from the very same sampled source. *)
+require import AllCore Distr FSet.
+require LotteryOraclePointwise LotteryExpectation RandomFacts RealSeries.
+clone include LotteryOraclePointwise.
+
+module Mixture (K:A.Reflection.RunnableRefl) = {
+ proc main(law:A.environment distr) : bool = {
+   var g,b; g <$ law; b <@ K.main(g); return b;
+ }
+}.
+lemma sample_environment (K <: A.Reflection.RunnableRefl) law &m :
+ Pr[Mixture(K).main(law) @ &m : res] =
+ E law (fun g => Pr[K.main(g) @ &m : res]).
+proof.
+have [D hD] := A.Reflection.reflection_simple_res K.
+pose k := D (glob K){m}.
+have -> : Pr[Mixture(K).main(law) @ &m : res]=
+ Pr[A.FromKernel(K).main(law,k) @ &m : res].
++ byequiv (: ={glob K} /\
+    (glob K){1}=(glob K){m} /\ arg{1}=law /\ arg{2}=(law,k) ==> ={res}) => //.
+  proc; seq 1 1 : (={g,glob K} /\ (glob K){1}=(glob K){m} /\ kernel{2}=k); first by rnd; auto.
+  exlim g{1} => g0; symmetry; call (A.Reflection.asdistr K D hD &m g0); by auto => /> /#.
+have -> : Pr[A.FromKernel(K).main(law,k) @ &m : res]=Pr[A.Sample.SampleDep.sample(law,k) @ &m : res]
+ by byequiv => //; proc; inline A.Reflection.PP(K).sampleFrom; auto => />.
+have -> : Pr[A.Sample.SampleDep.sample(law,k) @ &m : res]=Pr[A.Sample.SampleDLet.sample(law,k) @ &m : res]
+ by byequiv A.Sample.SampleDepDLet.
+have -> : Pr[A.Sample.SampleDLet.sample(law,k) @ &m : res]=mu (dlet law k) (fun b=>b)
+ by byphoare (_: arg=(law,k) ==> _) => //; proc; rnd; skip.
+rewrite RandomFacts.dlet_mu_main /E; apply RealSeries.eq_sum => g /=.
+by rewrite /k (hD &m (fun b=>b) g) /=; smt().
+qed.
+
+lemma same_kernel (K <: A.Reflection.RunnableRefl) : equiv [K.main ~ K.main :
+ ={arg,glob K} ==> ={res}].
+proof. by proc true. qed.
+
+module type FixingPort = {
+ proc at(g:A.environment,e:A.C.fenv -> A.C.fpre -> A.C.fopen option) : bool
+}.
+lemma same_fixing (K <: FixingPort) : equiv [K.at ~ K.at : ={arg,glob K} ==> ={res}].
+proof. by proc true. qed.
+section Mixtures.
+declare module D <: A.Tests {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO}.
+declare module S <: Scheme {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D}.
+declare module G <: KeyGen {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D,-S,-G}.
+declare module Com <: A.CommitEval.
+declare module Setup <: A.CommitSetup.
+local module SourceKernel = { proc main = A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at }.
+lemma source_mixture law &m : Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main(law) @ &m : res] =
+ E law (fun w => Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(w) @ &m : res]).
+proof.
+rewrite -(sample_environment SourceKernel law &m).
+byequiv (: ={arg,glob SourceKernel} ==> ={res}) => //; proc.
+call (same_kernel SourceKernel); by rnd; auto.
+qed.
+local module BindingKernel = { proc main = A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at }.
+lemma binding_mixture law &m : Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).main(law) @ &m : res] =
+ E law (fun w => Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at(w) @ &m : res]).
+proof.
+rewrite -(sample_environment BindingKernel law &m).
+byequiv (: ={arg,glob BindingKernel} ==> ={res}) => //; proc.
+call (same_kernel BindingKernel); by rnd; auto.
+qed.
+local module CanonicalKernel = { proc main = A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at }.
+lemma canonical_mixture law &m : Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(law) @ &m : res] =
+ E law (fun w => Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(w) @ &m : res]).
+proof.
+rewrite -(sample_environment CanonicalKernel law &m).
+byequiv (: ={arg,glob CanonicalKernel} ==> ={res}) => //; proc.
+call (same_kernel CanonicalKernel); by rnd; auto.
+qed.
+local module PredictionKernel = { proc main = A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at }.
+lemma prediction_mixture law &m : Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(law) @ &m : res] =
+ E law (fun w => Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(w) @ &m : res]).
+proof.
+rewrite -(sample_environment PredictionKernel law &m).
+byequiv (: ={arg,glob PredictionKernel} ==> ={res}) => //; proc.
+call (same_kernel PredictionKernel); by rnd; auto.
+qed.
+declare op selector : A.C.fenv -> A.C.fpre -> A.C.fopen option.
+local module FixKernel = {
+ proc main(g:A.environment) : bool = {
+   var b; b <@ A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(g,selector); return b;
+ }
+}.
+lemma fixing_mixture law &m :
+ Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).main(law,selector) @ &m : res] =
+ E law (fun g => Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(g,selector) @ &m : res]).
+proof.
+have step : forall g, Pr[FixKernel.main(g) @ &m : res] = Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(g,selector) @ &m : res].
++ move=> g; byequiv (: ={glob FixKernel} /\ (arg{1},selector)=arg{2} ==> ={res}) => //.
+  proc*; inline{1} FixKernel.main; wp; call (same_fixing (A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com))); by auto.
+have -> : E law (fun g => Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(g,selector) @ &m : res]) =
+ E law (fun g => Pr[FixKernel.main(g) @ &m : res]) by apply eq_exp => g _ /=; rewrite (step g).
+rewrite -(sample_environment FixKernel law &m).
+byequiv (: ={glob FixKernel,law} /\ e{1}=selector ==> ={res}) => //; proc; inline{2} FixKernel.main; wp.
+call (same_fixing (A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com))); by auto.
+qed.
+end section Mixtures.
+lemma kernel_state (K <: A.Reflection.RunnableRefl) : equiv [K.main ~ K.main :
+ ={arg,glob K} ==> ={res,glob K}].
+proof. by proc true. qed.
+section Budgets.
+declare module D <: A.Tests {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO}.
+declare module S <: Scheme {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D}.
+declare module G <: KeyGen {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.UGO,-A.C.Drive,-A.C.HLog,-A.L.FO,-D,-S,-G}.
+local module SourceKernel (H:A.L.LH.Scheme) = { proc main = A.NativeSource(D,MS(S),H,A.C.Drive(MS(S),As)).at }.
+local module Queries = {
+ proc main(g:A.environment) : bool = {
+   A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at(g);
+   return !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot);
+ }
+}.
+lemma support_queries law g :
+ hoare [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).main : arg=law ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot] =>
+ g \in law =>
+ hoare [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at : arg=g ==> card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot].
+proof.
+move=> hb hg; bypr => &m ->.
+have same : equiv [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at ~ A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at :
+ ={arg,glob SourceKernel(A.C.HLog(Hash(G)))} ==> ={res,glob SourceKernel(A.C.HLog(Hash(G)))}].
++ exact (kernel_state (SourceKernel(A.C.HLog(Hash(G))))).
+have observed : forall x, Pr[Queries.main(x) @ &m : res] =
+ Pr[A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at(x) @ &m : !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)].
++ move=> x; byequiv (: ={arg,glob SourceKernel(A.C.HLog(Hash(G)))} ==> res{1}=!(card (A.C.Drive.qs{2} `|` A.C.HLog.q{2}) <= A.L.qlot)) => //.
+  proc*; inline{1} Queries.main; wp; call same; by auto.
+have zero : Pr[Mixture(Queries).main(law) @ &m : res]=0%r.
++ have -> : Pr[Mixture(Queries).main(law) @ &m : res]=
+   Pr[A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).main(law) @ &m : !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)].
+  - byequiv (: ={arg,glob SourceKernel(A.C.HLog(Hash(G)))} ==> res{1}=!(card (A.C.Drive.qs{2} `|` A.C.HLog.q{2}) <= A.L.qlot)) => //.
+    proc; inline{1} Queries.main; wp.
+    call same.
+    by auto.
+  by byphoare (: arg=law ==> !(card (A.C.Drive.qs `|` A.C.HLog.q) <= A.L.qlot)) => //; hoare; conseq hb => /> /#.
+rewrite (sample_environment Queries law &m) in zero.
+rewrite -(observed g); apply (LotteryExpectation.score_zero law _ g _ zero hg).
+by move=> x; smt(mu_bounded).
+qed.
+
+local module Positions = {
+ proc main(g:A.environment) : bool = {
+   A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(g);
+   return !(A.L.UGO.nn <= A.C.nN);
+ }
+}.
+lemma support_positions law g :
+ hoare [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main : arg=law ==> A.L.UGO.nn <= A.C.nN] =>
+ g \in law =>
+ hoare [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at : arg=g ==> A.L.UGO.nn <= A.C.nN].
+proof.
+move=> hb hg; bypr => &m ->.
+have same : equiv [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at ~ A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at :
+ ={arg,glob SourceKernel(Hash(G))} ==> ={res,glob SourceKernel(Hash(G))}].
++ exact (kernel_state (SourceKernel(Hash(G)))).
+have observed : forall x, Pr[Positions.main(x) @ &m : res] =
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(x) @ &m : !(A.L.UGO.nn <= A.C.nN)].
++ move=> x; byequiv (: ={arg,glob SourceKernel(Hash(G))} ==> res{1}=!(A.L.UGO.nn{2} <= A.C.nN)) => //.
+  proc*; inline{1} Positions.main; wp; call same; by auto.
+have zero : Pr[Mixture(Positions).main(law) @ &m : res]=0%r.
++ have -> : Pr[Mixture(Positions).main(law) @ &m : res]=
+   Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main(law) @ &m : !(A.L.UGO.nn <= A.C.nN)].
+  - byequiv (: ={arg,glob SourceKernel(Hash(G))} ==> res{1}=!(A.L.UGO.nn{2} <= A.C.nN)) => //.
+    proc; inline{1} Positions.main; wp.
+    call same.
+    by auto.
+  by byphoare (: arg=law ==> !(A.L.UGO.nn <= A.C.nN)) => //; hoare; conseq hb => /> /#.
+rewrite (sample_environment Positions law &m) in zero.
+rewrite -(observed g); apply (LotteryExpectation.score_zero law _ g _ zero hg).
+by move=> x; smt(mu_bounded).
+qed.
+end section Budgets.

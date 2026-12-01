@@ -1,0 +1,89 @@
+(* Both sides use one public adversary and reductions independent of the
+   sampled auxiliary table. Budgets refer to complete real source runs. *)
+require import AllCore Distr List FMap FSet.
+require LotteryOracleMixture LotteryCount LotteryExpectation RealExp.
+clone include LotteryOracleMixture.
+section Bounds.
+declare module D <: A.Tests {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore}.
+declare module S <: Scheme {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D}.
+declare module G <: KeyGen {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S}.
+declare module As <: A.C.Adv_UGS {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G}.
+declare module Com <: A.CommitEval {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G,-As}.
+declare module Setup <: A.CommitSetup {-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G,-As,-Com}.
+declare op environment_law : A.environment distr.
+declare axiom law_ll : is_lossless environment_law.
+declare axiom member g p x : phoare [D(Table).contains :
+ Table.g=g /\ arg=(p,x) ==> res=member_at g p x]=1%r.
+declare axiom projection g p t : phoare [D(Table).project :
+ Table.g=g /\ arg=(p,t) ==> res=project_at g p t]=1%r.
+declare axiom com_eval g p ks ws : phoare [Com(Table).eval :
+ Table.g=g /\ arg=(p,ks,ws) ==> res=A.evaluate g p ks ws]=1%r.
+declare axiom com_setup g : equiv [Setup(Table).run ~ A.SetupDraw.run :
+ Table.g{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom honest_setup g : hoare [S(Table).setup : Table.g=g ==> parameter_ok g res].
+declare axiom honest_gen g p : hoare [S(Table).gen : Table.g=g /\ arg=p /\ parameter_ok g p ==> key_ok g p res.`1 res.`2].
+declare axiom honest_sign g p k v x (st:glob S) : phoare [S(Table).sig :
+ Table.g=g /\ arg=(p,k,x) /\ key_ok g p k v /\ member_at g p x /\ (glob S)=st ==>
+ project_at g p res=honest_at g p k x /\ (glob S)=st]=1%r.
+declare axiom verify g p v x t (st:glob S) : phoare [S(Table).ver :
+ Table.g=g /\ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify_at g p v x t /\ (glob S)=st]=1%r.
+declare axiom hpar_hq k x : A.L.hpar (A.L.hq k x)=Some (k,x).
+declare axiom honesty g p k v x : key_ok g p k v => member_at g p x => honest_at g p k x=A.C.val g p v x.
+declare axiom contexts g p tp : member_at g p (A.encode tp).
+declare axiom phi_exp : A.L.phi_exp.
+declare axiom qlot_ge0 : 0<=A.L.qlot.
+declare axiom positions_ge0 : 0<=A.C.nN.
+declare axiom ms_st (O <: A.C.FOracle {-S}) (s:glob S) :
+ hoare [S(O).setup : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).gen : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).check : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).sig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).ver : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).akey : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).asig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).aver : (glob S)=s ==> (glob S)=s].
+declare axiom gen_st (O <: A.C.FOracle {-G}) (s:glob G) :
+ hoare [G(O).gen : (glob G)=s ==> (glob G)=s].
+declare axiom snapshot (s:glob As) : phoare [As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState :
+ (glob As)=s ==> (glob As)=s]=1%r.
+declare axiom ms_setup_ll : islossless S(Table).setup.
+declare axiom ms_gen_ll : islossless S(Table).gen.
+declare axiom ms_sign_ll : islossless S(Table).sig.
+declare axiom ms_verify_ll : islossless S(Table).ver.
+declare axiom hash_gen_ll : islossless G(Table).gen.
+declare axiom positions_bound : hoare [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main : arg=environment_law ==> A.L.UGO.nn<=A.C.nN].
+declare axiom queries_bound : hoare [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).main : arg=environment_law ==> card (A.C.Drive.qs `|` A.C.HLog.q)<=A.L.qlot].
+section Conditional.
+declare op chosen : A.environment.
+local clone Pointwise as P with op point <- chosen.
+lemma fixing_each (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m : chosen \in environment_law =>
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at(chosen) @ &m : res] <=
+ Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at(chosen,e) @ &m : res]
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(chosen) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at(chosen) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+move=> hg.
+apply (P.uniform_fixing_at D S G As Com Setup member projection com_eval com_setup honest_setup honest_gen honest_sign verify
+ hpar_hq honesty contexts phi_exp qlot_ge0 positions_ge0 ms_st gen_st snapshot ms_setup_ll ms_gen_ll ms_sign_ll ms_verify_ll hash_gen_ll _ _ e &m).
++ exact (support_positions D S G As environment_law chosen positions_bound hg).
+exact (support_queries D S G As environment_law chosen queries_bound hg).
+qed.
+end section Conditional.
+lemma lottery_ro_fixing (e:A.C.fenv -> A.C.fpre -> A.C.fopen option) &m :
+ Pr[A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main(environment_law) @ &m : res] <=
+ Pr[A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).main(environment_law,e) @ &m : res]
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(environment_law) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main(environment_law) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t.
+proof.
+rewrite (source_mixture D S G As environment_law &m) (fixing_mixture D S G As Com e environment_law &m)
+ (canonical_mixture D S G As Com Setup environment_law &m) (prediction_mixture D S G As Com Setup environment_law &m).
+apply (LotteryExpectation.lottery_average environment_law _ _ _ _ _ _ law_ll).
++ by move=> x; smt(mu_bounded).
++ apply LotteryExpectation.bounded_score => x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
++ by move=> x; smt(mu_bounded).
+by move=> x hx; exact (fixing_each x e &m hx).
+qed.
+end section Bounds.
