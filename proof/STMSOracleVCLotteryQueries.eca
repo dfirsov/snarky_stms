@@ -1,0 +1,221 @@
+(* The nested UF and lottery stopping adapters keep independent state. *)
+require import AllCore Distr List FMap FSet.
+require STMSOracleVCLotterySource.
+clone include STMSOracleVCLotterySource.
+
+(* The ordinary reduction may query H during augmented setup, signing,
+   verification or extraction. Count its actual reads after the stop check.
+   HLog supplies the queries of the lottery finalizer. *)
+module RawQueries = { var seen : R.hin fset }.
+op include_query (seen:R.hin fset) q = with q=R.HQ x => seen `|` fset1 x
+                                         with q=R.OQ _ => seen.
+module LeftRead (O:M.MS.Oracle) = {
+ proc get(x:R.rin) : R.rout = {
+   var r;
+   if (!M.Abort.failed) { RawQueries.seen <- include_query RawQueries.seen x; }
+   r <@ O.get(x); return r;
+ }
+}.
+module RightRead (O:M.MS.Oracle) = {
+ proc get(x:R.rin) : R.rout = {
+   var r;
+   if (!B.A.L.Stop.failed) { RawQueries.seen <- include_query RawQueries.seen x; }
+   r <@ O.get(x); return r;
+ }
+}.
+module CountLeft (A:M.Adv_UnGrind) (O:M.MS.Oracle) (U:M.UGOracles) = {
+ proc setw(p:R.ms_pp,v:R.vc_pp,k:R.hk) : int list = {
+   var w; RawQueries.seen <- fset0; w <@ A(LeftRead(O),U).setw(p,v,k); return w;
+ }
+ proc forge = A(LeftRead(O),U).forge
+}.
+module CountRight (A:M.Adv_UnGrind) (O:M.MS.Oracle) (U:M.UGOracles) = {
+ proc setw(p:R.ms_pp,v:R.vc_pp,k:R.hk) : int list = {
+   var w; RawQueries.seen <- fset0; w <@ A(RightRead(O),U).setw(p,v,k); return w;
+ }
+ proc forge = A(RightRead(O),U).forge
+}.
+
+
+module RecordedModular (V:M.OracleVC) (D:B.A.Tests) (S:M.MS.Scheme) (H:M.LH.Scheme)
+ (P:M.PS.PS) (X:M.PS.Extractor) (A:M.STMS.Adv_UF) =
+ M.DomainPaperUnGrind(Domain(D),V,Project(D),S,B.A.C.HLog(H),
+   CountLeft(M.HandleUG(M.ExtractedSlots(V,Project(D),S,H,P,X,M.PaperUFAdapter(A))))).
+module RecordedNative (V:M.OracleVC) (D:B.A.Tests) (S:M.MS.Scheme) (H:M.LH.Scheme)
+ (P:M.PS.PS) (X:M.PS.Extractor) (A:M.STMS.Adv_UF) =
+ B.A.NativeSource(D,S,B.A.C.HLog(H),
+   B.A.L.PaperUGAdapter(CountRight(M.HandleUG(M.ExtractedSlots(V,Project(D),S,H,P,X,M.PaperUFAdapter(A)))))).
+
+section QueryTransfer.
+declare module V <: M.OracleVC {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop}.
+declare module D <: B.A.Tests {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V}.
+declare module S <: M.MS.Scheme {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V,-D}.
+declare module H <: M.LH.Scheme {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V,-D,-S}.
+declare module P <: M.PS.PS {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V,-D,-S,-H}.
+declare module X <: M.PS.Extractor {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V,-D,-S,-H,-P}.
+declare module A <: M.STMS.Adv_UF {-RawQueries,-B.A.C.HLog,-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,
+ -M.STMS.STMSO,-M.PS.Traced,-M.SlotContext,-M.Registry,-M.Public,-M.Stop,-V,-D,-S,-H,-P,-X}.
+
+local module Adv = M.HandleUG(M.ExtractedSlots(V,Project(D),S,H,P,X,M.PaperUFAdapter(A))).
+local module HL = B.A.C.HLog(H).
+local module LA = CountLeft(Adv).
+local module RA = CountRight(Adv).
+local module Q = M.DomainPaperUGO(Domain(D),S).
+local module RQ = B.A.LiveHandles(D,S).
+local module Monitored = B.A.L.StopUGO(RQ).
+local lemma logged_read : equiv [LeftRead(M.AbortRO).get ~ RightRead(B.A.L.StopRO(B.A.L.FO)).get :
+ ={arg,RawQueries.seen} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==>
+ ={res,RawQueries.seen} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
+proof. proc; inline *; by auto => /> /#. qed.
+local lemma same_setw : equiv [LA(M.AbortRO,Q).setw ~ RA(B.A.L.StopRO(B.A.L.FO),Monitored).setw :
+ ={arg,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==> ={res,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q}].
+proof.
+proc; sim (LeftRead(M.AbortRO).get ~ RightRead(B.A.L.StopRO(B.A.L.FO)).get : ={RawQueries.seen}) /
+ (M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}) : (={w,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q}).
+qed.
+local module LH = M.HandleUGO(Q).
+local module RH = M.HandleUGO(Monitored).
+local lemma both_gen : equiv [LH.gen ~ RH.gen :
+ ={arg,glob M.Registry,glob S} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2}) ==> ={res,glob M.Registry,glob S} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2})].
+proof.
+proc; sp; if; first by auto => /> /#.
++ wp; call (gen_same V D S); by auto => /> /#.
+by auto => /> /#.
+qed.
+local lemma both_corrupt : equiv [LH.corrupt ~ RH.corrupt :
+ ={arg,glob M.Registry} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2}) ==> ={res,glob M.Registry} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2})].
+proof.
+proc; sp; if; first by auto => /> /#.
++ wp; call (corrupt_same V D S); by auto => /> /#.
+by auto => /> /#.
+qed.
+local lemma both_reveal : equiv [LH.reveal ~ RH.reveal :
+ ={arg,glob M.Registry,glob D,glob S} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2}) ==> ={res,glob M.Registry,glob D,glob S} /\ (M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2})].
+proof.
+proc; sp; if; first by auto => /> /#.
++ call (reveal_same V D S); by auto => /> /#.
+by auto => /> /#.
+qed.
+local lemma same_forge : equiv [LA(M.AbortRO,Q).forge ~ RA(B.A.L.StopRO(B.A.L.FO),Monitored).forge :
+ ={glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2} ==>
+ ={res,glob D,glob S,glob H,RawQueries.seen,B.A.C.HLog.q} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
+proof.
+proc; sim (LeftRead(M.AbortRO).get ~ RightRead(B.A.L.StopRO(B.A.L.FO)).get :
+ ={RawQueries.seen} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2})
+ (LH.gen ~ RH.gen : ={glob M.Registry,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2})
+ (LH.corrupt ~ RH.corrupt : ={glob M.Registry} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2})
+ (LH.reveal ~ RH.reveal : ={glob M.Registry,glob D,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2})
+ / (M.UGO.nn{1}=B.A.L.Stop.nn{2}) :
+ (={e,glob D,glob S,glob H,RawQueries.seen,B.A.C.HLog.q} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2});
+ try (by conseq logged_read => /> /#); try (by conseq both_gen => /> /#);
+ try (by conseq both_corrupt => /> /#); try (by conseq both_reveal => /> /#).
+qed.
+
+local lemma factor_concrete : equiv [
+ FactoredBody(D,S,HL,B.A.L.PaperUGAdapter(RA)).main ~ B.A.LiveBody(D,S,HL,B.A.L.PaperUGAdapter(RA)).main :
+ ={glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.FO,glob B.A.L.Stop} ==> ={res,RawQueries.seen,B.A.C.HLog.q}].
+proof.
+proc; seq 13 13 : (={w,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{1} /\ !b{2}).
++ wp; call (_ : ={arg,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  wp; call (_ : ={arg,glob H,glob B.A.L.FO} ==> ={res,glob H,glob B.A.L.FO,B.A.C.HLog.q}); first by sim.
+  rnd; call (: ={glob B.A.L.FO}); first by sim.
+  by auto.
+if; [by auto => /> /# | | by auto => /> /#].
+seq 4 4 : (={u,vks,sl,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{2}).
++ call (_ : ={arg,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  by auto.
+inline NativeFinish(D,S,HL).run; sp; if; [by auto => /> /# | | by auto => /> /#].
+sp; if; [by auto => /> /# | | by auto => /> /#].
+by sim.
+qed.
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+
+lemma ordinary_query_transfer (event:bool -> R.hin fset -> bool) &m :
+ Pr[RecordedModular(V,D,S,H,P,X,A).main() @ &m : event res (RawQueries.seen `|` B.A.C.HLog.q)] =
+ Pr[RecordedNative(V,D,S,H,P,X,A).main(R.dO) @ &m : event res (RawQueries.seen `|` B.A.C.HLog.q)].
+proof.
+have right : Pr[FactoredTrial(D,S,HL,RA).main() @ &m : event res (RawQueries.seen `|` B.A.C.HLog.q)] =
+ Pr[RecordedNative(V,D,S,H,P,X,A).main(R.dO) @ &m : event res (RawQueries.seen `|` B.A.C.HLog.q)].
++ byequiv (: ={glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q,glob B.A.L.Stop} /\ arg{2}=R.dO ==> ={res,RawQueries.seen,B.A.C.HLog.q}) => //.
+  proc; inline{2} B.A.NativeSource(D,S,HL,B.A.L.PaperUGAdapter(RA)).at.
+  wp; call factor_concrete.
+  by inline SampleOracles.init B.A.Install.init; auto.
+rewrite -right.
+byequiv (: ={glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q} ==> ={res,RawQueries.seen,B.A.C.HLog.q}) => //.
+proc; inline{2} FactoredBody(D,S,HL,B.A.L.PaperUGAdapter(RA)).main.
+seq 3 2 : (M.FO.h{1}=B.A.L.FO.h{2} /\ ={glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q} /\ !M.Abort.failed{1} /\ !b{1} /\ !b0{2}).
++ wp; call same_oracle_setup; by auto.
+seq 12 12 : (={w,glob V,glob D,glob S,glob H,glob P,glob X,glob A,
+    glob M.STMS.STMSO,glob M.PS.Traced,glob M.SlotContext,glob M.Registry,glob M.Public,glob M.Stop,RawQueries.seen,B.A.C.HLog.q} /\
+ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\
+ !M.Abort.failed{1} /\ !B.A.L.Stop.failed{2} /\ B.A.L.Stop.nn{2}=size w{1} /\
+ commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
++ inline{2} B.A.L.PaperUGAdapter(RA,B.A.L.FO,RQ).setw.
+  wp; call same_setw; wp.
+  call (_ : ={arg,glob H} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob H,B.A.C.HLog.q}).
+  - proc; call (_ : ={arg,glob H} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob H});
+    [proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto | by auto].
+  outline{2} ^B.A.L.UGO.pvc<$ by { B.A.L.UGO.pvc <@ DrawVC.run(); }.
+  exlim (glob V){1} => st; call (setup_law st).
+  call (_ : ={arg,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob S}).
+  - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
+  by auto => /> /#.
+wp; if; [by auto => /> /# | | by auto => /> /#].
+inline{2} B.A.L.PaperUGAdapter(RA,B.A.L.FO,RQ).forge.
+seq 4 4 : (u{1}=u0{2} /\ vks{1}=vks0{2} /\ sl{1}=sl0{2} /\ ={glob D,glob S,glob H,RawQueries.seen,B.A.C.HLog.q} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\
+ commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
++ call same_forge; by auto => /> /#.
+case (M.Abort.failed{1}).
++ rcondf{1} 1; first by auto.
+  rcondt{2} 1; first by auto => /> /#.
+  inline NativeFinish(D,S,HL).run; sp; rcondf{2} 1.
+  - by auto => />; rewrite /registry_key /M.valid_keys /M.valid_stakes /=; smt().
+  by auto => /> /#.
+rcondt{1} 1; first by auto.
+rcondf{2} 1; first by auto => /> /#.
+sp; call (same_final_verification V D S HL commit_correct); by auto => /> /#.
+qed.
+
+lemma native_query_budget q :
+ hoare [RecordedModular(V,D,S,H,P,X,A).main : true ==> card (RawQueries.seen `|` B.A.C.HLog.q)<=q] =>
+ hoare [RecordedNative(V,D,S,H,P,X,A).main : arg=R.dO ==> card (RawQueries.seen `|` B.A.C.HLog.q)<=q].
+proof.
+move=> hb; bypr => &m ->.
+rewrite -(ordinary_query_transfer (fun _ z => !(card z<=q)) &m).
+by byphoare (: true ==> !(card (RawQueries.seen `|` B.A.C.HLog.q)<=q)) => //; hoare; conseq hb => /> /#.
+qed.
+end section QueryTransfer.
