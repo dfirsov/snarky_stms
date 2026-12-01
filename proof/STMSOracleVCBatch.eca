@@ -48,6 +48,44 @@ module BatchCheck (S:MS.Scheme) = {
  }
 }.
 
+(* All signing queries and the batch output use the public message-space
+   algorithm on the challenger's own oracle. *)
+module DomainPaperO (D:MessageSpace) (S:MS.Scheme) (O:MS.Oracle) = {
+ proc gen = MP.PaperO(S,O).gen
+ proc corrupt = MP.PaperO(S,O).corrupt
+ proc sign(i:int,m:ms_msg) : sig option = {
+   var r,ok,s;
+   r <- None;
+   if (!MP.Abort.failed) {
+     ok <@ D(O).contains(MP.MS.MSO.pp,m);
+     if (i \in MP.MS.MSO.hon /\ ok) {
+       s <@ S(O).sig(MP.MS.MSO.pp,oget MP.MS.MSO.sk.[i],m);
+       MP.MS.MSO.sgnd.[m] <- MP.MS.signed_on MP.MS.MSO.sgnd m `|` fset1 i;
+       MP.MS.MSO.sigs.[i,m] <- odflt [] MP.MS.MSO.sigs.[i,m] ++ [s];
+       r <- Some s;
+     } else { MP.Abort.failed <- true; }
+   }
+   return r;
+ }
+}.
+module DomainPaperBatch (D:MessageSpace) (S:MS.Scheme) (A:MS.Adv_Batch) = {
+ proc main() : bool = {
+   var m,l,b,ok,bad;
+   b <- false; MP.Abort.failed <- false;
+   FO.init(); MP.MS.MSO(S,FO).init();
+   (m,l) <@ A(MP.PaperRO(FO),DomainPaperO(D,S,FO)).run(MP.MS.MSO.pp);
+   if (!MP.Abort.failed) {
+     ok <@ D(FO).contains(MP.MS.MSO.pp,m);
+     if (ok /\ l<>[]) {
+       bad <@ BatchCheck(S).invalid(MP.MS.MSO.pp,m,l);
+       b <@ MS.ListVer(S,FO).run(MP.MS.MSO.pp,m,l);
+       b <- b /\ bad;
+     }
+   }
+   return b;
+ }
+}.
+
 section Check.
 declare module S <: MS.Scheme {-FO}.
 declare axiom ver_value h p k m s : phoare [S(FO).ver :
@@ -59,7 +97,7 @@ declare axiom asig_value h p l : phoare [S(FO).asig :
 declare axiom aver_value h p k m u : phoare [S(FO).aver :
  arg=(p,k,m,u) /\ FO.h=h ==> res=aver_f h p k m u]=1%r.
 
-local lemma invalid_value h p x es : phoare [BatchCheck(S).invalid :
+lemma invalid_value h p x es : phoare [BatchCheck(S).invalid :
  arg=(p,x,es) /\ FO.h=h ==> res= !all (fun (e:vk*sig) => ver_f h p e.`1 x e.`2) es]=1%r.
 proof.
 proc; while (FO.h=h /\ pm=p /\ m=x /\ l=es /\
@@ -72,7 +110,7 @@ local lemma asig_h h p es : hoare [S(FO).asig : arg=(p,es) /\ FO.h=h ==> res=asi
 proof. by conseq (asig_value h p es). qed.
 local lemma akey_h h p ks : hoare [S(FO).akey : arg=(p,ks) /\ FO.h=h ==> res=akey_f h p ks].
 proof. by conseq (akey_value h p ks). qed.
-local lemma list_value h p x es : phoare [MS.ListVer(S,FO).run :
+lemma list_value h p x es : phoare [MS.ListVer(S,FO).run :
  arg=(p,x,es) /\ FO.h=h ==> res=listver_f h p x es]=1%r.
 proof.
 proc; have [valid|valid] : (akey_f h p (map fst es) <> None /\ asig_f h p es <> None) \/ !(akey_f h p (map fst es) <> None /\ asig_f h p es <> None) by smt().
@@ -232,8 +270,8 @@ seq 1 1 : (={glob V,glob J,glob MSc,glob H,glob P,glob X,FO.h,PS.Traced.tr,p,q,t
 wp; sim / (STMS.STMSO.pp{1}=(rp,qp) /\ rp.`1=SuppliedMS.p{2}) :
  (={acc,evidence,FO.h,STMS.STMSO.pp} /\ r{1}=r0{2}); smt().
 qed.
-local lemma public_oracle :
- equiv [D(FO,MP.PaperO(MSc,FO)).run ~ D(MP.PaperRO(FO),MP.PaperO(MSc,FO)).run :
+local lemma public_oracle (Q <: MS.GOracles) :
+ equiv [D(FO,MP.PaperO(MSc,FO)).run ~ D(MP.PaperRO(FO),Q).run :
  ={arg,glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h} /\ !MP.Abort.failed{2} ==>
  ={res,FO.h} /\ !MP.Abort.failed{2}].
 proof.
@@ -299,7 +337,7 @@ local lemma batch_paper_score &m :
 proof.
 byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> ={res}) => //; proc.
 seq 3 5 : (={m,l,FO.h} /\ pm{1}=MP.MS.MSO.pp{2} /\ !MP.Abort.failed{2}).
-+ call public_oracle; inline{2} MP.MS.MSO(MSc,FO).init.
++ call (public_oracle (MP.PaperO(MSc,FO))); inline{2} MP.MS.MSO(MSc,FO).init.
   wp; call (: ={FO.h}); first by sim.
   by inline FO.init; auto.
 rcondt{2} 1; first by auto.
@@ -339,6 +377,89 @@ have ev : forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=rela
   - move=> hh pp kk mm uu; by conseq (aver_value hh pp kk mm uu).
 have h1 := fair_side &m; have h2 := successful_side &m ev.
 have h3 := same_score &m; have h4 := batch_paper_score &m; have h5 := paper_batch_checks &m.
+smt().
+qed.
+declare module Dom <: MessageSpace {-FO,-PS.Traced,-STMS.STMSO,-SuppliedMS,-MP.Abort,-MP.MS.MSO,-V,-J,-MSc,-H,-P,-X,-A}.
+declare axiom membership h pm x : phoare [Dom(FO).contains :
+ arg=(pm,x) /\ FO.h=h ==> res=domain_at h pm x]=1%r.
+declare axiom app_domain h pm (m:msg) : app_msp m =>
+ domain_at h pm (enc_top m.`1) /\ domain_at h pm (enc_full m).
+
+local module DomainInScore = {
+ proc main() : bool = {
+   var r,c,m,l;
+   r <@ InChallenger.main();
+   c <$ {0,1}; (m,l) <- batch_choice r.`2 c;
+   return domain_at FO.h SuppliedMS.p m /\ batch_accept FO.h SuppliedMS.p m l;
+ }
+}.
+local lemma domain_side &m :
+ (forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z]) =>
+ Pr[WithCoin.main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`1 /\
+ res.`2=failing_side FO.h STMS.STMSO.pp.`1.`1 res.`1] <= Pr[DomainInScore.main() @ &m : res].
+proof.
+move=> ev; byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc.
+wp; rnd; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==>
+ ={res,FO.h,STMS.STMSO.pp} /\ STMS.STMSO.pp{1}.`1.`1=SuppliedMS.p{2} /\
+ certified_relation FO.h{1} STMS.STMSO.pp{1}.`1 res{1}.`2).
++ by conseq supplied_setup (certified_trial ev) _ => /> /#.
+auto => />; rewrite /certified_relation /individually_bad /failing_side /batch_choice.
+move=> [b e] h [rp qp] /= hr _ hn hi.
+have rel := hr hn.
+split; last by apply (extracted_batch h rp (oget e).`1.`2 (oget e).`1.`3 (oget e).`2 _ rel hi).
+have hm : app_msp (oget e).`1.`3 by move: rel; rewrite /relation_at /mdom /#.
+have := app_domain h rp.`1 (oget e).`1.`3 hm.
+by rewrite /batch_out; case: (top_bad h rp.`1 (oget e).`1.`3 (oget e).`2) => /#.
+qed.
+
+local module DomainPlainScore = {
+ proc main() : bool = {
+   var pm,m,l;
+   FO.init(); pm <@ MSc(FO).setup();
+   (m,l) <@ D(FO,MP.PaperO(MSc,FO)).run(pm);
+   return domain_at FO.h pm m /\ batch_accept FO.h pm m l;
+ }
+}.
+local lemma domain_plain_score &m :
+ Pr[DomainInScore.main() @ &m : res]=Pr[DomainPlainScore.main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> ={res}) => //; proc.
+inline{1} InChallenger.main; inline{2} D(FO,MP.PaperO(MSc,FO)).run.
+wp; rnd; wp; call (_ : ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO,FO.h,SuppliedMS.p} ==>
+ ={res,FO.h,SuppliedMS.p}); first by sim.
+wp; call (: ={FO.h}); first by sim.
+by inline FO.init; auto.
+qed.
+
+local lemma domain_paper_score &m :
+ Pr[DomainPlainScore.main() @ &m : res]<=Pr[DomainPaperBatch(Dom,MSc,D).main() @ &m : res].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob X,glob A,glob STMS.STMSO} ==> _) => //; proc.
+seq 3 5 : (={m,l,FO.h} /\ pm{1}=MP.MS.MSO.pp{2} /\ !MP.Abort.failed{2} /\ !b{2}).
++ call (public_oracle (DomainPaperO(Dom,MSc,FO))); inline{2} MP.MS.MSO(MSc,FO).init.
+  wp; call (: ={FO.h}); first by sim.
+  by inline FO.init; auto.
+rcondt{2} 1; first by auto.
+exlim FO.h{2},MP.MS.MSO.pp{2},m{2},l{2} => h0 pm0 x es.
+seq 0 1 : (#pre /\ ok{2}=domain_at h0 pm0 x).
++ call{2} (membership h0 pm0 x); by auto => />.
+if{2}; last by auto => />; rewrite /batch_accept /#.
+wp; call{2} (list_value MSc ver_value akey_value asig_value aver_value h0 pm0 x es);
+ call{2} (invalid_value MSc ver_value akey_value asig_value aver_value h0 pm0 x es).
+by auto => />; rewrite /batch_accept /#.
+qed.
+
+lemma real_domain_batch_soundness &m :
+ Pr[ExtractTrial(V,J,MSc,H,P,X,A).main() @ &m : individually_bad FO.h STMS.STMSO.pp.`1.`1 res.`2] <=
+ 2%r * Pr[DomainPaperBatch(Dom,MSc,ExtractedBatch(V,J,MSc,H,P,X,A)).main() @ &m : res].
+proof.
+have ev : forall h p x z, hoare [R(FO).eval : arg=(p,x,z) /\ FO.h=h ==> res=relation_at h p x z].
++ move=> h p x z; apply (relation_value V J MSc H verify_value proj_value hash_value _ _ _ _ h p x z).
+  - move=> hh pp kk mm ss; by conseq (ver_value hh pp kk mm ss).
+  - move=> hh pp ks; by conseq (akey_value hh pp ks).
+  - move=> hh pp l; by conseq (asig_value hh pp l).
+  - move=> hh pp kk mm uu; by conseq (aver_value hh pp kk mm uu).
+have := fair_side &m; have := domain_side &m ev; have := domain_plain_score &m; have := domain_paper_score &m.
 smt().
 qed.
 end section Reduction.

@@ -4,10 +4,6 @@ require import AllCore List FSet FMap Distr DInterval DList.
 require STMSOracleVCCoverageHybrid.
 clone include STMSOracleVCCoverageHybrid.
 
-module type MessageSpace (O:MS.Oracle) = {
- proc contains(p:ms_pp,m:ms_msg) : bool
-}.
-
 module OracleRE (D:MessageSpace) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) = {
  proc reveal(m:ms_msg) : sig option = {
    var r,ok,s;

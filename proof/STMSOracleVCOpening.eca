@@ -109,6 +109,10 @@ exlim w{2} => w0; call{2} (check_pair_value V h q w0 (hv h q)); by auto => /> /#
 qed.
 end section ExtractedBinding.
 
+module type MessageSpace (O:MS.Oracle) = {
+ proc contains(p:ms_pp,m:ms_msg) : bool
+}.
+
 module type OracleProjection (R : MS.Oracle) = {
  proc proj(p : ms_pp,s : sig) : sproj option
 }.
