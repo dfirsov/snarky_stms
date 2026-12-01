@@ -1,8 +1,8 @@
 (* Sampled lottery bounds against the paper's aborting UnGrind source.
    The same checked attacker runs inside each public reduction and replay. *)
 require import AllCore Distr List FMap FSet.
-require LotteryPaperSource LotteryCount RealExp.
-clone include LotteryPaperSource.
+require LotteryPaperMonitor LotteryCount RealExp.
+clone include LotteryPaperMonitor.
 
 section PaperBounds.
 declare module D <: A.Tests {-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore}.

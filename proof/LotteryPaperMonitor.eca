@@ -1,0 +1,200 @@
+(* A checked step attacker can also be run through the ordinary paper
+   handle monitor. A rejected Reveal stops the checked driver immediately. *)
+require import AllCore Distr List FSet.
+require LotteryPaperSource.
+clone include LotteryPaperSource.
+module CheckedSource = UnGrind.
+import A.L A.C.
+
+op valid_request n (s:ustep) = is_uask s => permitted n (uask_of s).
+
+section Driver.
+declare module D <: A.Tests {-Weights,-Drive,-Stop,-UGO,-FO}.
+declare module S <: MS.Scheme {-Weights,-Drive,-Stop,-UGO,-FO,-D}.
+declare module As <: Attacker {-Weights,-Drive,-Stop,-UGO,-FO,-D,-S}.
+local module O = A.LiveHandles(D,S).
+local module RO = FO.
+local module T = Checked(As,OmR(RO),S(RO)).
+local module Tr = Checked(As,OmR(StopRO(RO)),S(StopRO(RO))).
+local module Run = Drive(S,Checked(As),RO,O).
+local module WatchRun = Drive(S,Checked(As),StopRO(RO),StopUGO(O)).
+
+local lemma accept_request c : hoare [Weights.accept : Weights.count=c ==>
+ valid_request Weights.count res /\ (c<>None => Weights.count=c)].
+proof. proc; sp; match; auto => />; rewrite /valid_request /=; smt(). qed.
+
+local lemma next_request c : hoare [T.next : Weights.count=c ==>
+ valid_request Weights.count res /\ (c<>None => Weights.count=c)].
+proof.
+proc; sp; if; last by auto => />; rewrite /valid_request.
+call (accept_request c); call (_ : true) => //; by auto.
+qed.
+local lemma request_transition : hoare [Run.tr : valid_request Weights.count Drive.s ==>
+ valid_request Weights.count Drive.s].
+proof.
+proc; if; last by auto.
+if; last by auto.
+exlim Weights.count => c; call (next_request c); by auto.
+qed.
+local lemma request_step0 : hoare [Run.step0 : true ==> valid_request Weights.count Drive.s].
+proof.
+proc; exlim Weights.count => c; call (next_request c); sp; match;
+ wp; try (call (_ : true) => //); by auto.
+qed.
+lemma checked_request_setw : hoare [Drive(S,Checked(As),FO,A.LiveHandles(D,S)).setw : true ==> valid_request Weights.count Drive.s].
+proof.
+proc; while (valid_request Weights.count Drive.s).
++ call request_transition; call request_step0; by auto.
+call request_transition; wp; inline T.init; wp; call (accept_request None); call (_ : true) => //; by auto.
+qed.
+
+local lemma next_normal : equiv [T.next ~ Tr.next :
+ ={arg,glob As,glob FO,glob S,glob Weights} /\ !Stop.failed{2} ==>
+ ={res,glob As,glob FO,glob S,glob Weights}].
+proof.
+proc; sim (RO.get ~ StopRO(RO).get : ={glob FO}) / (!Stop.failed{2}) :
+ (={s,glob As,glob FO,glob S,glob Weights}).
+proc*; inline{2} StopRO(RO).get; sp; rcondt{2} 1; first by auto.
+inline FO.get; by auto.
+qed.
+
+local lemma next_after n : equiv [T.next ~ Tr.next :
+ ={arg,glob As,glob FO,glob S,glob Weights} /\ Weights.count{1}=Some n /\
+ (Stop.failed{2} => arg{1}=URRev None) ==>
+ ={res,glob As,glob FO,glob S,glob Weights} /\ Weights.count{1}=Some n /\
+ valid_request Weights.count{1} res{1} /\ (Stop.failed{2} => res{1}=stopped)].
+proof.
+proc*; case (Stop.failed{2}).
++ inline T.next Tr.next; sp; rcondf{1} 1; first by auto => /> /#.
+  rcondf{2} 1; first by auto => /> /#.
+  by auto => />; rewrite /valid_request.
+call (_ : ={arg,glob As,glob FO,glob S,glob Weights} /\ !Stop.failed{2} /\ Weights.count{1}=Some n ==> ={res,glob As,glob FO,glob S,glob Weights} /\ Weights.count{1}=Some n /\ valid_request Weights.count{1} res{1}).
++ conseq next_normal (next_request (Some n)) _ => /> /#.
+by auto => /> /#.
+qed.
+
+local lemma step1_checked n : equiv [Run.step1 ~ WatchRun.step1 :
+ ={glob Drive,glob Weights,glob S,glob As,glob FO,glob D,glob UGO} /\ !Stop.failed{2} /\ Stop.nn{2}=n /\
+ Weights.count{1}=Some n /\ is_uask Drive.s{1} /\ valid_request Weights.count{1} Drive.s{1} ==>
+ ={glob Drive,glob Weights,glob S,glob As,glob FO,glob D,glob UGO} /\ Weights.count{1}=Some n /\
+ valid_request Weights.count{1} Drive.s{1} /\ (Stop.failed{2} => Drive.s{1}=stopped)].
+proof.
+proc; call (next_after n); sp; match; 1..4: by auto => /> /#.
++ move=> a b; inline{2} StopRO(RO).get; sp; rcondt{2} 1; first by auto => /> /#.
+  wp; call (_ : ={arg,glob D,glob S,glob FO,glob UGO} ==> ={res,glob D,glob S,glob FO,glob UGO}); first by sim.
+  by auto => /> /#.
++ move=> i j; inline{2} StopUGO(O).gen; sp; rcondt{2} 1; first by auto => /> /#.
+  rcondt{2} 1; first by auto => />; rewrite /valid_request; smt().
+  wp; call (_ : ={arg,glob D,glob S,glob FO,glob UGO} ==> ={res,glob D,glob S,glob FO,glob UGO}); first by sim.
+  by auto => /> /#.
++ move=> i j; inline{2} StopUGO(O).corrupt; sp; rcondt{2} 1; first by auto => /> /#.
+  rcondt{2} 1; first by auto => />; rewrite /valid_request; smt().
+  wp; call (_ : ={arg,glob D,glob S,glob FO,glob UGO} ==> ={res,glob D,glob S,glob FO,glob UGO}); first by sim.
+  by auto => /> /#.
+move=> p p0; inline{2} StopUGO(O).reveal; sp; rcondt{2} 1; first by auto => /> /#.
+wp; call (_ : ={arg,glob D,glob S,glob FO,glob UGO} ==> ={res,glob D,glob S,glob FO,glob UGO}); first by sim.
+  by auto => /> /#.
+qed.
+local lemma weights_agree : equiv [Run.setw ~ WatchRun.setw :
+ ={arg,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\ !Stop.failed{2} ==>
+ ={res,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\
+ valid_request Weights.count{1} Drive.s{1} /\ (0<wtotal res{1} => Weights.count{1}=Some (size res{1}))].
+proof.
+conseq (_ : _ ==> ={res,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\
+ valid_request Weights.count{1} Drive.s{1}) (declared As S RO O) _ => //.
+conseq (_ : _ ==> ={res,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights}) checked_request_setw _ => //.
+proc; sim (RO.get ~ StopRO(RO).get : ={glob FO}) / (!Stop.failed{2}) :
+ (={Drive.w,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights}).
+proc*; inline{2} StopRO(RO).get; sp; rcondt{2} 1; first by auto.
+inline FO.get; by auto.
+qed.
+lemma monitored_setw : equiv [Drive(S,Checked(As),FO,A.LiveHandles(D,S)).setw ~ PaperUGAdapter(Drive(S,Checked(As)),FO,A.LiveHandles(D,S)).setw :
+ ={arg,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} ==>
+ ={res,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\ !Stop.failed{2} /\ Stop.nn{2}=size res{1} /\
+ valid_request Weights.count{1} Drive.s{1} /\ (0<wtotal res{1} => Weights.count{1}=Some (size res{1}))].
+proof.
+proc*; inline{2} PaperUGAdapter(Drive(S,Checked(As)),RO,O).setw; wp; call weights_agree; by auto.
+qed.
+lemma monitored_forge n : equiv [Drive(S,Checked(As),FO,A.LiveHandles(D,S)).forge ~ PaperUGAdapter(Drive(S,Checked(As)),FO,A.LiveHandles(D,S)).forge :
+ ={glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\ !Stop.failed{2} /\ Stop.nn{2}=n /\
+ Weights.count{1}=Some n /\ valid_request Weights.count{1} Drive.s{1} ==>
+ ={res,glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights}].
+proof.
+proc*; inline{1} Run.forge; inline{2} PaperUGAdapter(Drive(S,Checked(As)),RO,O).forge WatchRun.forge.
+seq 1 1 : (={glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\
+ (Stop.failed{2} => Drive.s{1}=stopped)).
++ while (={glob As,glob FO,glob S,glob D,glob UGO,glob Drive,glob Weights} /\ Stop.nn{2}=n /\ Weights.count{1}=Some n /\
+ valid_request Weights.count{1} Drive.s{1} /\ (Stop.failed{2} => Drive.s{1}=stopped)).
+  - call (step1_checked n); by auto => />; smt().
+  by auto => /> /#.
+by auto => /> /#.
+qed.
+declare module H <: LH.Scheme {-Weights,-Drive,-Stop,-UGO,-FO,-D,-S,-As}.
+local module Wrapped = PaperUGAdapter(Drive(S,Checked(As))).
+
+local lemma monitored_body : equiv [A.LiveBody(D,S,H,Drive(S,Checked(As))).main ~ A.LiveBody(D,S,H,Wrapped).main :
+ ={glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob FO,glob UGO} ==>
+ ={res,glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob FO,glob UGO}].
+proof.
+proc; seq 13 13 : (={w,glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob FO,glob UGO} /\
+ !b{1} /\ !b{2} /\ !Stop.failed{2} /\ Stop.nn{2}=size w{1} /\ valid_request Weights.count{1} Drive.s{1} /\
+ (0<wtotal w{1} => Weights.count{1}=Some (size w{1}))).
++ call monitored_setw; wp; call (: ={glob FO}); first by sim.
+  rnd; call (: ={glob FO}); first by sim.
+  by auto.
+if; [by auto => /> /# | | by auto => /> /#].
+seq 4 4 : (={u,vks,sl,glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob FO,glob UGO} /\ !b{1} /\ !b{2}).
++ exlim (size w{1}) => n; call (monitored_forge n); by auto => /> /#.
+sim; by auto => /> /#.
+qed.
+
+lemma monitored_native_source : equiv [
+ A.NativeSource(D,S,H,Drive(S,Checked(As))).main ~ A.NativeSource(D,S,H,PaperUGAdapter(Drive(S,Checked(As)))).main :
+ ={arg,glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob UGO} ==>
+ ={res,glob D,glob S,glob H,glob As,glob Drive,glob Weights,glob FO,glob UGO}].
+proof.
+proc; inline A.NativeSource(D,S,H,Drive(S,Checked(As))).at A.NativeSource(D,S,H,Wrapped).at.
+wp; call monitored_body; call (_ : ={arg} ==> ={FO.h}); first by sim.
+by auto.
+qed.
+
+lemma monitored_source_win law &m :
+ Pr[A.NativeSource(D,S,H,PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : res] =
+ Pr[CheckedSource(D,S,H,As).main(law) @ &m : res].
+proof.
+rewrite -(source_score D S H As law &m).
+have eqv : Pr[A.NativeSource(D,S,H,Drive(S,Checked(As))).main(law) @ &m : res] =
+ Pr[A.NativeSource(D,S,H,PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : res]
+ by byequiv monitored_native_source => //.
+by rewrite eqv.
+qed.
+lemma monitored_declaration law n &m :
+ Pr[A.NativeSource(D,S,H,PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : !(odflt 0 Weights.count<=n)] =
+ Pr[CheckedSource(D,S,H,As).main(law) @ &m : !(UGO.nn<=n)].
+proof.
+have raw : Pr[A.NativeSource(D,S,H,Drive(S,Checked(As))).main(law) @ &m : !(odflt 0 Weights.count<=n)] =
+ Pr[A.NativeSource(D,S,H,PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : !(odflt 0 Weights.count<=n)]
+ by byequiv monitored_native_source => //.
+rewrite -raw.
+byequiv (: ={arg,glob A.NativeSource(D,S,H,Drive(S,Checked(As)))} ==> odflt 0 Weights.count{1}=UGO.nn{2}) => //.
+proc*; inline{2} CheckedSource(D,S,H,As).main; wp.
+call (same_trial (A.NativeSource(D,S,H,Drive(S,Checked(As))))); by auto.
+qed.
+end section Driver.
+
+section QueryCounts.
+declare module D <: A.Tests {-Weights,-Drive,-Stop,-UGO,-FO,-HLog}.
+declare module S <: MS.Scheme {-Weights,-Drive,-Stop,-UGO,-FO,-HLog,-D}.
+declare module As <: Attacker {-Weights,-Drive,-Stop,-UGO,-FO,-HLog,-D,-S}.
+declare module H <: LH.Scheme {-Weights,-Drive,-Stop,-UGO,-FO,-HLog,-D,-S,-As}.
+
+lemma monitored_query_set law (event:bool -> hin fset -> bool) &m :
+ Pr[A.NativeSource(D,S,HLog(H),PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : event res (Drive.qs `|` HLog.q)] =
+ Pr[CheckedSource(D,S,HLog(H),As).main(law) @ &m : event res (Drive.qs `|` HLog.q)].
+proof.
+have raw : Pr[A.NativeSource(D,S,HLog(H),Drive(S,Checked(As))).main(law) @ &m : event res (Drive.qs `|` HLog.q)] =
+ Pr[A.NativeSource(D,S,HLog(H),PaperUGAdapter(Drive(S,Checked(As)))).main(law) @ &m : event res (Drive.qs `|` HLog.q)]
+ by byequiv (monitored_native_source D S As (HLog(H))) => //.
+rewrite -raw; by byequiv (source_observations D S (HLog(H)) As) => //.
+qed.
+end section QueryCounts.
