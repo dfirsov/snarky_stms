@@ -1,5 +1,16 @@
 (* Modular (iii) followed by the four-term RO bound for an extracted
-   reduction equipped with a rewindable implementation of its two phases. *)
+   reduction equipped with a rewindable implementation of its two phases.
+
+   Representation assumption for the paper-level quantifier: for every PPT
+   UF adversary and admissible components, its constructed lottery reduction
+   has a PPT realization As. Its forward execution preserves both phases,
+   including declarations, submissions, aborts and observable oracle calls.
+   This preserves the first declared position count and the distinct lottery
+   queries through final verification. As can restore its private state at
+   each replay point and resume with the prescribed oracle interfaces.
+
+   The theorem below takes As and its contracts as parameters. The bounds
+   on positions and distinct queries still require budgets for the reduction. *)
 require import AllCore Distr List FMap FSet.
 require STMSOracleVCLotteryMachineBounds LotteryCount RealExp.
 clone include STMSOracleVCLotteryMachineBounds.
