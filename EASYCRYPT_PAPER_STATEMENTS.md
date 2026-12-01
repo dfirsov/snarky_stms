@@ -7,9 +7,9 @@ Paper sources through Overleaf `908a98e`. Five theorems, compared at the level o
 | Scope | Proved | Open for fidelity to the paper |
 |---|---|---|
 | Modular STMS | All four probability bounds cover the oracle-aware VC. Part (ii) proves the three paper terms on the paper correctness game under perfect PS completeness. Part (iii) proves all six component terms with the stated coefficients. | Closed for the four probability bounds. |
-| Generic MS interface | Modular (ii), modular (iii), and the standalone hash bound allow MS membership and projection to consult the shared oracle. Schnorr uses public inputs alone. | Both standalone generic lottery bounds still use oracle-free MS membership and projection. |
+| Generic MS interface | Modular (ii) and (iii), both standalone lottery bounds, and the standalone hash bound allow MS membership and projection to query the shared oracle. | Closed for membership and projection. |
 | Standalone Schnorr (i)–(viii) | All in-scope probability bounds use a sampled group, a common lazy oracle, and paper games. | Closed. |
-| Both lottery theorems | Both cover a generic commitment whose setup and evaluation query the shared auxiliary oracle. The source and reductions sample the oracle, with the original four terms and coefficients. | The generic MS interface restriction above applies to both. |
+| Both lottery theorems | Both cover a generic commitment, including oracle-dependent setup and evaluation. The same public reductions work for every sampled auxiliary table, with all four coefficients from the paper. | The standalone games use the query conventions described below. |
 | Lottery fixing only | The bound holds for every formal selector. A transfer lemma covers the paper selector under two premises. | For the actual reduction, prove that projecting the paper prefix preserves its joint law with the valid opening, and that further prefix history gives no additional information about that opening given the formal observation. |
 | Separate Schnorr STMS end-to-end corollary | The original paper UF game is bounded by PS extraction, VC binding, two generated-group DDH advantages, numerical errors and the lottery tail. | Closed for the bounded programs with fixed per-phase budgets. |
 
@@ -19,7 +19,7 @@ The paper also states costs for the reductions in modular (iii) and Schnorr (iv)
 
 **Reading the game transfers.** A paper source game can use a one-sided bound when the goal is an upper bound on its success. A reduction on the right needs its own transfer. The Schnorr projection-UF and modular STMS corollaries now provide those target transfers explicitly. The reductions check publicly visible query conditions locally and forward admissible queries. [MS target transfers](proof/MSPaperTargets.eca) · [Modular STMS corollaries](proof/STMSPaperSecurity.eca)
 
-**Shared interface restriction.** The standalone generic lottery proofs use operators on public inputs for MS message membership and signature projection. The paper permits both algorithms to consult the auxiliary oracle. Modular STMS and the concrete Schnorr bounds cover their respective paper interfaces. [Generic MS interface](proof/MultiSig.eca) · [Oracle-aware relation](proof/STMSOracleVCOpening.eca)
+**Standalone game conventions.** In the generic lottery source, an inadmissible reveal returns an empty answer and the run can continue. The paper ends the run with score zero. The standalone lottery and hash prediction challengers likewise return an empty answer for an inadmissible signing query. The oracle-interface proofs compare experiments under these conventions. A literal aborting-game statement would also need to account for the source budget after an invalid query and show that the target reduction only forwards admissible calls, or wrap it with a proved guard. The separate Schnorr and modular paper-game transfers are described above. [Lottery source](proof/LotteryOracleSource.eca) · [Lottery prediction oracle](proof/LotteryOracleTargets.eca) · [Hash prediction oracle](proof/HashOracleGames.eca)
 
 ## Modular STMS security · `thm:stms-modular-security`
 
@@ -58,15 +58,21 @@ Paper: `appendix/appendixF-lottery-games.tex` · [Proof](proof/LotteryBounds.eca
 
 Both bounds cover $M\ge1$. `CommitmentBounds.lottery_ro_bounds` takes a commitment setup distribution, an arbitrary digest type, a deterministic map on key lists and stakes, and the context encoding. A defined commitment must produce a valid context. Instantiating these parameters with `VC.dsetup` and `STMS.AKey` recovers the STMS games. [Generic binding game](proof/LotteryCommitFix.eca) · [Registry game equivalence](proof/STMSMachineBridge.eca)
 
-The stronger `lottery_sampled_bounds` lets commitment setup and evaluation query the shared auxiliary oracle. The binding reduction restores a saved declaration and evaluates both openings with that same oracle. The final bound has $\sqrt{Q_{\mathrm{lot}}\Pr[\mathrm{Binding}]}$, where the probability includes sampling the oracle. The theorem permits any lossless auxiliary-oracle distribution. [Sampled binding theorem](proof/LotterySampledBounds.eca) · [Square-root averaging](proof/LotteryExpectation.ec)
+The most general statement is `LotteryOracleBounds.lottery_ro_bounds`. Both membership and projection query the shared auxiliary oracle. Commitment setup and evaluation use the same oracle, including when the binding reduction restores a saved declaration and evaluates the two openings. For any lossless auxiliary-oracle distribution, the checked inequality is
 
-The binding proof uses adversary snapshots and termination of the replay loop from every state. The reference replay can be initialized with any commitment table. Its termination transfers to each conditional proof, and the same public reduction runs in every environment. The remaining generic MS restriction is listed in the summary table. [Replay transfer](proof/LotteryEnvironmentFamily.eca) · [Conditional bound](proof/LotteryPointwise.eca)
+$$
+\Pr[\mathrm{UnGrind}]\le
+\sqrt{Q_{\rm lot}\Pr[\mathrm{Binding}]}
++\Pr[\mathrm{ProjCanon}]
++NQ_{\rm lot}\Pr[\mathrm{ProjPred}]
++Q_{\rm lot}\,\mathrm{BT}(n,\phi(\alpha),t).
+$$
+
+Each probability includes the auxiliary-oracle draw. The budget counts distinct lottery queries in the source, including final verification. The binding proof uses adversary snapshots and termination of the replay loop used by the public reduction. EasyCrypt transfers that termination to each conditional proof. [Sampled binding theorem](proof/LotteryOracleBounds.eca) · [Replay and budget transfer](proof/LotteryOraclePointwise.eca) · [Square-root averaging](proof/LotteryExpectation.ec)
 
 ## Lottery from fixing · `thm:lottery-ro-fixing`
 
-**What maps.** `lottery_sampled_fixing` permits commitment setup and evaluation to query the shared auxiliary oracle. All games sample from the same arbitrary lossless auxiliary-oracle law. The reductions are fixed before sampling. The real source budgets include finalization, and the proof conditions them on supported environments. [Sampled fixing theorem](proof/LotterySampledBounds.eca) · [Budget transfer](proof/LotterySampledBudget.eca)
-
-`lottery_ro_fixing` has the four terms and the paper's order of quantifiers. The reductions B_fix, B_can and B_pp are fixed modules, and the bound holds for every formal selector. Q_lot is counted as in the binding theorem.
+**What maps.** `LotteryOracleBounds.lottery_ro_fixing` replaces the square-root binding term above with $\Pr[\mathrm{Fix}^{E}]$. All three reductions are fixed before the oracle draw, and the inequality holds for every formal selector $E$. Membership, projection, commitment setup and commitment evaluation have the same oracle access as in the binding bound. [Sampled fixing theorem](proof/LotteryOracleBounds.eca) · [Source budget](proof/LotteryOracleMixture.eca)
 
 Paper: `appendix/appendixF-lottery-games.tex` · [Proof](proof/LotteryBounds.eca) · [Selector transfer](proof/LotteryCommitSelector.eca)
 

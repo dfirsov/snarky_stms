@@ -52,7 +52,11 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
        proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedProjection.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/SchnorrSTMSGeneratedDDH.eca proof/SchnorrSTMSGeneratedHandles.eca proof/SchnorrSTMSGeneratedSigning.eca proof/SchnorrSTMSGeneratedChallenges.eca proof/SchnorrSTMSGeneratedFuel.eca proof/SchnorrSTMSGeneratedBounded.eca proof/SchnorrSTMSGeneratedLottery.eca proof/SchnorrSTMSGeneratedCanonicity.eca proof/SchnorrSTMSGeneratedPrediction.eca proof/SchnorrSTMSGeneratedPredictionCounts.eca proof/SchnorrSTMSGeneratedScheduler.eca proof/SchnorrSTMSGeneratedCore.eca proof/SchnorrSTMSGeneratedLotteryCaps.eca proof/SchnorrSTMSGeneratedStages.eca $(SAMPLED_EXECUTION) proof/SchnorrSTMSGeneratedFinal.eca proof/Consistency.ec \
        proof/STMSOracleVCLottery.eca proof/STMSOracleVCCoverageHybrid.eca proof/STMSOracleVCReserved.eca \
-       proof/STMSOracleVCModularCorrectness.eca proof/LotterySampledBounds.eca
+       proof/STMSOracleVCModularCorrectness.eca proof/LotterySampledBounds.eca \
+       proof/LotteryOracleSource.eca proof/LotteryOracleReductions.eca proof/LotteryOracleCore.eca \
+       proof/LotteryOracleReplay.eca proof/LotteryOracleTargets.eca proof/LotteryOracleCanonicity.eca \
+       proof/LotteryOraclePrediction.eca proof/LotteryOracleFamily.eca proof/LotteryOracleExperiments.eca \
+       proof/LotteryOraclePointwise.eca proof/LotteryOracleMixture.eca proof/LotteryOracleBounds.eca
 
 .PHONY: check
 check: $(SAMPLED_EXECUTION)
