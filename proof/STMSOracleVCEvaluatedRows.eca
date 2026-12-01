@@ -1,0 +1,50 @@
+(* Rows for the other honest positions are computed through the public
+   signing, projection, and evaluation procedures of the reduction. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCGenerationRank.
+clone include STMSOracleVCGenerationRank.
+
+module EvaluatedRow (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) = {
+ proc run(p:ms_pp,k:hk,s:sk,x:ms_msg) : int list = {
+   var sig0,z,l,v,j,row;
+   sig0 <@ MSc(O).sig(p,s,x);
+   z <@ J(O).proj(p,sig0);
+   row <- []; j <- 1;
+   while (j<=n) {
+     l <- if z=None then None else enc_lot x j (oget z);
+     v <- M;
+     if (l<>None) { v <@ H(O).eval(k,oget l); }
+     row <- row++[v]; j <- j+1;
+   }
+   return row;
+ }
+}.
+section RealRow.
+declare module J <: OracleProjection {-FO}.
+declare module MSc <: MS.Scheme {-FO,-J}.
+declare module H <: LH.Scheme {-FO,-J,-MSc}.
+declare axiom projection h p sig0 : phoare [J(FO).proj : arg=(p,sig0) /\ FO.h=h ==> res=project_at h p sig0]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+lemma other_honest_row h p0 k0 sk0 vk0 x0 :
+ kp_valid h p0 sk0 vk0 => domain_at h p0 x0 =>
+ phoare [EvaluatedRow(J,MSc,H,FO).run : arg=(p0,k0,sk0,x0) /\ FO.h=h ==>
+ res=lrow h p0 k0 sk0 vk0 x0]=1%r.
+proof.
+move=> hk hd; proc.
+while ((p,k,s,x)=(p0,k0,sk0,x0) /\ FO.h=h /\ z=projf h p0 sk0 x0 /\ 1<=j<=n+1 /\
+ row=map (lval h p0 k0 sk0 vk0 x0) (range 1 j)) (n+1-j).
++ move=> step; exlim j => j0; sp; rcondt 1.
+  - by auto => />; smt(encoded).
+  wp; call (hash_value h k0 (oget (enc_lot x0 j0 (oget (projf h p0 sk0 x0))))).
+  auto => /> &m *; rewrite (rangeSr 1 j0) 1:/# map_rcons -cats1 /lval; smt(encoded).
+wp; ecall (projection h p0 sig0); call (honest_signature h p0 sk0 vk0 x0).
+auto => />; rewrite /lrow /lval; smt(range_geq ge1_t t_le_n).
+by auto => />.
+qed.
+end section RealRow.

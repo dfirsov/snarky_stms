@@ -1,0 +1,100 @@
+(* The adversary for modular correctness. It receives the reserved public
+   key and queries the RandExt challenger only through its public ports. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCEvaluatedRows.
+clone include STMSOracleVCEvaluatedRows.
+
+module CoverageForward (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (O:MS.Oracle) (Q:REOracles) = {
+ proc gen = FwdR(MSc,H,P,O,Q).gen
+ proc corrupt = FwdR(MSc,H,P,O,Q).corrupt
+ proc sign(i:int,m:msg,vks:vk option list) : STMS.row option = {
+   var r;
+   if (i=GR.ri) { r <@ ReservedSigning(V,J,MSc,H,P,O,Q).sign(i,m,vks); }
+   else { r <@ STMS.STMSO(OracleSTMS(V,J,MSc,H,P),O).sign(i,m,vks); }
+   return r;
+ }
+}.
+
+module CoveragePrefix (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) =
+ CorrPrefix(OracleSTMS(V,J,MSc,H,P),A,O) with {
+ proc run [
+   ^w<@ ~ { w <@ A(O,CoverageForward(V,J,MSc,H,P,O,Q)).setw(STMS.STMSO.pp); }
+   ^if.^v<@ ~ { v <@ A(O,CoverageForward(V,J,MSc,H,P,O,Q)).find(); }
+ ]
+}.
+
+module CoverageGate (V:OracleVC) (O:MS.Oracle) = {
+ proc test(p:rpp,ws:int list,nn:int,ww:int,sg:(topic * vk option list,int fset) fmap,
+           v:corr_output,tt:int fset) : bool = {
+   var a,other,ok;
+   a <@ Keys(V,O).make(p.`3,v.`1,ws);
+   ok <- size v.`1=nn /\ a=Some v.`2 /\ mdom v.`2 v.`3 /\ beta_*ww%r <= (STMS.stake ws tt)%r;
+   if (ok) { other <@ OtherRegistry(V,O).find(p.`3,ws,v.`2,v.`1,logged sg); ok <- other=None; }
+   return ok;
+ }
+}.
+
+module CoverageRows (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) (Q:REOracles) = {
+ proc run(p:ms_pp,k:hk,x:ms_msg,tt:int fset) : int list list = {
+   var rows,left,i,row;
+   rows <- []; left <- elems tt;
+   while (left<>[]) {
+     i <- head witness left; left <- behead left;
+     if (oget GR.gid.[i]<GR.kk) { row <$ dlist [0..M-1] n; }
+     else {
+       if (i=GR.ri) { row <@ ChallengeRow(Q).run(x); }
+       else { row <@ EvaluatedRow(J,MSc,H,O).run(p,k,oget STMS.STMSO.sk.[i],x); }
+     }
+     rows <- rows++[row];
+   }
+   return rows;
+ }
+}.
+
+module CoverageReduction (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) = {
+ proc guess(hk:hk,pms:ms_pp,vk:vk) : bool = {
+   var pvc,q,r,v,tt,b,ok,rows;
+   GR.kk <$ [1..qgen]; GR.gc <- 0; GR.gid <- empty;
+   GR.ri <- 0; GR.vkr <- vk; GR.bad <- false;
+   pvc <@ V(O).setup();
+   q <@ P(OracleRS(V,J,MSc,H,O),O).setup((pms,hk,pvc));
+   r <@ CoveragePrefix(V,J,MSc,H,P,A,O,Q).run(((pms,hk,pvc),q));
+   b <$ {0,1};
+   if (r<>None /\ !GR.bad) {
+     v <- oget r; tt <- tset STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v.`1 v.`3 v.`4;
+     if (GR.ri \in tt) {
+       ok <@ CoverageGate(V,O).test((pms,hk,pvc),STMS.STMSO.ws,STMS.STMSO.nn,STMS.STMSO.ww,STMS.STMSO.sgnd,v,tt);
+       if (ok) {
+         rows <@ CoverageRows(J,MSc,H,O,Q).run(pms,hk,enc_top v.`3.`1,tt);
+         b <- t<=cover (ths_of STMS.STMSO.ws STMS.STMSO.ww tt) rows;
+       }
+     }
+   }
+   return b;
+ }
+}.
+
+section PublicGate.
+declare module V <: OracleVC {-FO}.
+lemma gate_score h (pp0:rpp) ws0 nn0 ww0 sg0 (v0:corr_output) tt0 :
+ setup_ok h pp0.`3 =>
+ (forall pv y, phoare [V(FO).commit : arg=(pv,y) /\ FO.h=h /\ setup_ok h pv /\ admissible y ==>
+ res<>None /\ (oget res).`1=cv h pv y]=1%r) =>
+ phoare [CoverageGate(V,FO).test : arg=(pp0,ws0,nn0,ww0,sg0,v0,tt0) /\ FO.h=h ==>
+ res=(terminal_pass h pp0 v0.`1 ws0 nn0 ww0 v0.`2 v0.`3 tt0 /\
+ !has (matches h pp0.`3 ws0 v0.`2 v0.`1) (logged sg0))]=1%r.
+proof.
+move=> hs hc; proc.
+seq 2 : ((p,ws,nn,ww,sg,v,tt)=(pp0,ws0,nn0,ww0,sg0,v0,tt0) /\ FO.h=h /\
+ ok=terminal_pass h pp0 v0.`1 ws0 nn0 ww0 v0.`2 v0.`3 tt0) 1%r 1%r 0%r 0%r => //.
++ wp; call (make_value V h pp0.`3 v0.`1 ws0 hc); by auto => />; rewrite /terminal_pass /#.
+if; last by auto => /> /#.
+wp; call (search_value V h pp0.`3 ws0 v0.`2 v0.`1 (logged sg0) hs hc); by auto => /> /#.
+hoare; wp; call (_ : arg=(pp0.`3,v0.`1,ws0) /\ FO.h=h /\ setup_ok h pp0.`3 ==> res=keyval h pp0.`3 v0.`1 ws0).
++ by conseq (make_value V h pp0.`3 v0.`1 ws0 hc).
+by auto => />; rewrite /terminal_pass /#.
+qed.
+end section PublicGate.
