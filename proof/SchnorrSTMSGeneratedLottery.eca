@@ -1,0 +1,101 @@
+(* Lottery security on the bounded, sampled-group Schnorr driver. *)
+require import AllCore List FSet FMap Distr RealExp.
+require SchnorrSTMSGeneratedBounded.
+clone include SchnorrSTMSGeneratedBounded.
+
+clone T.SchedulerBudget as Schedule with
+ op kernel_cap = max 0 (max raw_steps (max proof_steps extractor_steps)).
+clone Schedule.DriverQueries as DriverCounts.
+
+lemma scheduler_budget : 0<=Schedule.kernel_cap /\
+ (forall x, T.abudget x<=Schedule.kernel_cap) /\
+ (forall x, T.pbudget x<=Schedule.kernel_cap) /\
+ (forall x, T.xbudget x<=Schedule.kernel_cap).
+proof. rewrite /Schedule.kernel_cap /T.abudget /T.raw_budget /T.pbudget /T.xbudget; smt(). qed.
+
+lemma native_sig_ll (O <: T.MS.Oracle) : islossless O.get => islossless Native(O).sig.
+proof.
+move=> ho; proc; inline NativeOracle(O).get; wp; call ho; wp; rnd; wp; call ho.
+auto => />; apply N.F.DZmodP.dunifin_ll.
+qed.
+lemma native_gen_ll (O <: T.MS.Oracle) : islossless Native(O).gen.
+proof. by proc; auto => />; apply N.native_nz_ll. qed.
+
+section Lottery.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom lottery_encoding k x : T.hpar (T.hq k x)=Some(k,x).
+declare axiom topic_domain p tp : T.MS.msp p (T.enc_top tp).
+
+lemma sampled_driver_lottery &m : T.phi_exp =>
+ 7*Schedule.budget_stride+max 0 T.t<=T.qlot => T.nmax<=T.nN =>
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res]
+ <= sqrt (T.qlot%r * Pr[T.ComBinding(T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res])
+  + Pr[T.ProjCanon(Native,T.BCan(Native,Hash,T.BlotScheduler)).main() @ &m : res]
+  + (T.nN*T.qlot)%r * Pr[T.MS.ProjPred(Native,T.FO,T.BPP(Native,Hash,T.BlotScheduler)).main() @ &m : res]
+  + T.qlot%r * LotteryCount.bt T.n (T.phi T.alpha) T.t.
+proof.
+move=> hphi hq hn; have [hc [ha [hp hx]]] := scheduler_budget.
+have hf : islossless T.FO.get by proc; auto.
+have hw : islossless T.OmW(T.OmO).get by proc; inline T.OmO.get; sp; match; auto.
+have <- : Pr[T.LotUnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res]=
+ Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m : res]
+ by byequiv (T.registry_ungrind T.FO Native Hash (T.Drive(Native,T.BlotScheduler))).
+have <- : Pr[T.LotBinding(T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res]=
+ Pr[T.ComBinding(T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler))).main() @ &m : res]
+ by byequiv (T.registry_binding (T.CFix(T.ALI(Native,Hash),T.BFix(T.BlotScheduler)))).
+apply (T.lottery_ro_bounds Native Hash T.BlotScheduler).
++ exact lottery_encoding.
++ move=> k x g; conseq (modular_hash_det k x g) => />; rewrite /T.eval_f /T.hval; smt().
++ conseq hash_gen_noH => />.
++ conseq native_setup_noH => />.
++ conseq native_gen_noH => />.
++ conseq native_sig_noH => />.
++ conseq native_check_noH => />.
++ conseq native_ver_noH => />.
++ conseq native_akey_noH => />.
++ conseq native_asig_noH => />.
++ conseq native_aver_noH => />.
++ exact native_stateless.
++ exact hash_stateless.
++ exact modular_ver_det.
++ exact sampled_setup_valid.
++ move=> p; conseq (sampled_gen_valid p) => />.
++ move=> p s v m g; conseq (sampled_sig_projection p s m) => />.
++ move=> h p s v m hv _; exact (sampled_projection_value h p s v m hv).
++ exact topic_domain.
++ exact (native_sig_ll T.FO hf).
++ exact (native_setup_ll T.FO).
++ exact (native_gen_ll T.FO).
++ exact (native_ver_ll T.FO hf).
++ by proc; auto => />; apply keys_ll.
++ smt(Schedule.budget_stride_positive).
++ smt(T.ge1_nmax).
++ have hb := DriverCounts.driver_qlot_bound Native Hash hc ha hp hx hq; bypr => &m0 _.
+  have -> : Pr[T.LotUnGrind(Native,T.HLog(Hash),T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m0 :
+    !(card (T.Drive.qs `|` T.HLog.q)<=T.qlot)]=
+   Pr[T.UnGrind(Native,T.HLog(Hash),T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m0 :
+    !(card (T.Drive.qs `|` T.HLog.q)<=T.qlot)]
+   by byequiv (T.registry_ungrind T.FO Native (T.HLog(Hash)) (T.Drive(Native,T.BlotScheduler))).
+  byphoare => //; hoare; conseq hb => /> /#.
++ have hb := DriverCounts.driver_registry_size Native Hash hc ha hp hx; bypr => &m0 _.
+  have -> : Pr[T.LotUnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m0 : !(T.UGO.nn<=T.nN)]=
+   Pr[T.UnGrind(Native,Hash,T.FO,T.Drive(Native,T.BlotScheduler)).main() @ &m0 : !(T.UGO.nn<=T.nN)]
+   by byequiv (T.registry_ungrind T.FO Native Hash (T.Drive(Native,T.BlotScheduler))).
+  byphoare => //; hoare; conseq hb => /> /#.
++ exact hphi.
++ move=> g; proc; auto.
++ exact (T.scheduler_rewindable T.OmO (T.ALI(Native,Hash,T.OmO))).
++ have ca := compiled_start_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll.
+  have cs := compiled_step_ll keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll.
+  exact (T.machine_As_ll Native Hash (native_setup_ll (T.OmW(T.OmO)))
+   (native_akey_ll (T.OmW(T.OmO))) (native_asig_ll (T.OmW(T.OmO))) (native_aver_ll (T.OmW(T.OmO)) hw)
+   (native_ver_ll (T.OmW(T.OmO)) hw) (native_gen_ll (T.OmW(T.OmO))) (native_sig_ll (T.OmW(T.OmO)) hw)
+   keys_ll ca cs pstart_ll pstep_ll xstart_ll xstep_ll).
+qed.
+end section Lottery.
