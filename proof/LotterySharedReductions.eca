@@ -1,0 +1,225 @@
+(* Concrete lottery reductions run the public commitment on the auxiliary
+   oracle supplied by their challenger, including during replay. *)
+require import AllCore List FSet FMap Distr.
+require LotteryConditioned.
+clone include LotteryConditioned.
+
+module SharedCore (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI)
+ (HO:C.HOr) (UO:C.UOr) = C.UCore(As,O,AL,HO,UO) with {
+ proc fq  [ ^c<- ~ { c <@ Com(O).eval(pvc,vks,ws); } ]
+ proc fin [ ^c<- ~ { c <@ Com(O).eval(pvc,vks,ws); } ]
+}.
+
+section Execution.
+declare module As <: C.Adv_UGS {-L.FO,-C.UCore,-C.UOL,-SharedCore}.
+declare module Com <: CommitEval {-L.FO,-C.UCore,-C.UOL,-SharedCore,-As}.
+declare module Algorithms <: C.FAlg {-L.FO,-C.UCore,-C.UOL,-SharedCore,-As,-Com}.
+declare module HO <: C.HOr {-L.FO,-C.UCore,-C.UOL,-SharedCore,-As,-Com,-Algorithms}.
+local module AL = Algorithms(C.OmO).
+local module UO = C.UOL(AL).
+local module Left = SharedCore(As,Com,C.OmO,AL,HO,UO).
+local module Right = C.UCore(As,C.OmO,AL,HO,UO).
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+
+local lemma first_input : equiv [Left.fq ~ Right.fq :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob AL,glob C.UOL,glob L.FO}].
+proof.
+proc.
+seq 5 5 : (#pre /\ ={u,vks,sl,r}).
++ by auto => />.
+exlim Left.pvc{1},vks{1},Left.ws{1} => p ks ws0.
+seq 1 1 : (#pre /\ ={c}).
++ wp; call{1} (evaluate_public fixed p ks ws0); by auto => /> /#.
+by sim.
+qed.
+
+local lemma finalize : equiv [Left.fin ~ Right.fin :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob HO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; seq 4 4 : (#pre /\ ={u,vks,sl,b}); first by auto => />.
+exlim Left.pvc{1},vks{1},Left.ws{1} => p ks ws0.
+seq 1 1 : (#pre /\ ={c}).
++ wp; call{1} (evaluate_public fixed p ks ws0); by auto => /> /#.
+by sim.
+qed.
+local lemma peek : equiv [Left.peek ~ Right.peek :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob AL,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.fin ~ Right.fin : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob HO,glob C.UOL,glob L.FO})
+ (Left.fq ~ Right.fq : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob AL,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq first_input => /> /#.
+conseq finalize => /> /#.
+qed.
+
+local lemma advance : equiv [Left.complete ~ Right.complete :
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob AL,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; if; first by auto => />.
++ by sim / (C.omega L.FO.h{1}=fixed).
+if; [by auto => /> | | by auto => />].
+wp; call finalize; by auto => /> /#.
+qed.
+
+lemma shared_next : equiv [SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).next ~ C.UCore(As,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).next :
+ ={arg} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob Algorithms,glob HO,glob C.UOL,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob Algorithms,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.complete ~ Right.complete : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO})
+ (Left.peek ~ Right.peek : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq advance => /> /#.
+conseq peek => /> /#.
+qed.
+
+lemma shared_init : equiv [SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init ~ C.UCore(As,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init :
+ ={arg,glob As,glob Algorithms,glob HO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob Algorithms,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.peek ~ Right.peek : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq peek => /> /#.
+qed.
+
+lemma shared_init2 : equiv [SharedCore(As,Com,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init2 ~ C.UCore(As,C.OmO,Algorithms(C.OmO),HO,C.UOL(Algorithms(C.OmO))).init2 :
+ ={arg,glob As,glob Algorithms,glob HO,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ (glob SharedCore){1}=(glob C.UCore){2} /\ ={res,glob As,glob Algorithms,glob HO,glob C.UOL,glob L.FO}].
+proof.
+proc; sim (Left.peek ~ Right.peek : (glob SharedCore){1}=(glob C.UCore){2} /\ ={glob As,glob AL,glob HO,glob C.UOL,glob L.FO}) / (C.omega L.FO.h{1}=fixed).
+conseq peek => /> /#.
+qed.
+end section Execution.
+
+(* Both snapshots use the existing fixing-game state type. Only the core
+   holding the live registers changes. The auxiliary table is never saved. *)
+module SharedFix (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI) = {
+  proc init = SharedCore(As,Com,O,AL,C.HL,C.UOL(AL)).init
+  proc next = SharedCore(As,Com,O,AL,C.HL,C.UOL(AL)).next
+
+  proc getState() : C.fstate = {
+    var a;
+
+    a <@ As(O, AL).getState();
+    return (a, {| C.bv_pms  = SharedCore.pms; C.bv_pvc = SharedCore.pvc; C.bv_hk = SharedCore.hk;
+                  C.bv_ws   = SharedCore.ws;  C.bv_nn  = SharedCore.nn;  C.bv_ww = SharedCore.ww;
+                  C.bv_sk   = C.UOL.sk;    C.bv_vk  = C.UOL.vk;    C.bv_hon = C.UOL.hon;
+                  C.bv_cor  = C.UOL.cor;   C.bv_rvld = C.UOL.rvld;
+                  C.bv_lt   = SharedCore.lt;  C.bv_dc  = SharedCore.dc;  C.bv_kd = SharedCore.kd;
+                  C.bv_st   = SharedCore.st;  C.bv_ph  = SharedCore.ph;  C.bv_fo = SharedCore.fo;
+                  C.bv_ok1  = SharedCore.ok1; C.bv_wn  = SharedCore.wn;  C.bv_lw = SharedCore.lw;
+                  C.bv_yw   = SharedCore.yw |});
+  }
+
+  proc setState(s : C.fstate) : unit = {
+    As(O, AL).setState(s.`1);
+    SharedCore.pms <- s.`2.`C.bv_pms;
+    SharedCore.pvc <- s.`2.`C.bv_pvc;
+    SharedCore.hk  <- s.`2.`C.bv_hk;
+    SharedCore.ws  <- s.`2.`C.bv_ws;
+    SharedCore.nn  <- s.`2.`C.bv_nn;
+    SharedCore.ww  <- s.`2.`C.bv_ww;
+    C.UOL.sk    <- s.`2.`C.bv_sk;
+    C.UOL.vk    <- s.`2.`C.bv_vk;
+    C.UOL.hon   <- s.`2.`C.bv_hon;
+    C.UOL.cor   <- s.`2.`C.bv_cor;
+    C.UOL.rvld  <- s.`2.`C.bv_rvld;
+    SharedCore.lt  <- s.`2.`C.bv_lt;
+    SharedCore.dc  <- s.`2.`C.bv_dc;
+    SharedCore.kd  <- s.`2.`C.bv_kd;
+    SharedCore.st  <- s.`2.`C.bv_st;
+    SharedCore.ph  <- s.`2.`C.bv_ph;
+    SharedCore.fo  <- s.`2.`C.bv_fo;
+    SharedCore.ok1 <- s.`2.`C.bv_ok1;
+    SharedCore.wn  <- s.`2.`C.bv_wn;
+    SharedCore.lw  <- s.`2.`C.bv_lw;
+    SharedCore.yw  <- s.`2.`C.bv_yw;
+  }
+}.
+
+section FixingReduction.
+declare module Algorithms <: C.FAlg {-L.FO,-C.Fix,-C.FRun,-C.CFix,-C.UCore,-C.UOL,-SharedCore}.
+declare module As <: C.Adv_UGS {-L.FO,-C.Fix,-C.FRun,-C.CFix,-C.UCore,-C.UOL,-SharedCore,-Algorithms}.
+declare module Com <: CommitEval {-L.FO,-C.Fix,-C.FRun,-C.CFix,-C.UCore,-C.UOL,-SharedCore,-As,-Algorithms}.
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+local module AL = Algorithms(C.OmO).
+local module B = SharedFix(As,Com).
+local module Fixed = C.BFix(As).
+local module Routed = MachineOn(C.OmO,Algorithms,B).
+local module Replay = SharedReplay(Algorithms,B,Com,C.OmO).
+
+local lemma answer : equiv [C.Fix(Algorithms,Routed).answer ~ C.Fix(Algorithms,Fixed).answer :
+ ={arg,glob As,glob C.Fix,glob C.UOL} /\ (glob SharedCore){1}=(glob C.UCore){2} ==>
+ ={res,glob As,glob C.Fix,glob C.UOL} /\ (glob SharedCore){1}=(glob C.UCore){2}].
+proof.
+proc; inline Routed(C.OmO,AL).getState Fixed(C.OmO,AL).getState; by sim.
+qed.
+local lemma loop : equiv [C.FRun(Algorithms,Routed).loop ~ C.FRun(Algorithms,Fixed).loop :
+ ={glob As,glob Algorithms,glob C.Fix,glob C.FRun,glob C.UOL,glob L.FO} /\
+ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed ==>
+ ={glob As,glob Algorithms,glob C.Fix,glob C.FRun,glob C.UOL,glob L.FO} /\ (glob SharedCore){1}=(glob C.UCore){2}].
+proof.
+proc; while (={glob As,glob Algorithms,glob C.Fix,glob C.FRun,glob C.UOL,glob L.FO} /\
+ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed); last by auto => />.
+seq 1 1 : (={glob As,glob Algorithms,glob C.Fix,glob C.FRun,glob C.UOL,glob L.FO} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed); last by if; [auto => /> | call answer; auto => /> | auto => />].
+call (shared_next As Com Algorithms C.HL evaluate_public); by auto => />.
+qed.
+
+local module InstalledStart = {
+ proc run(p:L.vc_pp) : unit = {
+   C.Fix.pvc <- p;
+   C.Fix.k <- 0; C.Fix.tr <- []; C.Fix.decl <- empty; C.Fix.pre <- empty; C.Fix.fl <- false;
+   C.FRun.s <@ Fixed(C.OmO,AL).init(p);
+   C.FRun.r <- C.RDeclare;
+   if (C.is_ask C.FRun.s) { C.FRun.r <@ C.Fix(Algorithms,Fixed).answer(C.ask_of C.FRun.s); }
+ }
+}.
+local lemma start : equiv [Replay.start ~ InstalledStart.run :
+ ={arg,glob As,glob Algorithms,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==>
+ ={glob As,glob Algorithms,glob C.FRun,glob C.Fix,glob C.UOL,glob L.FO} /\ (glob SharedCore){1}=(glob C.UCore){2}].
+proof.
+proc; seq 8 8 : (={glob As,glob Algorithms,glob C.FRun,glob C.Fix,glob C.UOL,glob L.FO} /\ (glob SharedCore){1}=(glob C.UCore){2}).
++ wp; call (shared_init As Com Algorithms C.HL evaluate_public); by auto => />.
+by if; [auto => /> | call answer; auto => /> | auto => />].
+qed.
+local module Plain = C.CFix(Algorithms,Fixed) with {
+ proc find [1 ~ { InstalledStart.run(pvc); }]
+}.
+local lemma replay : equiv [Replay.find ~ Plain.find :
+ ={arg,glob As,glob Algorithms,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res}].
+proof.
+proc.
+seq 4 4 : (={glob As,glob Algorithms,glob C.FRun,glob C.Fix,glob C.UOL,glob L.FO,pvc,out} /\
+ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed).
++ wp; call loop; call start; by auto.
+if; [by auto | | by auto].
+sp; exlim pvc{1},y{1} => p0 y0.
+seq 1 0 : (={glob As,glob Algorithms,glob C.FRun,glob C.Fix,glob C.UOL,glob L.FO,pvc,out,y} /\
+ (glob SharedCore){1}=(glob C.UCore){2} /\ C.CFix.l{1}=Plain.l{2} /\ C.omega L.FO.h{1}=fixed /\ d{1}=evaluate fixed pvc{2} y{2}.`1 y{2}.`2).
++ call{1} (evaluate_public fixed p0 y0.`1 y0.`2); by auto => /> /#.
+if; [by auto => /> /# | | by auto].
+seq 7 7 : (={glob As,glob Algorithms,glob C.FRun,glob C.Fix,glob C.UOL,glob L.FO,pvc,out,y} /\
+ (glob SharedCore){1}=(glob C.UCore){2} /\ C.CFix.l{1}=Plain.l{2} /\ C.omega L.FO.h{1}=fixed).
++ call loop; wp; inline B(C.OmO,AL).setState Fixed(C.OmO,AL).setState; wp; call (: true); by auto => /> /#.
+if; [by auto | | by auto].
+sp; exlim pvc{1},y2{1} => p1 yy.
+wp; call{1} (evaluate_public fixed p1 yy.`1 yy.`2); by auto => /> /#.
+qed.
+local module PlainBinding = C.LotBinding(Plain) with { proc main [ 1 + ^ { L.FO.init(); } ] }.
+lemma concrete_binding_at &m :
+ Pr[Binding(SharedReplay(Algorithms,SharedFix(As,Com),Com)).at(fixed) @ &m : res] =
+ Pr[C.LotBinding(C.CFix(Algorithms,C.BFix(As))).main() @ &m : res].
+proof.
+have -> : Pr[Binding(SharedReplay(Algorithms,SharedFix(As,Com),Com)).at(fixed) @ &m : res]=Pr[PlainBinding.main() @ &m : res].
++ byequiv (: ={glob As,glob Algorithms} /\ arg{1}=fixed ==> ={res}) => //; proc.
+  seq 1 1 : (={glob As,glob Algorithms,glob L.FO} /\ C.omega L.FO.h{1}=fixed).
+  - call fixed_install; by auto.
+  proc change {1} 1 : {p <$ dmap setup_coins (setup fixed); }; first by rnd; skip => /> &1 ->.
+  wp; call replay; by rnd; auto => /> /#.
+byequiv (: ={glob As,glob Algorithms} ==> ={res}) => //; proc.
+inline Plain.find InstalledStart.run C.CFix(Algorithms,Fixed).find C.FRun(Algorithms,Fixed).start.
+swap{2} 4 -3; by sim.
+qed.
+end section FixingReduction.
