@@ -1,0 +1,96 @@
+(* The registration order in the real correctness experiment is the
+   generation number used by the reserved-key reduction. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCReservation.
+clone include STMSOracleVCReservation.
+
+op numbering (ids:int list) (hon cor:int fset) (gc:int) (ranks:(int,int) fmap) =
+ gc=size ids /\
+ (forall i, i \in ids => (i \in hon \/ i \in cor) /\ ranks.[i]=Some (index i ids+1)) /\
+ (forall i, i \in hon => i \in ids).
+
+lemma numbering_initial : numbering [] fset0 fset0 0 empty.
+proof. rewrite /numbering; smt(in_fset0). qed.
+lemma numbering_append ids hon cor gc ranks i :
+ numbering ids hon cor gc ranks => i \notin hon => i \notin cor =>
+ numbering (ids++[i]) (hon `|` fset1 i) cor (gc+1) ranks.[i<-gc+1].
+proof.
+rewrite /numbering => -[hgc [old keys]] hh hc.
+have fresh : !(i \in ids) by smt().
+split; first by rewrite size_cat /= /#.
+split.
++ move=> k; rewrite mem_cat mem_seq1 index_cat get_setE in_fsetU in_fset1.
+  case: (k=i) => [->> | /negbTE ne] /=; first by rewrite fresh index_head /#.
+  by move=> hk; have := old k; smt().
+move=> k; rewrite in_fsetU in_fset1 mem_cat mem_seq1; smt().
+qed.
+lemma numbering_corrupt ids hon cor gc ranks i : numbering ids hon cor gc ranks =>
+ numbering ids (hon `\` fset1 i) (cor `|` fset1 i) gc ranks.
+proof. rewrite /numbering; smt(in_fsetU in_fsetD in_fset1). qed.
+
+module ReservationPrefix (S:STMS.Scheme) (A:STMS.Adv_AggCorr) (K:GenAt) =
+ CorrPrefix(S,A,FO) with {
+ proc run [
+   ^w<@ ~ { w <@ A(FO,ReservationOracles(S,K)).setw(STMS.STMSO.pp); }
+   ^if.^v<@ ~ { v <@ A(FO,ReservationOracles(S,K)).find(); }
+ ]
+}.
+
+section Generation.
+declare module V <: OracleVC {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-GenerationOrder,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+declare axiom gen_dist : equiv [MSc(FO).gen ~ GenD.gen :
+ ={arg,glob MSc,FO.h} ==> ={res,glob MSc,FO.h}].
+local module S = OracleSTMS(V,J,MSc,H,P).
+lemma ranked_gen : equiv [GenerationOrder(OracleSTMS(V,J,MSc,H,P),FO).gen ~ Reservation.LazyGeneration(MSc).gen :
+ ={arg,glob MSc,FO.h,glob STMS.STMSO} /\ numbering GenerationOrder.ids{1} STMS.STMSO.hon{1} STMS.STMSO.cor{1} GR.gc{2} GR.gid{2} ==>
+ ={res,glob MSc,FO.h,glob STMS.STMSO} /\ numbering GenerationOrder.ids{1} STMS.STMSO.hon{1} STMS.STMSO.cor{1} GR.gc{2} GR.gid{2}].
+proof.
+proc; inline STMS.STMSO(S,FO).gen S(FO).kgen.
+case (1<=i{1}<=STMS.STMSO.nn{1} /\ i{1} \notin STMS.STMSO.hon{1} /\ i{1} \notin STMS.STMSO.cor{1}).
++ rcondt{1} 1; first by auto.
+  rcondt{1} ^if; first by auto.
+  rcondt{1} ^if; first by auto.
+  rcondt{2} ^if; first by auto.
+  rcondt{2} ^if; first by auto.
+  sp; if{2}; wp; [call gen_dist | call (: ={FO.h}); first by sim];
+    auto => /> &2 ranks ids hh hm _ _ hn hc *;
+    apply (numbering_append ids STMS.STMSO.hon{2} STMS.STMSO.cor{2} (size ids) ranks i{2} _ hn hc);
+    by rewrite /numbering.
+rcondf{1} 1; first by auto.
+sp; if; first by auto.
++ rcondf{1} ^if; first by auto => /> /#.
+  rcondf{2} ^if; first by auto => /> /#.
+  by auto.
+by auto.
+qed.
+
+local module Lazy = ReservationOracles(S,Reservation.LazyGeneration(MSc)).
+lemma lazy_prefix : equiv [RankedPrefix(OracleSTMS(V,J,MSc,H,P),A,FO).run ~
+ ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.LazyGeneration(MSc)).run :
+ ={arg,glob V,glob J,glob MSc,glob H,glob A,FO.h} /\ GR.gc{2}=0 /\ GR.gid{2}=empty ==>
+ ={res,glob V,glob J,glob MSc,glob H,glob A,FO.h,glob STMS.STMSO} /\
+ numbering GenerationOrder.ids{1} STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gc{2} GR.gid{2}].
+proof.
+proc; seq 13 12 : (={glob V,glob J,glob MSc,glob H,glob A,FO.h,glob STMS.STMSO,ok,r} /\
+ numbering GenerationOrder.ids{1} STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gc{2} GR.gid{2}).
++ inline STMS.STMSO(S,FO).setw; wp; call (: ={FO.h}); first by sim.
+  by auto => />; smt(in_fset0).
+if; [by auto | | by auto].
+wp; call (: ={glob V,glob J,glob MSc,glob H,FO.h,glob STMS.STMSO} /\
+ numbering GenerationOrder.ids{1} STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gc{2} GR.gid{2}).
++ conseq ranked_gen => />.
++ proc; auto => />; smt(in_fsetD in_fsetU in_fset1).
++ proc; sp; if; [by auto | | by auto].
+  wp; while (={i,m,vks,j,rw,glob V,glob J,glob MSc,glob H,FO.h,glob STMS.STMSO} /\
+   numbering GenerationOrder.ids{1} STMS.STMSO.hon{2} STMS.STMSO.cor{2} GR.gc{2} GR.gid{2}).
+  - wp; call (: ={glob V,glob J,glob MSc,glob H,FO.h}); [sim | by auto].
+  by auto.
++ by proc; auto.
+by auto.
+qed.
+end section Generation.
