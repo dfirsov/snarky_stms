@@ -1,0 +1,41 @@
+(* The reserved generation can be sampled before the adversary's find
+   stage, including when its ordinary signing rows use the oracle-aware VC. *)
+require import AllCore List FSet FMap Distr.
+require STMSOracleVCReservedRow.
+clone include STMSOracleVCReservedRow.
+clone Reserve as Reservation.
+
+module type GenAt = { proc gen(i:int) : vk option }.
+module ReservationOracles (S:STMS.Scheme) (K:GenAt) = {
+ proc gen = K.gen
+ proc corrupt = STMS.STMSO(S,FO).corrupt
+ proc sign = STMS.STMSO(S,FO).sign
+}.
+
+module SigningContext (V:OracleVC) (J:OracleProjection) (H:LH.Scheme) (O:MS.Oracle) = {
+ proc commit = V(O).commit
+ proc proj = J(O).proj
+ proc eval = H(O).eval
+}.
+
+section Scheduling.
+declare module V <: OracleVC {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+lemma reserve_find :
+ eager [Reservation.ReservedDraw.s();,
+ A(FO,ReservationOracles(OracleSTMS(V,J,MSc,H,P),Reservation.EagerGeneration(MSc))).find ~
+ A(FO,ReservationOracles(OracleSTMS(V,J,MSc,H,P),Reservation.LazyGeneration(MSc))).find, Reservation.ReservedDraw.s(); :
+ ={glob A,glob FO,glob MSc,glob SigningContext(V,J,H),glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr} ==>
+ ={res,glob A,glob FO,glob MSc,glob SigningContext(V,J,H),glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}].
+proof.
+eager proc (={glob FO,glob MSc,glob SigningContext(V,J,H),glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}) => //; (try by sim).
++ exact (Reservation.commute_reserved_gen MSc (SigningContext(V,J,H))).
++ by eager proc; inline Reservation.ReservedDraw.s; swap{1} 1 3; sim.
++ by eager proc; inline Reservation.ReservedDraw.s; swap{1} 1 3; sim.
+by eager proc; inline Reservation.ReservedDraw.s; swap{1} 1 1; sim.
+qed.
+end section Scheduling.

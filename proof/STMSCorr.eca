@@ -930,6 +930,141 @@ op kp_valid : (in_t -> out_t) -> ms_pp -> sk -> vk -> bool.
 (* ==================================================================== *)
 (* Analysis                                                             *)
 (* ==================================================================== *)
+abstract theory Reserve.
+(* The reserved key, generated lazily at the K-th generation or eagerly *)
+(* before the adversary runs; s() resamples it while unused.            *)
+module ReservedDraw = {
+  var kr : sk * vk
+
+  proc s() : unit = {
+    if (GR.gc < GR.kk) {
+      kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
+    }
+  }
+}.
+
+(* STMS oracles generating the K-th key lazily.                         *)
+module LazyGeneration (MSc:MS.Scheme) = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        GR.gc      <- GR.gc + 1;
+        GR.gid.[i] <- GR.gc;
+        if (GR.gc = GR.kk) {
+          ReservedDraw.kr <@ GenD.gen(STMS.STMSO.pp.`1.`1);
+          GR.ri <- i;
+          k     <- ReservedDraw.kr;
+        } else {
+          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
+        }
+        STMS.STMSO.sk.[i] <- k.`1;
+        STMS.STMSO.vk.[i] <- k.`2;
+        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+}.
+
+(* STMS oracles using the presampled K-th key.                          *)
+module EagerGeneration (MSc:MS.Scheme) = {
+  proc gen(i : int) : vk option = {
+    var k, r;
+
+    r <- None;
+    if (1 <= i <= STMS.STMSO.nn) {
+      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
+        GR.gc      <- GR.gc + 1;
+        GR.gid.[i] <- GR.gc;
+        if (GR.gc = GR.kk) {
+          GR.ri <- i;
+          k     <- ReservedDraw.kr;
+        } else {
+          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
+        }
+        STMS.STMSO.sk.[i] <- k.`1;
+        STMS.STMSO.vk.[i] <- k.`2;
+        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
+      }
+      r <- STMS.STMSO.vk.[i];
+    }
+    return r;
+  }
+
+}.
+
+module type Context (R:MS.Oracle) = {}.
+section ReservedGeneration.
+declare module MSc <: MS.Scheme {-GR,-FO,-ReservedDraw,-STMS.STMSO}.
+declare module Frame <: Context {-GR,-FO,-ReservedDraw,-STMS.STMSO,-MSc}.
+lemma commute_reserved_gen :
+  eager [ReservedDraw.s();, EagerGeneration(MSc).gen ~ LazyGeneration(MSc).gen, ReservedDraw.s(); :
+         ={arg, glob FO, glob MSc, glob Frame, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, ReservedDraw.kr}
+         ==> ={res, glob FO, glob MSc, glob Frame, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
+               ReservedDraw.kr}].
+proof.
+eager proc.
+inline ReservedDraw.s.
+case (1 <= i{1} <= STMS.STMSO.nn{1} /\ ! (i{1} \in STMS.STMSO.hon{1})
+      /\ ! (i{1} \in STMS.STMSO.cor{1})).
+- case (GR.gc{1} + 1 = GR.kk{1}).
+  + rcondt{1} 1; 1: by auto => /#.
+    rcondt{1} 3; 1: by auto.
+    rcondt{1} 3; 1: by auto.
+    rcondt{1} 5; 1: by auto.
+    rcondt{2} 2; 1: by auto.
+    rcondt{2} 2; 1: by auto.
+    rcondt{2} 4; 1: by auto.
+    inline{2} GenD.gen.
+    rcondf{2} ^if; 1: by auto => /#.
+    by wp; rnd; auto => />.
+  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondf{1} 5; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{2} 2; 1: by auto.
+  rcondt{2} 2; 1: by auto.
+  rcondf{2} 4; 1: by auto => /#.
+  case (GR.gc{1} < GR.kk{1}).
+  + rcondt{1} 1; 1: by auto.
+    rcondt{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
+    swap{1} 1 9.
+    by rnd; wp; call (: ={glob FO}); [sim | auto].
+  rcondf{1} 1; 1: by auto.
+  rcondf{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
+  by wp; call (: ={glob FO}); [sim | auto].
+case (1 <= i{1} <= STMS.STMSO.nn{1}).
+- rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
+  rcondt{2} 2; 1: by auto.
+  rcondf{2} 2; 1: by auto => /#.
+  case (GR.gc{1} < GR.kk{1}).
+  + rcondt{1} 1; 1: by auto.
+    rcondt{2} ^if; 1: by auto.
+    swap{1} 1 3.
+    by rnd; auto.
+  rcondf{1} 1; 1: by auto.
+  rcondf{2} ^if; 1: by auto.
+  by auto.
+rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
+rcondf{2} 2; 1: by auto.
+case (GR.gc{1} < GR.kk{1}).
+- rcondt{1} 1; 1: by auto.
+  rcondt{2} ^if; 1: by auto.
+  swap{1} 1 2.
+  by rnd; auto.
+rcondf{1} 1; 1: by auto.
+rcondf{2} ^if; 1: by auto.
+by auto.
+qed.
+
+end section ReservedGeneration.
+end Reserve.
+
 section Corr.
 
 declare module MSc <: MS.Scheme
@@ -2400,75 +2535,17 @@ qed.
 (* (b = 1).                                                             *)
 (* ==================================================================== *)
 
-(* The reserved key, generated lazily at the K-th generation or eagerly *)
-(* before the adversary runs; s() resamples it while unused.            *)
-local module EG = {
-  var kr : sk * vk
-
-  proc s() : unit = {
-    if (GR.gc < GR.kk) {
-      kr <$ dgen FO.h STMS.STMSO.pp.`1.`1;
-    }
-  }
-}.
-
-(* STMS oracles generating the K-th key lazily.                         *)
+local clone Reserve as Keys.
+local module EG = Keys.ReservedDraw.
 local module OL = {
-  proc gen(i : int) : vk option = {
-    var k, r;
-
-    r <- None;
-    if (1 <= i <= STMS.STMSO.nn) {
-      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
-        GR.gc      <- GR.gc + 1;
-        GR.gid.[i] <- GR.gc;
-        if (GR.gc = GR.kk) {
-          EG.kr <@ GenD.gen(STMS.STMSO.pp.`1.`1);
-          GR.ri <- i;
-          k     <- EG.kr;
-        } else {
-          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
-        }
-        STMS.STMSO.sk.[i] <- k.`1;
-        STMS.STMSO.vk.[i] <- k.`2;
-        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
-      }
-      r <- STMS.STMSO.vk.[i];
-    }
-    return r;
-  }
-
-  proc corrupt = STMS.STMSO(STMSc(MSc, H, P), FO).corrupt
-  proc sign    = STMS.STMSO(STMSc(MSc, H, P), FO).sign
+  proc gen = Keys.LazyGeneration(MSc).gen
+  proc corrupt = STMS.STMSO(STMSc(MSc,H,P),FO).corrupt
+  proc sign = STMS.STMSO(STMSc(MSc,H,P),FO).sign
 }.
-
-(* STMS oracles using the presampled K-th key.                          *)
 local module OE = {
-  proc gen(i : int) : vk option = {
-    var k, r;
-
-    r <- None;
-    if (1 <= i <= STMS.STMSO.nn) {
-      if (! (i \in STMS.STMSO.hon) /\ ! (i \in STMS.STMSO.cor)) {
-        GR.gc      <- GR.gc + 1;
-        GR.gid.[i] <- GR.gc;
-        if (GR.gc = GR.kk) {
-          GR.ri <- i;
-          k     <- EG.kr;
-        } else {
-          k <@ MSc(FO).gen(STMS.STMSO.pp.`1.`1);
-        }
-        STMS.STMSO.sk.[i] <- k.`1;
-        STMS.STMSO.vk.[i] <- k.`2;
-        STMS.STMSO.hon    <- STMS.STMSO.hon `|` fset1 i;
-      }
-      r <- STMS.STMSO.vk.[i];
-    }
-    return r;
-  }
-
-  proc corrupt = STMS.STMSO(STMSc(MSc, H, P), FO).corrupt
-  proc sign    = STMS.STMSO(STMSc(MSc, H, P), FO).sign
+  proc gen = Keys.EagerGeneration(MSc).gen
+  proc corrupt = STMS.STMSO(STMSc(MSc,H,P),FO).corrupt
+  proc sign = STMS.STMSO(STMSc(MSc,H,P),FO).sign
 }.
 
 (* The final rows and the event of the hybrids.                         *)
@@ -2993,60 +3070,7 @@ local lemma eager_gen :
          ={arg, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk, EG.kr}
          ==> ={res, glob FO, glob MSc, glob H, glob STMS.STMSO, GR.gc, GR.gid, GR.ri, GR.kk,
                EG.kr}].
-proof.
-eager proc.
-inline EG.s.
-case (1 <= i{1} <= STMS.STMSO.nn{1} /\ ! (i{1} \in STMS.STMSO.hon{1})
-      /\ ! (i{1} \in STMS.STMSO.cor{1})).
-- case (GR.gc{1} + 1 = GR.kk{1}).
-  + rcondt{1} 1; 1: by auto => /#.
-    rcondt{1} 3; 1: by auto.
-    rcondt{1} 3; 1: by auto.
-    rcondt{1} 5; 1: by auto.
-    rcondt{2} 2; 1: by auto.
-    rcondt{2} 2; 1: by auto.
-    rcondt{2} 4; 1: by auto.
-    inline{2} GenD.gen.
-    rcondf{2} ^if; 1: by auto => /#.
-    by wp; rnd; auto => />.
-  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
-  rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
-  rcondf{1} 5; 1: by move=> ?; wp; if; auto => /#.
-  rcondt{2} 2; 1: by auto.
-  rcondt{2} 2; 1: by auto.
-  rcondf{2} 4; 1: by auto => /#.
-  case (GR.gc{1} < GR.kk{1}).
-  + rcondt{1} 1; 1: by auto.
-    rcondt{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
-    swap{1} 1 9.
-    by rnd; wp; call (: ={glob FO}); [sim | auto].
-  rcondf{1} 1; 1: by auto.
-  rcondf{2} ^if; 1: by move=> ?; wp; call (: true); auto => /#.
-  by wp; call (: ={glob FO}); [sim | auto].
-case (1 <= i{1} <= STMS.STMSO.nn{1}).
-- rcondt{1} 3; 1: by move=> ?; wp; if; auto => /#.
-  rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
-  rcondt{2} 2; 1: by auto.
-  rcondf{2} 2; 1: by auto => /#.
-  case (GR.gc{1} < GR.kk{1}).
-  + rcondt{1} 1; 1: by auto.
-    rcondt{2} ^if; 1: by auto.
-    swap{1} 1 3.
-    by rnd; auto.
-  rcondf{1} 1; 1: by auto.
-  rcondf{2} ^if; 1: by auto.
-  by auto.
-rcondf{1} 3; 1: by move=> ?; wp; if; auto => /#.
-rcondf{2} 2; 1: by auto.
-case (GR.gc{1} < GR.kk{1}).
-- rcondt{1} 1; 1: by auto.
-  rcondt{2} ^if; 1: by auto.
-  swap{1} 1 2.
-  by rnd; auto.
-rcondf{1} 1; 1: by auto.
-rcondf{2} ^if; 1: by auto.
-by auto.
-qed.
+proof. exact (Keys.commute_reserved_gen MSc H). qed.
 
 local lemma eager_cor :
   eager [EG.s();, OE.corrupt ~ OL.corrupt, EG.s(); :
@@ -3118,7 +3142,7 @@ transitivity{1}
      GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k}
    ==> ={FIN.r, FIN.tt, GR.ri}) => //.
 - by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
-     EG.kr{2} FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2} EG.kr{2}
      STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
      STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
      STMS.STMSO.ww{2} k{2}.
@@ -3133,7 +3157,7 @@ transitivity{2}
      GR.ri, GR.kk, EG.kr, FIN.r, FIN.tt, k}
    ==> ={FIN.r, FIN.tt, GR.ri}) => //.
 - by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
-     EG.kr{2} FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     FIN.r{2} FIN.tt{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2} EG.kr{2}
      STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
      STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
      STMS.STMSO.ww{2} k{2}.
@@ -3183,7 +3207,7 @@ transitivity{1}
   (={glob A, glob MSc, glob H, glob P, glob FO, glob STMS.STMSO, GR.gc, GR.gid,
      GR.ri, GR.kk, EG.kr, k} ==> ={FIN.r, FIN.tt, GR.ri}) => //.
 - by move=> &1 &2 /> *; exists (glob A){2} (glob H){2} (glob MSc){2} (glob P){2}
-     EG.kr{2} FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2}
+     FO.h{2} GR.gc{2} GR.gid{2} GR.kk{2} GR.ri{2} EG.kr{2}
      STMS.STMSO.cor{2} STMS.STMSO.hon{2} STMS.STMSO.nn{2} STMS.STMSO.pp{2}
      STMS.STMSO.sgnd{2} STMS.STMSO.sk{2} STMS.STMSO.vk{2} STMS.STMSO.ws{2}
      STMS.STMSO.ww{2} k{2}.
