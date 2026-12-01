@@ -48,7 +48,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/SchnorrSTMSSchedulerQueries.eca proof/SchnorrSTMSSchedulerCredit.eca proof/SchnorrSTMSCanonicalQueries.eca \
        proof/SchnorrSTMSAggregateQueryPrimitives.eca proof/SchnorrSTMSAggregateQueries.eca proof/SchnorrSTMSPredictionQueries.eca \
        proof/SchnorrSTMSAggregateTermination.eca proof/SchnorrSTMSPredictionTermination.eca proof/SchnorrSTMSEndToEnd.eca \
-       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/SchnorrSTMSGeneratedDDH.eca proof/SchnorrSTMSGeneratedHandles.eca proof/SchnorrSTMSGeneratedSigning.eca proof/SchnorrSTMSGeneratedChallenges.eca proof/SchnorrSTMSGeneratedFuel.eca proof/Consistency.ec \
+       proof/SchnorrSTMSBinding.eca proof/SchnorrSTMSFinal.eca proof/SchnorrSTMSPaperUF.eca proof/SchnorrSTMSGenerated.eca proof/SchnorrSTMSGeneratedModular.eca proof/SchnorrSTMSGeneratedOracle.eca proof/SchnorrSTMSGeneratedTargets.eca proof/SchnorrSTMSGeneratedDDH.eca proof/SchnorrSTMSGeneratedHandles.eca proof/SchnorrSTMSGeneratedSigning.eca proof/SchnorrSTMSGeneratedChallenges.eca proof/SchnorrSTMSGeneratedFuel.eca proof/SchnorrSTMSGeneratedBounded.eca proof/Consistency.ec \
        proof/STMSOracleVCLottery.eca proof/STMSOracleVCCoverageHybrid.eca proof/STMSOracleVCReserved.eca \
        proof/STMSOracleVCModularCorrectness.eca proof/LotterySampledBounds.eca
 

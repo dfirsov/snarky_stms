@@ -1,0 +1,104 @@
+(* Bounded source programs with arbitrary transition kernels. Their three
+   execution budgets determine concrete native aggregate query limits. *)
+require import AllCore List FSet FMap Distr Finite.
+require SchnorrSTMSGeneratedFuel.
+op raw_steps, proof_steps, extractor_steps : int.
+clone include SchnorrSTMSGeneratedFuel with
+ op T.raw_budget = (fun _ => raw_steps),
+ op T.pbudget = (fun _ => proof_steps),
+ op T.xbudget = (fun _ => extractor_steps).
+
+op signing_limit = row_cost * max 0 raw_steps.
+op challenge_limit = 2*max 0 raw_steps + 2*max 0 extractor_steps + proof_challenges*max 0 proof_steps.
+
+section Charges.
+local lemma weights_charge b : hoare [FuelAdversary(Trace,Forward).setw :
+ Work.challenges<=b ==> Work.challenges<=b+max 0 raw_steps].
+proof. proc; wp; call (_ : true ==> true); first by hoare. auto => />; smt(). qed.
+local lemma forge_charge b : hoare [FuelAdversary(Trace,Forward).forge :
+ Work.challenges<=b ==> Work.challenges<=b+max 0 raw_steps].
+proof. proc; wp; call (_ : true ==> true); first by hoare. auto => />; smt(). qed.
+local lemma setup_charge b : hoare [FuelExtractor(Trace).setup_plus :
+ Work.challenges<=b ==> Work.challenges<=b+max 0 extractor_steps].
+proof. proc; wp; call (_ : true ==> true); first by hoare. auto => />; smt(). qed.
+local lemma extract_charge b : hoare [FuelExtractor(Trace).extract :
+ Work.challenges<=b ==> Work.challenges<=b+max 0 extractor_steps].
+proof. proc; wp; call (_ : true ==> true); first by hoare. auto => />; smt(). qed.
+local lemma verify_charge b : hoare [FuelPS(Relation,Trace).verify :
+ Work.challenges<=b ==> Work.challenges<=b+proof_challenges*max 0 proof_steps].
+proof. proc; wp; call (_ : true ==> true); first by hoare. auto => />; smt(). qed.
+
+lemma sampled_bounded_challenges : hoare [FuelSession.main : true ==> Work.challenges<=challenge_limit].
+proof.
+proc; inline FuelPaper(N.PaperRO(N.Count(N.UniformRO)),N.AggUFBudget.MeterPaperO).run
+ AggregateWithSide(FuelAggregate,N.PaperRO(N.Count(N.UniformRO)),GO).run FuelAggregate(RO,GO).run.
+wp; call (_ : Work.challenges<=0 ==> Work.challenges<=challenge_limit).
++ proc; seq 4 : (Work.challenges<=challenge_limit); last by conseq (_ : true ==> true); auto.
+  call (_ : Work.challenges<=0 ==> Work.challenges<=challenge_limit).
+  - proc; seq 14 : (Work.challenges<=max 0 extractor_steps+max 0 raw_steps).
+    + inline T.STMS.STMSO(T.STMSc(Native,Hash,FuelPS),Trace).setw.
+      wp; call (weights_charge (max 0 extractor_steps)); wp; call (setup_charge 0); auto => /> /#.
+    if; last by auto => />; rewrite /challenge_limit /proof_challenges; smt().
+    seq 1 : (Work.challenges<=max 0 extractor_steps+2*max 0 raw_steps).
+    + call (forge_charge (max 0 extractor_steps+max 0 raw_steps)); auto => /> /#.
+    sp; if; last by auto => />; rewrite /challenge_limit /proof_challenges; smt().
+    seq 1 : (Work.challenges<=max 0 extractor_steps+2*max 0 raw_steps+proof_challenges*max 0 proof_steps).
+    + call (verify_charge (max 0 extractor_steps+2*max 0 raw_steps)); auto.
+    if; last by auto => />; rewrite /challenge_limit /#.
+    call (extract_charge (max 0 extractor_steps+2*max 0 raw_steps+proof_challenges*max 0 proof_steps)).
+    auto => />; rewrite /challenge_limit /#.
+  conseq (_ : true ==> true); auto.
+wp; conseq (_ : true ==> true); auto.
+qed.
+
+end section Charges.
+
+lemma sampled_aggregate_no_overflow &m : T.nmax<=N.qgen => signing_limit<=N.qsign =>
+ challenge_limit<=N.qchal =>
+ Pr[MeasuredAggregate.main() @ &m : !N.AggUFBudget.within N.Count.c N.MeterKeys.ng N.MeterKeys.ns]=0%r.
+proof.
+move=> hg hs hq.
+have hsign : forall st, forge_signs st<=N.qsign by move=> st; exact hs.
+rewrite (sampled_overflow_challenge &m hg hsign).
+have h := measured_challenge_fuel &m.
+have hz : Pr[FuelSession.main() @ &m : N.qchal<Work.challenges]=0%r.
++ byphoare => //; hoare; conseq sampled_bounded_challenges => /> /#.
+smt(mu_bounded).
+qed.
+
+section AggregateDDH.
+declare axiom keys_ll : is_lossless T.lottery_keys.
+declare axiom astart_ll x : is_lossless (T.RawAM.start x).
+declare axiom astep_ll s r : is_lossless (T.RawAM.step s r).
+declare axiom pstart_ll x : is_lossless (T.PM.start x).
+declare axiom pstep_ll s r : is_lossless (T.PM.step s r).
+declare axiom xstart_ll x : is_lossless (T.XM.start x).
+declare axiom xstep_ll s r : is_lossless (T.XM.step s r).
+declare axiom setup_plus_sim :
+ equiv [T.MachinePS(T.RS(Native,Hash,T.FO),T.FO).setup ~ T.Extractor(T.PS.Traced(T.FO)).setup_plus :
+  ={arg,T.FO.h,glob T.MachinePS,glob Native,glob Hash} ==>
+  res{1}=res{2}.`1 /\ ={T.FO.h,glob T.MachinePS,glob Native,glob Hash}].
+
+declare axiom injective_encoding d u v : N.member d u => N.member d v => N.encode d u=N.encode d v => u=v.
+lemma sampled_bounded_aggregate_ddh &m :
+ is_finite (support N.grpgen) => challenge_limit<=N.qchal => signing_limit<=N.qsign => T.nmax<=N.qgen =>
+ T.phi_exp => T.wmax%r<=T.f*(1%r-T.f)*T.M%r => T.VC.perfectly_correct =>
+ Pr[T.PaperUF(T.STMSc(Native,Hash,T.MachinePS),T.RawAdversary).main() @ &m : res]
+ <= Pr[T.PS.Extract(T.RS(Native,Hash),T.MachinePS,T.Extractor,T.FO,T.BPS(Native,Hash,T.MachinePS,T.Adversary)).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BBind(Native,Hash,T.MachinePS,T.FO,T.BAvk(Native,Hash,T.MachinePS,T.Adversary))).main() @ &m : res]
+  + Pr[T.VC.Binding(T.BVC(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res]
+  + (N.qchal+1+N.qsign*(N.qchal+N.qsign))%r/N.F.p%r
+  + N.qgen%r*(`|Pr[N.Generated(N.RealDH(DDHAggregate)).main() @ &m : res]-
+                   Pr[N.Generated(N.RandomDH(DDHAggregate)).main() @ &m : res]|+(N.qchal+2)%r/N.F.p%r)
+  + Pr[T.UnGrind(Native,Hash,T.FO,T.Blot(Native,Hash,T.MachinePS,T.Extractor,T.Adversary)).main() @ &m : res].
+proof.
+move=> hf hq hs hg hd hw hc.
+have h0 := sampled_aggregate_no_overflow &m hg hs hq.
+have c0 : 0<=N.qchal by move: hq; rewrite /challenge_limit /proof_challenges; smt().
+have s0 : 0<=N.qsign by move: hs; rewrite /signing_limit /row_cost; smt().
+have g1 : 1<=N.qgen by smt(T.ge1_nmax).
+have h := sampled_aggregate_ddh keys_ll astart_ll astep_ll pstart_ll pstep_ll xstart_ll xstep_ll
+ setup_plus_sim injective_encoding &m hf c0 s0 g1 hd hw hc.
+rewrite h0 in h; smt().
+qed.
+end section AggregateDDH.
