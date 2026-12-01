@@ -1,0 +1,435 @@
+(* Shared bounds on the concrete scheduler and its lottery driver. *)
+require import AllCore List FSet FMap Distr.
+require STMSMachineFinalize.
+clone include STMSMachineFinalize.
+
+abstract theory SchedulerBudget.
+op kernel_cap : int.
+op budget_state (s:blot_state) =
+  0<=s.`mb_j /\ 0<=s.`mb_ri /\
+  ((run_phase s.`mb_pc=0 \/ run_phase s.`mb_pc=5) => s.`mb_xm.`3<=kernel_cap) /\
+  ((run_phase s.`mb_pc=1 \/ run_phase s.`mb_pc=3) => s.`mb_am.`3<=kernel_cap) /\
+  (run_phase s.`mb_pc=4 => s.`mb_pm.`3<=kernel_cap).
+op budget_stride = 2*kernel_cap+4 + (kernel_cap+1)*run_astride +
+  5*(max 0 n+1)+10 + (kernel_cap+1)*run_pstride + 2*max 0 t+10.
+op budget_potential (s:blot_state) = (6-run_phase s.`mb_pc)*budget_stride + run_rank s.
+lemma budget_stride_positive : 0<=kernel_cap => 0<budget_stride.
+proof. rewrite /budget_stride /run_astride /run_pstride; smt(). qed.
+lemma budget_rank_bound s : 0<=kernel_cap => budget_state s => run_rank s<=budget_stride.
+proof.
+rewrite /budget_state /budget_stride /run_phase /run_rank /rows_left /run_astride /run_pstride.
+smt().
+qed.
+lemma budget_potential_positive s : 0<=kernel_cap => 0<budget_potential s.
+proof.
+move=> hc; have hp := budget_stride_positive hc; have hr := run_rank_positive s.
+rewrite /budget_potential /run_phase; smt().
+qed.
+lemma budget_potential_bound s : 0<=kernel_cap => budget_state s => budget_potential s<=7*budget_stride.
+proof.
+move=> hc hs; have hp := budget_stride_positive hc; have hr := budget_rank_bound s hc hs.
+rewrite /budget_potential /run_phase; smt().
+qed.
+lemma budget_potential_le a b :
+  0<=kernel_cap => budget_state b => run_le a b => budget_potential b<=budget_potential a.
+proof.
+move=> hc hb hl; have hs := budget_stride_positive hc; have hr := budget_rank_bound b hc hb.
+have ha := run_rank_positive a.
+move: hl; rewrite /run_le /budget_potential; smt().
+qed.
+lemma budget_potential_lt a b :
+  0<=kernel_cap => budget_state b => run_lt a b => budget_potential b<budget_potential a.
+proof.
+move=> hc hb hl; have hs := budget_stride_positive hc; have hr := budget_rank_bound b hc hb.
+have ha := run_rank_positive a.
+move: hl; rewrite /run_lt /budget_potential /run_phase; smt().
+qed.
+
+op bounded_weights (out:ustep) = is_setw out => size (setw_of out)<=nmax.
+
+abstract theory WeightTracking.
+op track : bool.
+op state (s:blot_state) = budget_state s /\ (track => size s.`mb_ws<=nmax).
+section LocalBudget.
+declare module O <: FOracle {-BlotScheduler}.
+declare module MA <: MSAlg {-BlotScheduler}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+
+lemma raw_budget (base:blot_state) :
+  hoare [BlotScheduler(O,MA).raw : BlotScheduler.s=base /\ state base /\
+    arg.`2=base.`mb_pc /\ (base.`mb_pc=0 \/ base.`mb_pc=1 \/ base.`mb_pc=3 \/ base.`mb_pc=4 \/ base.`mb_pc=5) ==>
+    state BlotScheduler.s].
+proof.
+proc; sp; match.
++ auto => />; rewrite /state /budget_state /run_phase; smt().
+ + seq 1 : (BlotScheduler.s=base /\ state base /\ pc=base.`mb_pc /\
+    (pc=0 \/ pc=1 \/ pc=3 \/ pc=4 \/ pc=5)).
+  + by call (_ : true); auto.
+  inline BlotScheduler(O,MA).trace; sp.
+  case (pc=0 \/ pc=5).
+  + rcondt 1; first by auto.
+    rcondf 2; first by inline *; auto => />; smt().
+    rcondf 2; first by inline *; auto => />; smt().
+    inline *; auto => />; rewrite /state /budget_state /run_phase; smt().
+  case (pc=1 \/ pc=3).
+  + rcondf 1; first by auto.
+    rcondt 1; first by auto.
+    rcondf 2; first by inline *; auto => />; smt().
+    inline *; auto => />; rewrite /state /budget_state /run_phase; smt().
+  rcondf 1; first by auto.
+  rcondf 1; first by auto.
+  rcondt 1; first by auto => />; smt().
+  inline *; auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma relation_start_budget :
+  hoare [BlotScheduler(O,MA).relation_start : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=40 ==>
+    state BlotScheduler.s].
+proof.
+proc; wp; conseq (_ : true ==> true); auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma sign_start_budget :
+  hoare [BlotScheduler(O,MA).sign_start : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=30 ==>
+    state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma sign_topic_budget :
+  hoare [BlotScheduler(O,MA).sign_topic : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=31 ==>
+    state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma sign_hash_budget :
+  hoare [BlotScheduler(O,MA).sign_hash : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=32 ==>
+    state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add BlotScheduler(O,MA).trace.
+auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma sign_body_budget :
+  hoare [BlotScheduler(O,MA).sign_body : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=33 ==>
+    state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).row_add.
+auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma relation_hash_budget :
+  hoare [BlotScheduler(O,MA).relation_hash : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=42 ==>
+    state BlotScheduler.s].
+proof.
+proc; inline BlotScheduler(O,MA).trace.
+auto => />; rewrite /state /budget_state /run_phase; smt().
+qed.
+lemma relation_prepare_budget :
+  hoare [BlotScheduler(O,MA).relation_prepare : state BlotScheduler.s /\ BlotScheduler.s.`mb_pc=41 ==>
+    state BlotScheduler.s].
+proof. proc; auto => />; rewrite /state /budget_state /run_phase; smt(). qed.
+lemma resume_budget (base:blot_state) :
+  hoare [BlotScheduler(O, MA).resume : BlotScheduler.s=base /\ state base ==>
+    state BlotScheduler.s].
+proof.
+proc; sp; if.
+- auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- inline BlotScheduler(O, MA).trace; sp; if.
+  + inline BlotScheduler(O, MA).xstep.
+    auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  if.
+  + inline BlotScheduler(O, MA).astep.
+    auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  if; [inline BlotScheduler(O, MA).pstep | ];
+    auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- inline BlotScheduler(O, MA).astep.
+  auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- inline BlotScheduler(O, MA).astep.
+  auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call sign_topic_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call sign_hash_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call sign_body_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call relation_hash_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+by auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+qed.
+lemma advance_step_report (base:blot_state) :
+  hoare [BlotScheduler(O, MA).advance_step : BlotScheduler.s=base /\ state base ==>
+    state BlotScheduler.s /\ (track => res<>None => bounded_weights (oget res))].
+proof.
+proc; sp; if.
+- if.
+  + call (raw_budget base); auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+      match; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - if; last by auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+      match; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- if.
+  + sp; match.
+    - call (raw_budget base); auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - inline BlotScheduler(O, MA).astep.
+      if; [if | ]; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - inline BlotScheduler(O, MA).astep.
+      if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - inline BlotScheduler(O, MA).astep BlotScheduler(O, MA).sign_row_begin.
+      if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  + sp; if.
+    - sp; if; last by auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+      match; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - sp; if.
+      + match; sp; if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+      + sp; if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- if.
+  + sp; match.
+    - call (raw_budget base); auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - inline BlotScheduler(O, MA).pstep.
+      auto; call (_ : true); auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - by auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  + sp; if.
+    - match; sp; if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+    - sp; if; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- if.
+  + call sign_start_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  + inline BlotScheduler(O, MA).sign_row_finish BlotScheduler(O, MA).astep.
+    auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call relation_start_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- call relation_prepare_budget; auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+if.
+- inline BlotScheduler(O, MA).pstep.
+  auto; call (relation_finish_frame MA O base).
+  auto => />; rewrite /state /budget_state /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+sp; if; auto => />; rewrite /state /budget_state /bounded_weights /run_phase /=; smt(cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+qed.
+
+lemma advance_report :
+  hoare [BlotScheduler(O,MA).advance : state BlotScheduler.s ==> state BlotScheduler.s /\ (track => bounded_weights res)].
+proof.
+proc; while (state BlotScheduler.s /\ (track => r<>None => bounded_weights (oget r))).
+- exlim BlotScheduler.s => base; call (advance_step_report base); auto.
+by auto => /> /#.
+qed.
+lemma next_report :
+  hoare [BlotScheduler(O,MA).next : state BlotScheduler.s ==> state BlotScheduler.s /\ (track => bounded_weights res)].
+proof.
+proc; call advance_report; exlim BlotScheduler.s => base; call (resume_budget base); auto.
+qed.
+lemma init_report :
+  hoare [BlotScheduler(O,MA).init : true ==> state BlotScheduler.s /\ (track => bounded_weights res)].
+proof.
+proc; call advance_report; auto => />; rewrite /state /budget_state /blot_initial /run_phase /=;
+ smt(cap_nonnegative xbudget_cap ge1_nmax).
+qed.
+end section LocalBudget.
+end WeightTracking.
+clone include WeightTracking with op track <- false, op state <- budget_state.
+
+
+section LocalBudget.
+declare module O <: FOracle {-BlotScheduler}.
+declare module MA <: MSAlg {-BlotScheduler}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+lemma advance_step_budget (base:blot_state) :
+ hoare [BlotScheduler(O,MA).advance_step : BlotScheduler.s=base /\ budget_state base ==> budget_state BlotScheduler.s].
+proof. conseq (advance_step_report O MA cap_nonnegative abudget_cap pbudget_cap xbudget_cap base) => />. qed.
+lemma advance_budget :
+ hoare [BlotScheduler(O,MA).advance : budget_state BlotScheduler.s ==> budget_state BlotScheduler.s].
+proof. conseq (advance_report O MA cap_nonnegative abudget_cap pbudget_cap xbudget_cap) => />. qed.
+lemma next_budget :
+ hoare [BlotScheduler(O,MA).next : budget_state BlotScheduler.s ==> budget_state BlotScheduler.s].
+proof. conseq (next_report O MA cap_nonnegative abudget_cap pbudget_cap xbudget_cap) => />. qed.
+lemma init_budget :
+ hoare [BlotScheduler(O,MA).init : true ==> budget_state BlotScheduler.s].
+proof. conseq (init_report O MA cap_nonnegative abudget_cap pbudget_cap xbudget_cap) => />. qed.
+end section LocalBudget.
+
+abstract theory DriverQueries.
+clone WeightTracking as Registry with op track <- true.
+section QueryBudget.
+declare module Sc <: MS.Scheme {-BlotScheduler,-FO,-Drive,-HLog,-UGO}.
+declare module H <: LH.Scheme {-BlotScheduler,-FO,-Drive,-HLog,-UGO,-Sc}.
+declare axiom cap_nonnegative : 0<=kernel_cap.
+declare axiom abudget_cap x : abudget x<=kernel_cap.
+declare axiom pbudget_cap x : pbudget x<=kernel_cap.
+declare axiom xbudget_cap x : xbudget x<=kernel_cap.
+
+lemma driver_next_potential (base:blot_state) :
+ hoare [BlotScheduler(OmR(FO),Sc(FO)).next :
+   BlotScheduler.s=base /\ budget_state base ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s res /\
+   budget_potential BlotScheduler.s<=budget_potential base /\
+   (run_waiting base.`mb_pc => budget_potential BlotScheduler.s<budget_potential base)].
+proof.
+conseq (_ : BlotScheduler.s=base /\ budget_state base ==>
+ budget_state BlotScheduler.s /\ run_le base BlotScheduler.s /\
+ run_ready BlotScheduler.s res /\
+ (run_waiting base.`mb_pc => run_lt base BlotScheduler.s)).
++ smt(budget_potential_le budget_potential_lt cap_nonnegative).
+proc*; hoare split.
++ call (next_run (Sc(FO)) (OmR(FO)) base); auto.
+call (next_budget (OmR(FO)) (Sc(FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
+qed.
+lemma driver_advance_ready :
+ hoare [BlotScheduler(OmR(FO),Sc(FO)).advance : true ==>
+   run_ready BlotScheduler.s res].
+proof.
+proc*; exlim BlotScheduler.s => base.
+call (advance_run (Sc(FO)) (OmR(FO)) base); auto.
+qed.
+lemma driver_init_potential :
+ hoare [BlotScheduler(OmR(FO),Sc(FO)).init : true ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s res /\
+   budget_potential BlotScheduler.s<=7*budget_stride].
+proof.
+conseq (_ : true ==> budget_state BlotScheduler.s /\ run_ready BlotScheduler.s res).
++ smt(budget_potential_bound cap_nonnegative).
+proc*; hoare split.
++ inline BlotScheduler(OmR(FO),Sc(FO)).init.
+  wp; call driver_advance_ready; auto.
+call (init_budget (OmR(FO)) (Sc(FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
+qed.
+lemma driver_step0_credit (limit:int) :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).step0 :
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\ is_uask Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit].
+proof.
+proc; exlim BlotScheduler.s => base.
+wp; call (driver_next_potential base); sp; match.
++ wp; call (_ : true); auto => />; rewrite /run_ready /run_waiting /run_phase; smt(fcardU1).
++ auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
++ auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
++ auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
+qed.
+lemma driver_step1_credit (limit:int) :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).step1 :
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\ is_uask Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit].
+proof.
+proc; exlim BlotScheduler.s => base.
+wp; call (driver_next_potential base); sp; match.
++ wp; call (_ : true); auto => />; rewrite /run_ready /run_waiting /run_phase; smt(fcardU1).
++ wp; call (_ : true); auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
++ wp; call (_ : true); auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
++ wp; call (_ : true); auto => />; rewrite /run_ready /run_waiting /run_phase; smt().
+qed.
+lemma driver_tr_credit (limit:int) :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).tr :
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=limit /\
+   (Drive.ph=0 => is_uask Drive.s)].
+proof.
+proc; exlim BlotScheduler.s => base; if; last by auto.
+if; last by auto.
+wp; call (driver_next_potential base); auto => />; smt().
+qed.
+lemma driver_setw_credit :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).setw : true ==>
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=7*budget_stride].
+proof.
+proc; while (budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=7*budget_stride /\
+   (Drive.ph=0 => is_uask Drive.s)).
++ call (driver_tr_credit (7*budget_stride)); call (driver_step0_credit (7*budget_stride)); auto.
+call (driver_tr_credit (7*budget_stride)); wp; call driver_init_potential; auto => />; smt(fcards0).
+qed.
+lemma driver_forge_credit :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).forge :
+   budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=7*budget_stride ==>
+   card Drive.qs<=7*budget_stride].
+proof.
+proc; while (budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=7*budget_stride).
++ call (driver_step1_credit (7*budget_stride)); auto.
+auto => />; smt(budget_potential_positive cap_nonnegative).
+qed.
+lemma logged_hash_count (c:int) :
+ hoare [HLog(H,FO).eval : card HLog.q<=c ==> card HLog.q<=c+1].
+proof.
+proc; wp; call (_ : true); auto => />; smt(fcardU1).
+qed.
+lemma driver_lottery_count :
+ hoare [UnGrind(Sc,HLog(H),FO,Drive(Sc,BlotScheduler)).main : true ==>
+   card (Drive.qs `|` HLog.q)<=7*budget_stride+max 0 t].
+proof.
+proc; seq 14 : (budget_state BlotScheduler.s /\ run_ready BlotScheduler.s Drive.s /\
+   card Drive.qs+budget_potential BlotScheduler.s<=7*budget_stride /\ HLog.q=fset0).
++ call driver_setw_credit.
+  inline HLog(H,FO).gen.
+  wp; call (_ : true ==> true); first by hoare.
+  wp; conseq (_ : true ==> true); auto.
+if; last by auto => />; smt(fcardU fcards0 fcard_ge0 budget_potential_positive cap_nonnegative).
+seq 4 : (card Drive.qs<=7*budget_stride /\ HLog.q=fset0).
++ call driver_forge_credit; auto.
+sp; if; last by auto => />; smt(fcardU fcards0 fcard_ge0).
+sp; if; last by auto => />; smt(fcardU fcards0 fcard_ge0).
+wp; while (card Drive.qs<=7*budget_stride /\ card HLog.q<=k /\ 0<=k<=max 0 t).
++ wp; sp; if; last by auto => />; smt().
+  seq 1 : (card Drive.qs<=7*budget_stride /\ card HLog.q<=k /\ 0<=k<t).
+  - call (_ : true); auto => />; smt().
+  sp; if; last by auto => />; smt().
+  wp; ecall (logged_hash_count k); auto => />; smt().
+auto => />; smt(fcardU fcards0 fcard_ge0).
+qed.
+lemma driver_qlot_bound :
+  7*budget_stride+max 0 t<=qlot =>
+ hoare [UnGrind(Sc,HLog(H),FO,Drive(Sc,BlotScheduler)).main : true ==>
+   card (Drive.qs `|` HLog.q)<=qlot].
+proof. move=> hq; conseq driver_lottery_count => />; smt(). qed.
+lemma driver_registration_step :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).tr :
+  Registry.state BlotScheduler.s /\ bounded_weights Drive.s /\ size Drive.w<=nmax ==>
+  Registry.state BlotScheduler.s /\ bounded_weights Drive.s /\ size Drive.w<=nmax].
+proof.
+proc; if; last by auto.
+if; last by auto.
+call (Registry.next_report (OmR(FO)) (Sc(FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+auto => />; rewrite /bounded_weights; smt().
+qed.
+lemma driver_weight_size :
+ hoare [Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).setw : true ==> size res<=nmax].
+proof.
+proc; while (Registry.state BlotScheduler.s /\ bounded_weights Drive.s /\ size Drive.w<=nmax).
++ call driver_registration_step; inline Drive(Sc,BlotScheduler,FO,UGO(Sc,FO)).step0.
+  call (Registry.next_report (OmR(FO)) (Sc(FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+  sp; match; [wp; call (_ : true ==> true); first by hoare | | | ]; auto.
+call driver_registration_step; wp.
+call (Registry.init_report (OmR(FO)) (Sc(FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap).
+auto => />; smt(ge1_nmax).
+qed.
+lemma driver_registry_size :
+ hoare [UnGrind(Sc,H,FO,Drive(Sc,BlotScheduler)).main : true ==> UGO.nn<=nmax].
+proof.
+proc; seq 14 : (size w<=nmax /\ UGO.nn=0).
++ call driver_weight_size; wp.
+  conseq (_ : true ==> true); auto.
+if; last by auto => />; smt(ge1_nmax).
+seq 3 : (UGO.nn<=nmax); first by auto.
+conseq (_ : true ==> true); auto.
+qed.
+end section QueryBudget.
+
+end DriverQueries.
+end SchedulerBudget.

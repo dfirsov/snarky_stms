@@ -3,6 +3,8 @@ require import AllCore List FSet FMap Distr.
 require SchnorrSTMSBudget.
 clone include SchnorrSTMSBudget.
 
+clone DriverQueries as FixedQueries.
+
 section QueryBudget.
 declare axiom cap_nonnegative : 0<=kernel_cap.
 declare axiom abudget_cap x : T.abudget x<=kernel_cap.
@@ -15,63 +17,30 @@ lemma driver_next_potential (base:T.blot_state) :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
    budget_potential T.BlotScheduler.s<=budget_potential base /\
    (T.run_waiting base.`mb_pc => budget_potential T.BlotScheduler.s<budget_potential base)].
-proof.
-conseq (_ : T.BlotScheduler.s=base /\ budget_state base ==>
- budget_state T.BlotScheduler.s /\ T.run_le base T.BlotScheduler.s /\
- T.run_ready T.BlotScheduler.s res /\
- (T.run_waiting base.`mb_pc => T.run_lt base T.BlotScheduler.s)).
-+ smt(budget_potential_le budget_potential_lt cap_nonnegative).
-proc*; hoare split.
-+ call (T.next_run (Schnorr(T.FO)) (T.OmR(T.FO)) base); auto.
-call (next_budget (T.OmR(T.FO)) (Schnorr(T.FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
-qed.
+proof. exact (FixedQueries.driver_next_potential Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap base). qed.
 lemma driver_advance_ready :
  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).advance : true ==>
    T.run_ready T.BlotScheduler.s res].
-proof.
-proc*; exlim T.BlotScheduler.s => base.
-call (T.advance_run (Schnorr(T.FO)) (T.OmR(T.FO)) base); auto.
-qed.
+proof. exact (FixedQueries.driver_advance_ready Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap). qed.
 lemma driver_init_potential :
  hoare [T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init : true ==>
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res /\
    budget_potential T.BlotScheduler.s<=7*budget_stride].
-proof.
-conseq (_ : true ==> budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s res).
-+ smt(budget_potential_bound cap_nonnegative).
-proc*; hoare split.
-+ inline T.BlotScheduler(T.OmR(T.FO),Schnorr(T.FO)).init.
-  wp; call driver_advance_ready; auto.
-call (init_budget (T.OmR(T.FO)) (Schnorr(T.FO)) cap_nonnegative abudget_cap pbudget_cap xbudget_cap); auto.
-qed.
+proof. exact (FixedQueries.driver_init_potential Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap). qed.
 lemma driver_step0_credit (limit:int) :
  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step0 :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\ T.is_uask T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=limit ==>
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=limit].
-proof.
-proc; exlim T.BlotScheduler.s => base.
-wp; call (driver_next_potential base); sp; match.
-+ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt(fcardU1).
-+ auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-+ auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-+ auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-qed.
+proof. exact (FixedQueries.driver_step0_credit Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap limit). qed.
 lemma driver_step1_credit (limit:int) :
  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).step1 :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\ T.is_uask T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=limit ==>
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=limit].
-proof.
-proc; exlim T.BlotScheduler.s => base.
-wp; call (driver_next_potential base); sp; match.
-+ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt(fcardU1).
-+ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-+ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-+ wp; call (_ : true); auto => />; rewrite /T.run_ready /T.run_waiting /T.run_phase; smt().
-qed.
+proof. exact (FixedQueries.driver_step1_credit Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap limit). qed.
 lemma driver_tr_credit (limit:int) :
  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).tr :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
@@ -79,63 +48,28 @@ lemma driver_tr_credit (limit:int) :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=limit /\
    (T.Drive.ph=0 => T.is_uask T.Drive.s)].
-proof.
-proc; exlim T.BlotScheduler.s => base; if; last by auto.
-if; last by auto.
-wp; call (driver_next_potential base); auto => />; smt().
-qed.
+proof. exact (FixedQueries.driver_tr_credit Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap limit). qed.
 lemma driver_setw_credit :
  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).setw : true ==>
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=7*budget_stride].
-proof.
-proc; while (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
-   card T.Drive.qs+budget_potential T.BlotScheduler.s<=7*budget_stride /\
-   (T.Drive.ph=0 => T.is_uask T.Drive.s)).
-+ call (driver_tr_credit (7*budget_stride)); call (driver_step0_credit (7*budget_stride)); auto.
-call (driver_tr_credit (7*budget_stride)); wp; call driver_init_potential; auto => />; smt(fcards0).
-qed.
+proof. exact (FixedQueries.driver_setw_credit Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap). qed.
 lemma driver_forge_credit :
  hoare [T.Drive(Schnorr,T.BlotScheduler,T.FO,T.UGO(Schnorr,T.FO)).forge :
    budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
    card T.Drive.qs+budget_potential T.BlotScheduler.s<=7*budget_stride ==>
    card T.Drive.qs<=7*budget_stride].
-proof.
-proc; while (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
-   card T.Drive.qs+budget_potential T.BlotScheduler.s<=7*budget_stride).
-+ call (driver_step1_credit (7*budget_stride)); auto.
-auto => />; smt(budget_potential_positive cap_nonnegative).
-qed.
+proof. exact (FixedQueries.driver_forge_credit Schnorr cap_nonnegative abudget_cap pbudget_cap xbudget_cap). qed.
 lemma logged_hash_count (c:int) :
  hoare [T.HLog(Hash,T.FO).eval : card T.HLog.q<=c ==> card T.HLog.q<=c+1].
-proof.
-proc; wp; call (_ : true); auto => />; smt(fcardU1).
-qed.
+proof. exact (FixedQueries.logged_hash_count Schnorr Hash cap_nonnegative abudget_cap pbudget_cap xbudget_cap c). qed.
 lemma driver_lottery_count :
  hoare [T.UnGrind(Schnorr,T.HLog(Hash),T.FO,T.Drive(Schnorr,T.BlotScheduler)).main : true ==>
    card (T.Drive.qs `|` T.HLog.q)<=7*budget_stride+max 0 T.t].
-proof.
-proc; seq 14 : (budget_state T.BlotScheduler.s /\ T.run_ready T.BlotScheduler.s T.Drive.s /\
-   card T.Drive.qs+budget_potential T.BlotScheduler.s<=7*budget_stride /\ T.HLog.q=fset0).
-+ call driver_setw_credit.
-  inline T.FO.init Schnorr(T.FO).setup T.HLog(Hash,T.FO).gen Hash(T.FO).gen.
-  auto.
-if; last by auto => />; smt(fcardU fcards0 fcard_ge0 budget_potential_positive cap_nonnegative).
-seq 4 : (card T.Drive.qs<=7*budget_stride /\ T.HLog.q=fset0).
-+ call driver_forge_credit; auto.
-sp; if; last by auto => />; smt(fcardU fcards0 fcard_ge0).
-sp; if; last by auto => />; smt(fcardU fcards0 fcard_ge0).
-wp; while (card T.Drive.qs<=7*budget_stride /\ card T.HLog.q<=k /\ 0<=k<=max 0 T.t).
-+ wp; sp; if; last by auto => />; smt().
-  seq 1 : (card T.Drive.qs<=7*budget_stride /\ card T.HLog.q<=k /\ 0<=k<T.t).
-  - call (_ : true); auto => />; smt().
-  sp; if; last by auto => />; smt().
-  wp; ecall (logged_hash_count k); auto => />; smt().
-auto => />; smt(fcardU fcards0 fcard_ge0).
-qed.
+proof. exact (FixedQueries.driver_lottery_count Schnorr Hash cap_nonnegative abudget_cap pbudget_cap xbudget_cap). qed.
 lemma schnorr_driver_qlot_bound :
   7*budget_stride+max 0 T.t<=T.qlot =>
  hoare [T.UnGrind(Schnorr,T.HLog(Hash),T.FO,T.Drive(Schnorr,T.BlotScheduler)).main : true ==>
    card (T.Drive.qs `|` T.HLog.q)<=T.qlot].
-proof. move=> hq; conseq driver_lottery_count => />; smt(). qed.
+proof. move=> hq; exact (FixedQueries.driver_qlot_bound Schnorr Hash cap_nonnegative abudget_cap pbudget_cap xbudget_cap hq). qed.
 end section QueryBudget.

@@ -1,8 +1,8 @@
 (* Termination of the actual aggregate reduction, from the primitive operations
    it invokes and the local transition laws of the three bounded programs. *)
 require import AllCore List FSet FMap Distr.
-require STMSMachineFinalize.
-clone include STMSMachineFinalize.
+require STMSMachineBudget.
+clone include STMSMachineBudget.
 
 section AggregateTermination.
 declare module O <: MS.Oracle.
