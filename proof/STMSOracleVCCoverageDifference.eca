@@ -1,0 +1,110 @@
+(* Cancellation of the default guess and the ineligible rows, at each
+   registration rank, as an identity between game probabilities. *)
+require import AllCore List FSet FMap Distr DList DInterval DBool.
+require STMSOracleVCCoveragePair.
+clone include STMSOracleVCCoveragePair.
+
+section Difference.
+declare module V <: OracleVC {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module S = OracleSTMS(V,J,MSc,H,P).
+local module E = ReservationOracles(S,Reservation.EagerGeneration(MSc)).
+
+local module Pair = PairTrial(V,J,MSc,H,P,A).
+declare axiom commit_ll : islossless V(FO).commit.
+declare axiom open_ll : islossless V(FO).vopen.
+declare axiom vcsetup_ll : islossless V(FO).setup.
+declare axiom mssetup_ll : islossless MSc(FO).setup.
+declare axiom gen_ll : islossless MSc(FO).gen.
+declare axiom sig_ll : islossless MSc(FO).sig.
+declare axiom proj_ll : islossless J(FO).proj.
+declare axiom hashgen_ll : islossless H(FO).gen.
+declare axiom eval_ll : islossless H(FO).eval.
+declare axiom pssetup_ll : islossless P(OracleRS(V,J,MSc,H,FO),FO).setup.
+declare axiom dgen_lossless h p : is_lossless (dgen h p).
+declare axiom setw_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless A(R,O).setw.
+declare axiom find_ll (R <: STMS.Oracle {-A}) (O <: STMS.GOracles {-A}) :
+ islossless R.get => islossless O.gen => islossless O.corrupt => islossless O.sign => islossless A(R,O).find.
+
+local lemma pair_ll : islossless Pair.main.
+proof.
+have ro : islossless FO.get by proc; auto.
+have kg : islossless E.gen by proc; islossless; exact gen_ll.
+have corrupt : islossless E.corrupt by proc; auto.
+have hs : islossless S(FO).sig by proc; islossless; try exact commit_ll; try exact open_ll; try exact sig_ll; try exact proj_ll; exact eval_ll.
+have sign : islossless E.sign.
++ proc; sp; if; last by auto.
+  wp; while true (n+1-j); last by auto => /> /#.
+  by move=> z; wp; call hs; auto => /> /#.
+have setter := setw_ll FO E ro.
+have finder := find_ll FO E ro kg corrupt sign.
+proc; inline PairedEnd.run ReservationPrefix(S,A,Reservation.EagerGeneration(MSc)).run GenD.gen
+ S(FO).setup Components(V,J,MSc,H,P,FO).complete STMS.STMSO(S,FO).setw FO.init.
+islossless; try exact setter; try exact finder; try exact vcsetup_ll; try exact mssetup_ll;
+ try exact hashgen_ll; try exact pssetup_ll; smt(dh_ll dgen_lossless dlist_ll dinter_ll ge1_M).
+qed.
+
+op balanced (x:bool*bool*bool*bool) =
+ ((x.`3 /\ x.`4)=(x.`1 /\ !x.`2)) /\ ((!x.`3 /\ !x.`4)=(!x.`1 /\ x.`2)).
+local lemma pair_balanced k0 : 1<=k0 => hoare [Pair.main : arg=k0 ==> balanced res].
+proof.
+move=> hk; proc.
+call (_ : (rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri) ==> balanced res).
++ proc; wp; rnd; rnd; wp; skip => &hr hist.
+  move=> v0 tt0 fair _ cs _ s0; rewrite /balanced; exact (paired_difference FO.h{hr} pp{hr} STMS.STMSO.ws{hr} STMS.STMSO.ww{hr} STMS.STMSO.sgnd{hr} v0 STMS.STMSO.sk{hr} STMS.STMSO.vk{hr} STMS.STMSO.hon{hr} STMS.STMSO.cor{hr} GR.gid{hr} GR.gc{hr} GR.kk{hr} GR.ri{hr} cs (r{hr}<>None /\ score_pass FO.h{hr} pp{hr} STMS.STMSO.ws{hr} STMS.STMSO.nn{hr} STMS.STMSO.ww{hr} STMS.STMSO.sgnd{hr} v0 tt0) fair hist).
+call (_ : 1<=GR.kk /\ GR.ri=0 /\ GR.gc=0 /\ GR.gid=empty ==>
+ rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri).
++ proc; seq 12 : (rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri).
+  - inline STMS.STMSO(S,FO).setw; wp; call (_ : true ==> true); first by hoare.
+    auto; smt(history_empty).
+  if; last by auto.
+  wp; call (: rank_history STMS.STMSO.hon STMS.STMSO.cor GR.gid GR.gc GR.kk GR.ri).
+  - proc; sp; if; last by auto.
+    if; last by auto.
+    case (GR.gc+1=GR.kk).
+    * rcondt 3; first by auto.
+      auto; smt(history_new).
+    rcondf 3; first by auto.
+    wp; call (_ : true ==> true); first by hoare.
+    auto; smt(history_new).
+  - proc; auto; smt(history_remove).
+  - conseq (_ : true ==> true); auto.
+  - by proc; auto.
+  by auto.
+inline GenD.gen; wp; rnd; wp; call (_ : true ==> true); first by hoare.
+by inline FO.init; auto.
+qed.
+
+lemma pair_difference k &m : 1<=k =>
+ Pr[SourceCoverage(V,J,MSc,H,P,A).main(true,k) @ &m : res] +
+ Pr[SourceCoverage(V,J,MSc,H,P,A).main(false,k) @ &m : res] - 1%r =
+ Pr[PresampledHybrid(V,J,MSc,H,P,A).main(k-1,k) @ &m : res] -
+ Pr[PresampledHybrid(V,J,MSc,H,P,A).main(k,k) @ &m : res].
+proof.
+move=> hk.
+have g1 := trial_guess V J MSc H P A k true &m; have g0 := trial_guess V J MSc H P A k false &m.
+have s1 := trial_short V J MSc H P A k true &m; have s0 := trial_short V J MSc H P A k false &m.
+move: g1 g0 s1 s0 => /= -> -> -> ->.
+have bal := pair_balanced k hk.
+have pos : Pr[Pair.main(k) @ &m : res.`3 /\ res.`4] = Pr[Pair.main(k) @ &m : res.`1 /\ !res.`2].
++ byequiv (: ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} /\ arg{1}=k ==> _) => //.
+  conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> ={res}) bal _ => />; first by rewrite /balanced; smt().
+  by sim.
+have neg : Pr[Pair.main(k) @ &m : !res.`3 /\ !res.`4] = Pr[Pair.main(k) @ &m : !res.`1 /\ res.`2].
++ byequiv (: ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} /\ arg{1}=k ==> _) => //.
+  conseq (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO} ==> ={res}) bal _ => />; first by rewrite /balanced; smt().
+  by sim.
+have ll : Pr[Pair.main(k) @ &m : true]=1%r by byphoare pair_ll.
+have p3 : Pr[Pair.main(k) @ &m : res.`3]=Pr[Pair.main(k) @ &m : res.`3 /\ res.`4]+Pr[Pair.main(k) @ &m : res.`3 /\ !res.`4] by rewrite Pr[mu_split res.`4].
+have p4 : Pr[Pair.main(k) @ &m : !res.`4]=Pr[Pair.main(k) @ &m : res.`3 /\ !res.`4]+Pr[Pair.main(k) @ &m : !res.`3 /\ !res.`4] by rewrite Pr[mu_split res.`3]; congr; rewrite Pr[mu_eq] /#.
+have p1 : Pr[Pair.main(k) @ &m : res.`1]=Pr[Pair.main(k) @ &m : res.`1 /\ !res.`2]+Pr[Pair.main(k) @ &m : res.`1 /\ res.`2] by rewrite Pr[mu_split (!res.`2)]; congr; rewrite Pr[mu_eq] /#.
+have p2 : Pr[Pair.main(k) @ &m : res.`2]=Pr[Pair.main(k) @ &m : !res.`1 /\ res.`2]+Pr[Pair.main(k) @ &m : res.`1 /\ res.`2] by rewrite Pr[mu_split (!res.`1)]; congr; rewrite Pr[mu_eq] /#.
+have comp : Pr[Pair.main(k) @ &m : !res.`4]=1%r-Pr[Pair.main(k) @ &m : res.`4] by rewrite Pr[mu_not] ll.
+smt().
+qed.
+end section Difference.

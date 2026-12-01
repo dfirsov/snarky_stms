@@ -1,0 +1,101 @@
+(* Use the same prefix, fair default and matrix for both neighboring ranks. *)
+require import AllCore List FSet FMap Distr DList DInterval DBool.
+require STMSOracleVCFixedCoverage.
+clone include STMSOracleVCFixedCoverage.
+
+op short_at (h:in_t->out_t) (p:rpp) ws ww (v:corr_output) skm vkm ranks tt coins k =
+ cover (ths_of ws ww tt) (assigned_rows k ranks (real_row h p v skm vkm) (elems tt) coins)<t.
+op paired_outcome (pass active fair z0 z1:bool) =
+ (pass /\ z0, pass /\ z1, if pass /\ active then z0 else !fair, if pass /\ active then !z1 else fair).
+
+lemma paired_difference h (pp:rpp*ps_pp) ws ww sg (v:corr_output) skm vkm hon cor ranks gc k ri coins pass fair :
+ rank_history hon cor ranks gc k ri =>
+ let tt=eligible_ids hon vkm sg v in
+ let s=short_at h pp.`1 ws ww v skm vkm ranks tt coins in
+ let o=paired_outcome pass (ri \in tt) fair (s (k-1)) (s k) in
+ ((o.`3 /\ o.`4)=(o.`1 /\ !o.`2)) /\ ((!o.`3 /\ !o.`4)=(!o.`1 /\ o.`2)).
+proof.
+move=> hist /=; rewrite /paired_outcome /=.
+case: (ri \in eligible_ids hon vkm sg v) => /= hit; first by smt().
+have [order rank] := eligible_rank_order hon cor ranks gc k ri vkm sg v hist.
+rewrite /short_at (unused_rank k); last by smt().
+move=> i hi; have := rank i hi; move: hi; rewrite -memE; smt().
+qed.
+
+module PairedEnd = {
+ proc run(pp:rpp*ps_pp,r:corr_output option) : bool*bool*bool*bool = {
+   var v,tt,pass,fair,coins,s;
+   v <- oget r; tt <- eligible_ids STMS.STMSO.hon STMS.STMSO.vk STMS.STMSO.sgnd v;
+   pass <- r<>None /\ score_pass FO.h pp STMS.STMSO.ws STMS.STMSO.nn STMS.STMSO.ww STMS.STMSO.sgnd v tt;
+   fair <$ {0,1}; coins <$ dlist uniform_row (card tt);
+   s <- short_at FO.h pp.`1 STMS.STMSO.ws STMS.STMSO.ww v STMS.STMSO.sk STMS.STMSO.vk GR.gid tt coins;
+   return paired_outcome pass (GR.ri \in tt) fair (s (GR.kk-1)) (s GR.kk);
+ }
+}.
+lemma paired_scores mode : equiv [RankScore.run ~ PairedEnd.run :
+ ={pp,r,glob FO,glob STMS.STMSO,GR.gid} /\ cutoff{1}=GR.kk{2}-1+b2i mode ==>
+ res{1}=(if mode then res{2}.`2 else res{2}.`1)].
+proof.
+proc; sp; if{1}.
++ wp; rnd; rnd{2}; skip => />; rewrite /paired_outcome /short_at; case: mode => />; smt(dbool_ll).
+wp; rnd{2}; rnd{2}; skip => />; rewrite /paired_outcome; smt(dbool_ll dlist_ll dinter_ll ge1_M).
+qed.
+
+lemma paired_guesses mode : equiv [ScoredGuess.guess ~ PairedEnd.run :
+ ={pp,r,glob FO,glob STMS.STMSO,GR.gid,GR.ri,GR.kk} /\ bit{1}=mode ==>
+ (res{1}=mode)=(if mode then res{2}.`4 else res{2}.`3)].
+proof.
+proc; seq 1 4 : (#pre /\ b{1}=fair{2} /\ v{2}=oget r{2} /\
+ tt{2}=eligible_ids STMS.STMSO.hon{2} STMS.STMSO.vk{2} STMS.STMSO.sgnd{2} v{2} /\
+ pass{2}=(r{2}<>None /\ score_pass FO.h{2} pp{2} STMS.STMSO.ws{2} STMS.STMSO.nn{2} STMS.STMSO.ww{2} STMS.STMSO.sgnd{2} v{2} tt{2})).
++ by rnd; auto => />.
+sp; if{1}.
++ inline ScoredRows.run; wp; rnd; wp; skip => />; rewrite /paired_outcome /short_at; case: mode => />; smt().
+wp; rnd{2}; skip => />; rewrite /paired_outcome; case: mode => />; smt(dlist_ll dinter_ll ge1_M).
+qed.
+
+module PairTrial (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc main(rank:int) : bool*bool*bool*bool = {
+   var pp,r,out;
+   FO.init(); pp <@ OracleSTMS(V,J,MSc,H,P,FO).setup();
+   GR.kk <- rank; GR.gc <- 0; GR.gid <- empty; GR.ri <- 0;
+   Reservation.ReservedDraw.kr <@ GenD.gen(pp.`1.`1);
+   r <@ ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.EagerGeneration(MSc)).run(pp);
+   out <@ PairedEnd.run(pp,r);
+   return out;
+ }
+}.
+section Marginals.
+declare module V <: OracleVC {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO}.
+declare module J <: OracleProjection {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V}.
+declare module MSc <: MS.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-Reservation.ReservedDraw,-STMS.STMSO,-V,-J,-MSc,-H,-P}.
+local module E = ReservationPrefix(OracleSTMS(V,J,MSc,H,P),A,Reservation.EagerGeneration(MSc)).
+lemma trial_short k mode &m :
+ Pr[PresampledHybrid(V,J,MSc,H,P,A).main(k-1+b2i mode,k) @ &m : res] =
+ Pr[PairTrial(V,J,MSc,H,P,A).main(k) @ &m : if mode then res.`2 else res.`1].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,rank} /\ cutoff{1}=rank{2}-1+b2i mode ==>
+ res{1}=(if mode then res{2}.`2 else res{2}.`1)) => //.
+proc; seq 8 8 : (={pp,r,glob FO,glob STMS.STMSO,GR.gid} /\ cutoff{1}=GR.kk{2}-1+b2i mode).
++ call (: ={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}); first by sim.
+  inline GenD.gen; wp; rnd; wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO}); first by sim.
+  by inline FO.init; auto.
+by call (paired_scores mode); auto.
+qed.
+lemma trial_guess k mode &m :
+ Pr[SourceCoverage(V,J,MSc,H,P,A).main(mode,k) @ &m : res] =
+ Pr[PairTrial(V,J,MSc,H,P,A).main(k) @ &m : if mode then res.`4 else res.`3].
+proof.
+byequiv (: ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob STMS.STMSO,rank} /\ bit{1}=mode ==>
+ res{1}=(if mode then res{2}.`4 else res{2}.`3)) => //.
+proc; seq 8 8 : (={pp,r,glob FO,glob STMS.STMSO,GR.gid,GR.kk,GR.ri} /\ bit{1}=mode).
++ call (: ={glob A,glob V,glob J,glob MSc,glob H,glob FO,glob STMS.STMSO,GR.gc,GR.gid,GR.ri,GR.kk,Reservation.ReservedDraw.kr}); first by sim.
+  inline GenD.gen; wp; rnd; wp; call (: ={glob V,glob J,glob MSc,glob H,glob P,glob FO}); first by sim.
+  by inline FO.init; auto.
+by call (paired_guesses mode); auto => />.
+qed.
+end section Marginals.
