@@ -1,0 +1,87 @@
+(* Honest projection and independence from the lottery table for the
+   sampled-group Schnorr algorithms used by the lottery reduction. *)
+require import AllCore List FMap Distr.
+require SchnorrSTMSGeneratedModular.
+clone include SchnorrSTMSGeneratedModular.
+
+lemma sampled_sig_projection p s m :
+ phoare [Native(T.FO).sig : arg=(p,s,m) ==> T.MS.proj p res=T.projf T.FO.h p s m] = 1%r.
+proof.
+proc; inline *; auto => />; rewrite /T.MS.proj /N.projection /T.projf /honest /=.
+by rewrite N.F.DZmodP.dunifin_ll.
+qed.
+lemma sampled_projection_value h p s v m :
+ T.kp_valid h p s v => T.projf h p s m=T.val (T.omega h) p v m.
+proof.
+rewrite /T.kp_valid /T.projf /T.val /canonical /native_part /T.omega.
+by move=> [_ ->]; rewrite N.logK.
+qed.
+lemma sampled_setup_valid : hoare [Native(T.FO).setup : true ==> T.pp_ok T.FO.h res].
+proof. by proc; auto. qed.
+lemma sampled_gen_valid p : hoare [Native(T.FO).gen : arg=p ==> T.kp_valid T.FO.h p res.`1 res.`2].
+proof. by proc; auto => />; apply N.dZqs_ne. qed.
+
+lemma native_setup_noH :
+  equiv [Native(T.FO).setup ~ Native(T.FO).setup :
+    true ==> ={res}].
+proof. by proc; auto. qed.
+lemma native_gen_noH :
+  equiv [Native(T.FO).gen ~ Native(T.FO).gen :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma native_check_noH :
+  equiv [Native(T.FO).check ~ Native(T.FO).check :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma native_akey_noH :
+  equiv [Native(T.FO).akey ~ Native(T.FO).akey :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma native_asig_noH :
+  equiv [Native(T.FO).asig ~ Native(T.FO).asig :
+    ={arg} ==> ={res}].
+proof. by proc; auto. qed.
+lemma native_sig_noH :
+  equiv [Native(T.FO).sig ~ Native(T.FO).sig :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /T.omeq; smt(). qed.
+lemma native_ver_noH :
+  equiv [Native(T.FO).ver ~ Native(T.FO).ver :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof. by proc; inline *; auto => />; rewrite /T.omeq; smt(). qed.
+lemma native_aver_noH :
+  equiv [Native(T.FO).aver ~ Native(T.FO).aver :
+    ={arg} /\ T.omeq T.FO.h{1} T.FO.h{2} ==> ={res}].
+proof.
+proc; sp; if => //.
+while (={pp,avk,m,t,b,i} /\ T.omeq T.FO.h{1} T.FO.h{2}).
+- wp; call native_ver_noH; auto.
+by auto.
+qed.
+
+lemma native_stateless (O <: T.MS.Oracle) (gm : glob Native) :
+     hoare [Native(O).setup : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).gen : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).check : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).sig : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).ver : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).akey : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).asig : (glob Native) = gm ==> (glob Native) = gm]
+  /\ hoare [Native(O).aver : (glob Native) = gm ==> (glob Native) = gm].
+proof.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+split; first by proc*; call (_ : true); auto.
+by proc*; call (_ : true); auto.
+qed.
+
+lemma hash_stateless (O <: T.MS.Oracle) (gh : glob Hash) :
+  hoare [Hash(O).gen : (glob Hash) = gh ==> (glob Hash) = gh].
+proof. by proc; auto. qed.
+lemma hash_gen_noH :
+  equiv [Hash(T.FO).gen ~ Hash(T.FO).gen : true ==> ={res}].
+proof. by proc; auto. qed.

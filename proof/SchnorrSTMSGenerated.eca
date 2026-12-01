@@ -23,7 +23,15 @@ op key_aggregate (_:'a) (p:N.pp) (vs:N.elem list) =
 op signature_aggregate (_:'a) (p:N.pp) (l:(N.elem*N.sig) list) =
  if 1<=size l /\ all (fun (x:N.elem*N.sig) => N.good p.`1 x.`1) l then Some (unzip2 l) else None.
 op honest (f:N.in_t->N.out_t) (p:N.pp) s m =
- Some (N.encode p.`1 (N.power p.`1 (N.ofR1 (f (N.Q1 p.`1 p.`2 m))) s)).
+ let u = N.power p.`1 (N.ofR1 (f (N.Q1 p.`1 p.`2 m))) s in
+ if N.member p.`1 u then Some (N.encode p.`1 u) else None.
+lemma honest_sampled f (p:N.pp) s m : f \in N.raw_law =>
+ honest f p s m=Some (N.encode p.`1 (N.power p.`1 (N.ofR1 (f (N.Q1 p.`1 p.`2 m))) s)).
+proof.
+rewrite /N.raw_law N.Eager.MUniFinFun.dfun_supp => hf.
+have hu := N.first_member p.`1 p.`2 m _ (hf (N.Q1 p.`1 p.`2 m)).
+rewrite /honest /=; smt(N.power_member).
+qed.
 op native_part (f:aux_query->aux_reply) x = from_reply (f (SchnorrQuery x)).
 op canonical (f:aux_query->aux_reply) (p:N.pp) v m =
  honest (native_part f) p (N.log p.`1 v) m.

@@ -1,8 +1,8 @@
 (* Run a composed-game adversary with ordinary generated Schnorr oracles.
    It samples the independent lottery and auxiliary tables itself. *)
 require import AllCore FMap FSet List Distr DProd.
-require SchnorrSTMSGeneratedModular.
-clone include SchnorrSTMSGeneratedModular.
+require SchnorrSTMSGeneratedProjection.
+clone include SchnorrSTMSGeneratedProjection.
 
 op other_reply r = with r=SchnorrReply _ => witness with r=OtherReply y => y.
 op split_aux (f:aux_query->aux_reply) =
