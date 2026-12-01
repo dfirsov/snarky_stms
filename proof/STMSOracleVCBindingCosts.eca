@@ -1,0 +1,103 @@
+(* Direct calls by the modular (iv) reduction and its binding challenger.
+   Calls internal to setup, the adversary, and the VC are opaque. *)
+require import AllCore List.
+require STMSOracleVCScheme.
+clone include STMSOracleVCScheme.
+
+module Calls = {
+ var setup, complete, find, commit, opening, verify : int
+}.
+module CountVC (V:OracleVC) (O:MS.Oracle) = {
+ proc setup() : vc_pp = {
+   var r; Calls.setup <- Calls.setup+1; r <@ V(O).setup(); return r;
+ }
+ proc commit(p:vc_pp,y:entry list) : (com*aux) option = {
+   var r; Calls.commit <- Calls.commit+1; r <@ V(O).commit(p,y); return r;
+ }
+ proc vopen(p:vc_pp,c:com,a:aux,i:int) : opening option = {
+   var r; Calls.opening <- Calls.opening+1; r <@ V(O).vopen(p,c,a,i); return r;
+ }
+ proc verify(p:vc_pp,c:com,i:int,y:entry,o:opening) : bool = {
+   var b; Calls.verify <- Calls.verify+1; b <@ V(O).verify(p,c,i,y,o); return b;
+ }
+}.
+module CountSetup (T:OtherSetup) (O:MS.Oracle) = {
+ proc complete(p:vc_pp) : ms_pp*hk*ps_pp = {
+   var r; Calls.complete <- Calls.complete+1; r <@ T(O).complete(p); return r;
+ }
+}.
+module CountCollision (A:AvkCollisionAdv) (O:MS.Oracle) = {
+ proc find(p:rpp*ps_pp) : submission = {
+   var r; Calls.find <- Calls.find+1; r <@ A(O).find(p); return r;
+ }
+}.
+
+module MeasuredBinding (V:OracleVC) (T:OtherSetup) (A:AvkCollisionAdv) =
+ OracleBinding(CountVC(V),BindAdv(CountVC(V),CountSetup(T),CountCollision(A))).
+
+section BindingCosts.
+declare module V <: OracleVC {-FO,-Calls}.
+declare module J <: OracleProjection {-FO,-Calls,-V}.
+declare module MSc <: MS.Scheme {-FO,-Calls,-V,-J}.
+declare module H <: LH.Scheme {-FO,-Calls,-V,-J,-MSc}.
+declare module P <: PS.PS {-FO,-Calls,-V,-J,-MSc,-H}.
+declare module A <: AvkCollisionAdv {-FO,-Calls,-V,-J,-MSc,-H,-P}.
+local module T = Components(V,J,MSc,H,P).
+local module CV = CountVC(V).
+local module CT = CountSetup(T).
+local module CA = CountCollision(A).
+
+
+lemma binding_cost_score : equiv [MeasuredBinding(V,Components(V,J,MSc,H,P),A).main ~ OracleBinding(V,BindAdv(V,Components(V,J,MSc,H,P),A)).main :
+ ={glob V,glob J,glob MSc,glob H,glob P,glob A} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,glob A}].
+proof.
+proc; inline BindAdv(CV,CT,CA,FO).find BindAdv(V,T,A,FO).find
+ Draw(CT,CA,FO).run Draw(T,A,FO).run OpenPair(CV,FO).run OpenPair(V,FO).run
+ CommitOpen(CV,FO).run CommitOpen(V,FO).run CheckPair(CV,FO).run CheckPair(V,FO).run.
+sim (CV(FO).setup ~ V(FO).setup : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO})
+ (CV(FO).commit ~ V(FO).commit : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO})
+ (CV(FO).vopen ~ V(FO).vopen : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO})
+ (CV(FO).verify ~ V(FO).verify : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO})
+ (CT(FO).complete ~ T(FO).complete : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO})
+ (CA(FO).find ~ A(FO).find : ={glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO}) :
+ (={b,glob V,glob J,glob MSc,glob H,glob P,glob A});
+ (proc*; inline{1} CV(FO).setup CV(FO).commit CV(FO).vopen CV(FO).verify CT(FO).complete CA(FO).find;
+ wp; call (_ : ={arg,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO} ==> ={res,glob V,glob J,glob MSc,glob H,glob P,glob A,glob FO}); [by sim | by auto]).
+qed.
+
+local lemma one_open c o : hoare [CommitOpen(CV,FO).run :
+ Calls.commit=c /\ Calls.opening=o ==> Calls.commit=c+1 /\ Calls.opening<=o+1].
+proof.
+proc; seq 2 : (Calls.commit=c+1 /\ Calls.opening=o).
++ inline CV(FO).commit; wp; call (_ : true) => //; by auto.
+if; last by auto => /> /#.
+wp; inline CV(FO).vopen; wp; call (_ : true) => //; by auto => /> /#.
+qed.
+
+local lemma pair_budget c o : hoare [OpenPair(CV,FO).run :
+ Calls.commit=c /\ Calls.opening=o ==> Calls.commit<=c+2 /\ Calls.opening<=o+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+wp; ecall (one_open Calls.commit Calls.opening); call (one_open c o); by auto => /> /#.
+qed.
+
+local lemma verify_budget v : hoare [CheckPair(CV,FO).run : Calls.verify=v ==> Calls.verify<=v+2].
+proof.
+proc; sp; if; last by auto => /> /#.
+seq 2 : (Calls.verify=v+1).
++ inline CV(FO).verify; wp; call (_ : true) => //; by auto.
+if; last by auto => /> /#.
+inline CV(FO).verify; wp; call (_ : true) => //; by auto => /> /#.
+qed.
+
+lemma modular_iv_direct_calls s t a c o v : hoare [MeasuredBinding(V,Components(V,J,MSc,H,P),A).main :
+ Calls.setup=s /\ Calls.complete=t /\ Calls.find=a /\ Calls.commit=c /\ Calls.opening=o /\ Calls.verify=v ==>
+ Calls.setup=s+1 /\ Calls.complete=t+1 /\ Calls.find=a+1 /\
+ Calls.commit<=c+2 /\ Calls.opening<=o+2 /\ Calls.verify<=v+2].
+proof.
+proc; inline BindAdv(CV,CT,CA,FO).find Draw(CT,CA,FO).run.
+call (verify_budget v); wp; call (pair_budget c o).
+inline CV(FO).setup CT(FO).complete CA(FO).find FO.init.
+do! (wp; call (_ : true) => //); by auto => /> /#.
+qed.
+end section BindingCosts.

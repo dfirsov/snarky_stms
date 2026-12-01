@@ -23,7 +23,7 @@ SRC := proof/MultiSig.eca proof/MSPaperGames.eca proof/MSPaperTargets.eca proof/
        proof/STMSAvk.eca proof/STMSUF.eca proof/Resumable.ec \
        proof/STMSPaperUFKernel.eca proof/STMSMachines.eca proof/Chernoff.ec proof/STMSCorr.eca \
        proof/STMSCorrBudget.eca proof/STMSCorrAbort.eca proof/STMSPaperGames.eca proof/STMSPaperUFRun.eca \
-       proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca proof/STMSOracleVCCoverage.eca proof/STMSOracleVCAggregation.eca proof/STMSOracleVCCorrectness.eca proof/STMSOracleVCCompleteness.eca \
+       proof/STMSLotteryTarget.eca proof/STMSMSTargets.eca proof/STMSPaperSecurity.eca proof/STMSOracleVC.eca proof/STMSOracleVCOpening.eca proof/STMSOracleVCScheme.eca proof/STMSOracleVCBindingCosts.eca proof/STMSOracleVCCoverage.eca proof/STMSOracleVCAggregation.eca proof/STMSOracleVCCorrectness.eca proof/STMSOracleVCCompleteness.eca \
        proof/HashRandKeyed.eca proof/HashOracleInterface.eca proof/HashOracleGames.eca proof/HashOracleLift.eca proof/HashOracleBound.eca proof/HashOraclePorts.eca proof/HashOracleSource.eca proof/HashOraclePrediction.eca proof/HashOracleSecurity.eca proof/HashRandRO.eca proof/HashRandBudget.eca proof/LotteryCount.ec proof/LotteryCommitFix.eca proof/LotteryRO.eca \
        proof/LotteryCommitSelector.eca proof/LotteryFixSelector.eca proof/LotteryBounds.eca proof/STMSMachineBridge.eca \
        proof/STMSMachineSigning.eca proof/STMSMachineRelation.eca \
