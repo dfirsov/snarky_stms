@@ -138,6 +138,28 @@ module SharedFix (As:C.Adv_UGS) (Com:CommitEval) (O:C.FOracle) (AL:C.FAlgI) = {
   }
 }.
 
+(* The selector is a parameter of the fixing game. The challenger evaluates
+   it on the sampled environment and the saved declaration. *)
+module FixTrial (AL:C.FAlg) (As:C.Adv_UGS) (Com:CommitEval) = {
+ proc at(g:environment,e:C.fenv -> C.fpre -> C.fopen option) : bool = {
+   var p,l,y,b;
+   Install.init(g);
+   p <$ dmap setup_coins (setup (C.omega L.FO.h));
+   SharedReplay(AL,SharedFix(As,Com),Com,C.OmO).start(p);
+   C.FRun(AL,MachineOn(C.OmO,AL,SharedFix(As,Com))).loop();
+   b <- false;
+   if (!C.Fix.fl) {
+     (l,y) <- C.done_of C.FRun.s;
+     b <- 1 <= l <= C.Fix.k /\ evaluate (C.omega L.FO.h) p y.`1 y.`2 = C.Fix.decl.[l]
+          /\ Some y <> e (C.omega L.FO.h,p) (oget C.Fix.pre.[l]);
+   }
+   return b;
+ }
+ proc main(law:environment distr,e:C.fenv -> C.fpre -> C.fopen option) : bool = {
+   var g,b; g <$ law; b <@ at(g,e); return b;
+ }
+}.
+
 section FixingReduction.
 declare module Algorithms <: C.FAlg {-L.FO,-C.Fix,-C.FRun,-C.CFix,-C.UCore,-C.UOL,-SharedCore}.
 declare module As <: C.Adv_UGS {-L.FO,-C.Fix,-C.FRun,-C.CFix,-C.UCore,-C.UOL,-SharedCore,-Algorithms}.
@@ -221,5 +243,37 @@ have -> : Pr[Binding(SharedReplay(Algorithms,SharedFix(As,Com),Com)).at(fixed) @
 byequiv (: ={glob As,glob Algorithms} ==> ={res}) => //; proc.
 inline Plain.find InstalledStart.run C.CFix(Algorithms,Fixed).find C.FRun(Algorithms,Fixed).start.
 swap{2} 4 -3; by sim.
+qed.
+local module FixedTrial = {
+ proc main(e:C.fenv -> C.fpre -> C.fopen option) : bool = {
+   var p,l,y,b;
+   L.FO.init();
+   p <$ dmap setup_coins (setup fixed);
+   InstalledStart.run(p);
+   C.FRun(Algorithms,Fixed).loop();
+   b <- false;
+   if (!C.Fix.fl) {
+     (l,y) <- C.done_of C.FRun.s;
+     b <- 1 <= l <= C.Fix.k /\ evaluate fixed p y.`1 y.`2 = C.Fix.decl.[l]
+          /\ Some y <> e (C.omega L.FO.h,p) (oget C.Fix.pre.[l]);
+   }
+   return b;
+ }
+}.
+lemma concrete_fixing_at e &m :
+ Pr[FixTrial(Algorithms,As,Com).at(fixed,e) @ &m : res] =
+ Pr[C.Fix(Algorithms,C.BFix(As)).main(e) @ &m : res].
+proof.
+have -> : Pr[FixTrial(Algorithms,As,Com).at(fixed,e) @ &m : res]=Pr[FixedTrial.main(e) @ &m : res].
++ byequiv (: ={glob As,glob Algorithms,e} /\ g{1}=fixed ==> ={res}) => //; proc.
+  seq 1 1 : (={glob As,glob Algorithms,e,glob L.FO} /\ C.omega L.FO.h{1}=fixed).
+  - call fixed_install; by auto.
+  proc change {1} 1 : {p <$ dmap setup_coins (setup fixed); }; first by rnd; skip => /> &1 ->.
+  seq 3 3 : (={e,p,glob C.FRun,glob C.Fix,glob L.FO} /\ C.omega L.FO.h{1}=fixed).
+  - call loop; call start; by rnd; auto => />.
+  by auto => /> /#.
+byequiv (: ={e,glob As,glob Algorithms} ==> ={res}) => //; proc.
+inline{1} InstalledStart.run C.FRun(Algorithms,Fixed).loop.
+by sim.
 qed.
 end section FixingReduction.
