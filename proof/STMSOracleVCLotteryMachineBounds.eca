@@ -1,0 +1,90 @@
+(* Apply the standalone four-term lottery theorem to the modular game
+   for a supplied rewindable attacker, with its budgets on that game. *)
+require import AllCore Distr List FMap FSet.
+require STMSOracleVCLotteryMachine LotteryCount RealExp.
+clone include STMSOracleVCLotteryMachine.
+import B.
+
+section Bounds.
+declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-B.A.C.HLog}.
+declare module D <: A.Tests {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore}.
+declare module S <: Scheme {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D}.
+declare module G <: KeyGen {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S}.
+declare module As <: Attacker {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G}.
+declare module Com <: A.CommitEval {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G,-As}.
+declare module Setup <: A.CommitSetup {-V,-M.FO,-M.UGO,-M.Abort,-A.L.Stop,-Weights,-Table,-A.L.HRO.RO,-A.L.HRO.FRO,-A.L.HFE.FunRO,-A.C.UCore,-A.C.ALG,-A.C.HG,-A.C.HGL,-A.C.GLP,-A.C.LC.CO,-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-D,-S,-G,-As,-Com}.
+
+declare axiom member_spec g p x : phoare [D(Table).contains :
+ Table.g=g /\ arg=(p,x) ==> res=member g p x]=1%r.
+declare axiom proj_spec g p t : phoare [D(Table).project :
+ Table.g=g /\ arg=(p,t) ==> res=projection g p t]=1%r.
+declare axiom com_eval g p ks ws : phoare [Com(Table).eval :
+ Table.g=g /\ arg=(p,ks,ws) ==> res=registry_key g p ks ws]=1%r.
+declare axiom com_setup g : equiv [Setup(Table).run ~ A.SetupDraw.run :
+ Table.g{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom honest_setup g : hoare [S(Table).setup : Table.g=g ==> parameters g res].
+declare axiom honest_gen g p : hoare [S(Table).gen : Table.g=g /\ arg=p /\ parameters g p ==> key_ok g p res.`1 res.`2].
+declare axiom honest_sign g p k v x (st:glob S) : phoare [S(Table).sig :
+ Table.g=g /\ arg=(p,k,x) /\ key_ok g p k v /\ member g p x /\ (glob S)=st ==>
+ projection g p res=honest_at g p k x /\ (glob S)=st]=1%r.
+declare axiom verify_spec g p v x t (st:glob S) : phoare [S(Table).ver :
+ Table.g=g /\ arg=(p,v,x,t) /\ (glob S)=st ==> res=verify g p v x t /\ (glob S)=st]=1%r.
+declare axiom hpar_hq k x : A.L.hpar (R.hq k x)=Some (k,x).
+declare axiom honesty g p k v x : key_ok g p k v => member g p x => honest_at g p k x=A.C.val g p v x.
+declare axiom contexts g p tp : parameters g p => R.topic_valid tp => member g p (R.enc_top tp).
+declare axiom phi_exp : A.L.phi_exp.
+declare axiom qlot_ge0 : 0<=A.L.qlot.
+declare axiom positions_ge0 : 0<=A.C.nN.
+declare axiom ms_st (O <: A.C.FOracle {-S}) (s:glob S) :
+ hoare [S(O).setup : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).gen : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).check : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).sig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).ver : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).akey : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).asig : (glob S)=s ==> (glob S)=s] /\
+ hoare [S(O).aver : (glob S)=s ==> (glob S)=s].
+declare axiom gen_st (O <: A.C.FOracle {-G}) (s:glob G) :
+ hoare [G(O).gen : (glob G)=s ==> (glob G)=s].
+declare axiom snapshot (s:glob As) : phoare [As(A.C.OmO,A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState :
+ (glob As)=s ==> (glob As)=s]=1%r.
+declare axiom ms_setup_ll : islossless S(Table).setup.
+declare axiom ms_gen_ll : islossless S(Table).gen.
+declare axiom ms_sign_ll : islossless S(Table).sig.
+declare axiom ms_verify_ll : islossless S(Table).ver.
+declare axiom hash_gen_ll : islossless G(Table).gen.
+declare axiom positions_bound : hoare [M.DomainPaperUnGrind(Domain(D),V,Project(D),MS(S),Hash(G),A.C.Drive(MS(S),Checked(As))).main :
+ true ==> odflt 0 Weights.count<=A.C.nN].
+declare axiom queries_bound : hoare [M.DomainPaperUnGrind(Domain(D),V,Project(D),MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),Checked(As))).main :
+ true ==> card (A.C.Drive.qs `|` A.C.HLog.q)<=A.L.qlot].
+declare axiom As_rew : exists (fA : (glob As) -> attacker_state),
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
+  (forall (g : glob As),
+     phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState : arg = fA g ==> (glob As) = g] = 1%r) /\
+  islossless As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).setState.
+declare axiom replay_ll : islossless A.C.FRun(A.C.ALI(MS(S),Hash(G)),A.MachineOn(A.C.OmO,A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,Checked(As),Com))).loop.
+
+
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+lemma modular_ungrind_ro_bounds &m :
+ Pr[M.DomainPaperUnGrind(Domain(D),V,Project(D),MS(S),Hash(G),A.C.Drive(MS(S),Checked(As))).main() @ &m : res] <=
+ RealExp.sqrt (A.L.qlot%r * Pr[A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,Checked(As),Com),Com)).main(R.dO) @ &m : res])
+ + Pr[A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),Checked(As),Setup,Com)).main(R.dO) @ &m : res]
+ + (A.C.nN * A.L.qlot)%r * Pr[A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),Checked(As),Setup,Com)).main(R.dO) @ &m : res]
+ + A.L.qlot%r * LotteryCount.bt R.n (R.phi R.alpha) R.t.
+proof.
+rewrite (machine_ungrind_win V D (MS(S)) (Hash(G)) As setup_law commit_correct &m).
+apply (B.paper_lottery_ro_bounds D S G As Com Setup R.dO R.dO_ll member_spec proj_spec
+ com_eval com_setup honest_setup honest_gen honest_sign verify_spec hpar_hq honesty contexts phi_exp
+ qlot_ge0 positions_ge0 ms_st gen_st snapshot ms_setup_ll ms_gen_ll ms_sign_ll ms_verify_ll hash_gen_ll
+ _ _ As_rew replay_ll &m).
++ exact (machine_position_budget V D (MS(S)) (Hash(G)) As setup_law commit_correct A.C.nN positions_bound).
+exact (machine_query_budget V D (MS(S)) (Hash(G)) As setup_law commit_correct A.L.qlot queries_bound).
+qed.
+end section Bounds.

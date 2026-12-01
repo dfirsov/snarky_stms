@@ -1,0 +1,153 @@
+(* Both paper UnGrind experiments on the same supplied step adversary. *)
+require import AllCore Distr List FMap FSet.
+require STMSOracleVCLotterySource.
+clone include STMSOracleVCLotterySource.
+
+section Machine.
+declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive}.
+declare module D <: B.A.Tests {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V}.
+declare module S <: M.MS.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D}.
+declare module H <: M.LH.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D,-S}.
+declare module As <: B.Attacker {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D,-S,-H}.
+local module Adv = B.A.C.Drive(S,B.Checked(As)).
+local module Q = M.DomainPaperUGO(Domain(D),S).
+local module RQ = B.A.LiveHandles(D,S).
+local module Monitored = B.A.L.StopUGO(RQ).
+
+local lemma same_setw : equiv [Adv(M.AbortRO,Q).setw ~ Adv(B.A.L.StopRO(B.A.L.FO),Monitored).setw :
+ ={arg,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==> ={res,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive}].
+proof.
+proc; sim (M.AbortRO.get ~ B.A.L.StopRO(B.A.L.FO).get :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}) :
+ (={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive}); try (by conseq get_same => /> /#).
+qed.
+
+local lemma same_forge : equiv [Adv(M.AbortRO,Q).forge ~ Adv(B.A.L.StopRO(B.A.L.FO),Monitored).forge :
+ ={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2} ==>
+ ={res,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
+proof.
+proc; sim (M.AbortRO.get ~ B.A.L.StopRO(B.A.L.FO).get :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2})
+ (Q.gen ~ Monitored.gen : ={glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2})
+ (Q.corrupt ~ Monitored.corrupt : M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2})
+ (Q.reveal ~ Monitored.reveal : ={glob D,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}) / (M.UGO.nn{1}=B.A.L.Stop.nn{2}) :
+ (={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2});
+ try (by conseq get_same => /> /#); try (by conseq (gen_same V D S) => /> /#);
+ try (by conseq (corrupt_same V D S) => /> /#); try (by conseq (reveal_same V D S) => /> /#).
+qed.
+local lemma factor_concrete : equiv [
+ FactoredBody(D,S,H,B.A.L.PaperUGAdapter(Adv)).main ~ B.A.LiveBody(D,S,H,B.A.L.PaperUGAdapter(Adv)).main :
+ ={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.FO,glob B.A.L.Stop} ==> ={res,glob H,glob B.A.C.Drive,glob B.Weights}].
+proof.
+proc; seq 13 13 : (={w,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{1} /\ !b{2}).
++ wp; call (_ : ={arg,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  wp; call (: ={glob B.A.L.FO}); first by sim.
+  rnd; call (: ={glob B.A.L.FO}); first by sim.
+  by auto.
+if; [by auto => /> /# | | by auto => /> /#].
+seq 4 4 : (={u,vks,sl,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} /\ !b{2}).
++ call (_ : ={arg,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO} ==> ={res,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop,glob B.A.L.FO,glob B.A.L.UGO}); first by sim.
+  by auto.
+inline NativeFinish(D,S,H).run; sp; if; [by auto => /> /# | | by auto => /> /#].
+sp; if; [by auto => /> /# | | by auto => /> /#].
+by sim.
+qed.
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+
+lemma monitored_machine_source (event:bool -> R.hin fset -> (glob H) -> int option -> bool) &m :
+ Pr[M.DomainPaperUnGrind(Domain(D),V,Project(D),S,H,B.A.C.Drive(S,B.Checked(As))).main() @ &m : event res B.A.C.Drive.qs (glob H) B.Weights.count] =
+ Pr[B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(B.A.C.Drive(S,B.Checked(As)))).main(R.dO) @ &m : event res B.A.C.Drive.qs (glob H) B.Weights.count].
+proof.
+have right : Pr[FactoredTrial(D,S,H,Adv).main() @ &m : event res B.A.C.Drive.qs (glob H) B.Weights.count] =
+ Pr[B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(B.A.C.Drive(S,B.Checked(As)))).main(R.dO) @ &m : event res B.A.C.Drive.qs (glob H) B.Weights.count].
++ byequiv (: ={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive,glob B.A.L.Stop} /\ arg{2}=R.dO ==> ={res,glob H,glob B.A.C.Drive,glob B.Weights}) => //.
+  proc; inline{2} B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(Adv)).at.
+  wp; call factor_concrete.
+  by inline SampleOracles.init B.A.Install.init; auto.
+rewrite -right.
+byequiv (: ={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} ==> ={res,glob H,glob B.A.C.Drive,glob B.Weights}) => //.
+proc; inline{2} FactoredBody(D,S,H,B.A.L.PaperUGAdapter(Adv)).main.
+seq 3 2 : (M.FO.h{1}=B.A.L.FO.h{2} /\ ={glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\ !M.Abort.failed{1} /\ !b{1} /\ !b0{2}).
++ wp; call same_oracle_setup; by auto.
+seq 12 12 : (={w,glob V,glob D,glob S,glob H,glob As,glob B.Weights,glob B.A.C.Drive} /\
+ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\
+ !M.Abort.failed{1} /\ !B.A.L.Stop.failed{2} /\ B.A.L.Stop.nn{2}=size w{1} /\
+ commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
++ inline{2} B.A.L.PaperUGAdapter(Adv,B.A.L.FO,RQ).setw.
+  wp; call same_setw; wp.
+  call (_ : ={arg,glob H} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob H}).
+  - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
+  outline{2} ^B.A.L.UGO.pvc<$ by { B.A.L.UGO.pvc <@ DrawVC.run(); }.
+  exlim (glob V){1} => st; call (setup_law st).
+  call (_ : ={arg,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob S}).
+  - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
+  by auto => /> /#.
+wp; if; [by auto => /> /# | | by auto => /> /#].
+inline{2} B.A.L.PaperUGAdapter(Adv,B.A.L.FO,RQ).forge.
+seq 4 4 : (u{1}=u0{2} /\ vks{1}=vks0{2} /\ sl{1}=sl0{2} /\ ={glob D,glob S,glob H,glob B.A.C.Drive,glob B.Weights} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
+ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\
+ commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
++ call same_forge; by auto => /> /#.
+case (M.Abort.failed{1}).
++ rcondf{1} 1; first by auto.
+  rcondt{2} 1; first by auto => /> /#.
+  inline NativeFinish(D,S,H).run; sp; rcondf{2} 1.
+  - by auto => />; rewrite /registry_key /M.valid_keys /M.valid_stakes /=; smt().
+  by auto => /> /#.
+rcondt{1} 1; first by auto.
+rcondf{2} 1; first by auto => /> /#.
+sp; call (same_final_verification V D S H commit_correct); by auto => /> /#.
+qed.
+lemma machine_ungrind_win &m :
+ Pr[M.DomainPaperUnGrind(Domain(D),V,Project(D),S,H,B.A.C.Drive(S,B.Checked(As))).main() @ &m : res] =
+ Pr[B.UnGrind(D,S,H,As).main(R.dO) @ &m : res].
+proof.
+have eqv := monitored_machine_source (fun b _ _ _ => b) &m.
+rewrite eqv; exact (B.monitored_source_win D S As H R.dO &m).
+qed.
+end section Machine.
+
+section MachineBudgets.
+declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.C.HLog,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive}.
+declare module D <: B.A.Tests {-M.FO,-M.UGO,-M.Abort,-B.A.C.HLog,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V}.
+declare module S <: M.MS.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.C.HLog,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D}.
+declare module H <: M.LH.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.C.HLog,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D,-S}.
+declare module As <: B.Attacker {-M.FO,-M.UGO,-M.Abort,-B.A.C.HLog,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-B.Weights,-B.A.C.Drive,-V,-D,-S,-H}.
+declare axiom setup_law (st:glob V) : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob V){1}=st ==>
+ ={res} /\ (glob V){1}=st /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+
+
+lemma machine_position_budget n :
+ hoare [M.DomainPaperUnGrind(Domain(D),V,Project(D),S,H,B.A.C.Drive(S,B.Checked(As))).main :
+ true ==> odflt 0 B.Weights.count<=n] =>
+ hoare [B.UnGrind(D,S,H,As).main : arg=R.dO ==> B.A.L.UGO.nn<=n].
+proof.
+move=> hb; bypr => &m ->.
+rewrite -(B.monitored_declaration D S As H R.dO n &m).
+have eqv := monitored_machine_source V D S H As setup_law commit_correct
+ (fun _ _ _ c => !(odflt 0 c<=n)) &m.
+rewrite -eqv.
+by byphoare (: true ==> !(odflt 0 B.Weights.count<=n)) => //; hoare; conseq hb => /> /#.
+qed.
+lemma machine_query_budget q :
+ hoare [M.DomainPaperUnGrind(Domain(D),V,Project(D),S,B.A.C.HLog(H),B.A.C.Drive(S,B.Checked(As))).main :
+ true ==> card (B.A.C.Drive.qs `|` B.A.C.HLog.q)<=q] =>
+ hoare [B.UnGrind(D,S,B.A.C.HLog(H),As).main : arg=R.dO ==> card (B.A.C.Drive.qs `|` B.A.C.HLog.q)<=q].
+proof.
+move=> hb; bypr => &m ->.
+rewrite -(B.monitored_query_set D S As H R.dO (fun _ z => !(card z<=q)) &m).
+have eqv := monitored_machine_source V D S (B.A.C.HLog(H)) As setup_law commit_correct
+ (fun _ qs (st : glob B.A.C.HLog(H)) _ => !(card (qs `|` st.`2)<=q)) &m.
+rewrite -eqv.
+by byphoare (: true ==> !(card (B.A.C.Drive.qs `|` B.A.C.HLog.q)<=q)) => //; hoare; conseq hb => /> /#.
+qed.
+end section MachineBudgets.
