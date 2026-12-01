@@ -1,0 +1,125 @@
+(* Public algorithms can query auxiliary points. The constant table in
+   Fiber is used only while proving the bound conditional on that table. *)
+require import AllCore Distr List FMap FSet.
+require LotteryOraclePrediction.
+clone LotteryOraclePrediction as A.
+
+op member_at : A.environment -> A.L.ms_pp -> A.L.ms_msg -> bool.
+op project_at : A.environment -> A.L.ms_pp -> A.L.sig -> A.L.sproj option.
+op parameter_ok : A.environment -> A.L.ms_pp -> bool.
+op key_ok : A.environment -> A.L.ms_pp -> A.L.sk -> A.L.vk -> bool.
+op verify_at : A.environment -> A.L.ms_pp -> A.L.vk -> A.L.ms_msg -> A.L.sig -> bool.
+op honest_at : A.environment -> A.L.ms_pp -> A.L.sk -> A.L.ms_msg -> A.L.sproj option.
+
+module type Scheme (O:A.C.FOracle) = { include A.L.MSAlg }.
+module type KeyGen (O:A.C.FOracle) = { proc gen() : A.L.hk }.
+module MS (S:Scheme) (R:A.L.MS.Oracle) = S(A.C.OmR(R)).
+module Hash (G:KeyGen) (R:A.L.MS.Oracle) = {
+ proc gen = G(A.C.OmR(R)).gen
+ proc eval(k:A.L.hk,x:A.L.lin) : int = {
+   var v; v <@ R.get(A.L.HQ (A.L.hq k x)); return A.L.ofHR v;
+ }
+}.
+module Table = {
+ var g : A.environment
+ proc get(x:A.aux_query) : A.aux_answer = { return g x; }
+}.
+abstract theory Fiber.
+op point : A.environment.
+clone LotteryOraclePrediction as B with
+ type aux_query <- A.aux_query, type aux_answer <- A.aux_answer, type L.hin <- A.L.hin, type L.rin <- A.L.rin,
+ type L.rout <- A.L.rout, type L.ms_pp <- A.L.ms_pp, type L.sk <- A.L.sk, type L.vk <- A.L.vk,
+ type L.ms_msg <- A.L.ms_msg, type L.sig <- A.L.sig, type L.ms_apk <- A.L.ms_apk,
+ type L.ms_asig <- A.L.ms_asig, type L.sproj <- A.L.sproj, type L.hk <- A.L.hk, type L.lin <- A.L.lin,
+ type L.vc_pp <- A.L.vc_pp, type L.com <- A.L.com, type L.aux <- A.L.aux, type L.opening <- A.L.opening,
+ type L.ps_pp <- A.L.ps_pp, type L.prf <- A.L.prf, type L.td <- A.L.td, type L.utag <- A.L.utag,
+ type L.body <- A.L.body, type digest <- A.digest, type coins <- A.coins, type C.ustate <- A.C.ustate,
+ type C.fq <- A.C.fq, type C.fr <- A.C.fr, type C.fstep <- A.C.fstep, type C.uq <- A.C.uq,
+ type C.ur <- A.C.ur, type C.ustep <- A.C.ustep,
+ op fixed <- point, op L.M <- A.L.M, op L.HinFin.enum <- A.L.HinFin.enum, op L.ps_dom <- A.L.ps_dom,
+ op L.n <- A.L.n, op L.t <- A.L.t, op L.nmax <- A.L.nmax, op L.wmax <- A.L.wmax, op L.phi <- A.L.phi,
+ op L.alpha <- A.L.alpha, op L.beta_ <- A.L.beta_, op L.MS.msp <- member_at point, op L.MS.proj <- project_at point,
+ op L.VC.dsetup <- A.L.VC.dsetup, op L.VC.commit <- A.L.VC.commit, op L.VC.vopen <- A.L.VC.vopen,
+ op L.VC.verify <- A.L.VC.verify, op L.enc_top <- A.L.enc_top, op L.enc_full <- A.L.enc_full,
+ op L.enc_lot <- A.L.enc_lot, op L.app_msp <- pred0, op L.f <- A.L.f, op L.enc_lex <- A.L.enc_lex,
+ op L.ver_f <- fun (_:A.L.rin -> A.L.rout) => verify_at point, op L.akey_f <- A.L.akey_f, op L.asig_f <- A.L.asig_f, op L.aver_f <- A.L.aver_f,
+ op L.eval_f <- A.L.eval_f, op L.projf <- fun (_:A.L.rin -> A.L.rout) => honest_at point, op L.qgen <- A.L.qgen, op L.dgen <- A.L.dgen,
+ op L.pp_ok <- fun (_:A.L.rin -> A.L.rout) => parameter_ok point, op L.kp_valid <- fun (_:A.L.rin -> A.L.rout) => key_ok point, op L.hq <- A.L.hq, op L.hpar <- A.L.hpar,
+ op L.dec <- A.L.dec, op L.encp <- A.L.encp, op L.qlot <- A.L.qlot, op L.val <- A.L.val, op L.nN <- A.L.nN,
+ op setup_coins <- A.setup_coins, op setup <- fun (_:A.environment) => A.setup point, op evaluate <- fun (_:A.environment) => A.evaluate point, op encode <- A.encode,
+ op admissible <- A.admissible, op C.val <- fun (_:A.environment) => A.C.val point, op C.nN <- A.C.nN
+ proof L.M_ge1 by exact A.L.M_ge1,
+ L.HinFin.enum_spec by exact A.L.HinFin.enum_spec,
+ L.ge1_t by exact A.L.ge1_t,
+ L.t_le_n by exact A.L.t_le_n,
+ L.ge1_nmax by exact A.L.ge1_nmax,
+ L.ge1_wmax by exact A.L.ge1_wmax,
+ L.phi_range by exact A.L.phi_range,
+ L.alpha_bounds by exact A.L.alpha_bounds,
+ L.beta_bounds by exact A.L.beta_bounds,
+ L.VC.dsetup_ll by exact A.L.VC.dsetup_ll,
+ L.VC.commit_size by exact A.L.VC.commit_size,
+ L.VC.verify_pos by exact A.L.VC.verify_pos,
+ L.enc_top_inj by exact A.L.enc_top_inj,
+ L.enc_full_inj by exact A.L.enc_full_inj,
+ L.enc_top_full by exact A.L.enc_top_full,
+ L.enc_lot_idx by exact A.L.enc_lot_idx,
+ L.enc_lot_distinct by exact A.L.enc_lot_distinct,
+ L.app_msp_ms by rewrite /pred0,
+ L.enc_lex_total by exact A.L.enc_lex_total,
+ L.enc_lex_anti by exact A.L.enc_lex_anti,
+ L.enc_lex_trans by exact A.L.enc_lex_trans,
+ L.ge1_qgen by exact A.L.ge1_qgen,
+ L.enc_lot_inj by exact A.L.enc_lot_inj,
+ setup_coins_ll by exact A.setup_coins_ll,
+ encode_injective by exact A.encode_injective,
+ defined_context by smt(A.defined_context).
+
+lemma combine_eq f g : B.L.combine f g = A.L.combine f g.
+proof. apply fun_ext => q; by case: q. qed.
+lemma ofOR_eq y : B.L.ofOR y = A.L.ofOR y.
+proof. by case: y. qed.
+lemma ofHR_eq y : B.L.ofHR y = A.L.ofHR y.
+proof. by case: y. qed.
+lemma omega_eq h : B.C.omega h = A.C.omega h.
+proof. apply fun_ext => b; exact (ofOR_eq (h (A.L.OQ b))). qed.
+lemma is_uask_eq s : B.C.is_uask s = A.C.is_uask s.
+proof. by case: s. qed.
+lemma uask_of_eq s : B.C.uask_of s = A.C.uask_of s.
+proof. by case: s. qed.
+lemma is_setw_eq s : B.C.is_setw s = A.C.is_setw s.
+proof. by case: s. qed.
+lemma setw_of_eq s : B.C.setw_of s = A.C.setw_of s.
+proof. by case: s. qed.
+lemma is_forge_eq s : B.C.is_forge s = A.C.is_forge s.
+proof. by case: s. qed.
+lemma forge_of_eq s : B.C.forge_of s = A.C.forge_of s.
+proof. by case: s. qed.
+lemma install_at : equiv [A.Install.init ~ B.Install.init : ={arg} ==>
+ A.L.FO.h{1}=B.L.FO.h{2}].
+proof. proc; wp; rnd; auto => /> &2 _ fL _ _; by rewrite combine_eq. qed.
+
+lemma is_ask_eq s : B.C.is_ask s = A.C.is_ask s.
+proof. by case: s. qed.
+lemma ask_of_eq s : B.C.ask_of s = A.C.ask_of s.
+proof. by case: s. qed.
+lemma done_of_eq s : B.C.done_of s = A.C.done_of s.
+proof. by case: s. qed.
+lemma query_hash_eq q : B.C.uqh_q q = A.C.uqh_q q.
+proof. by case: q. qed.
+lemma step_hash_eq s : B.C.uqh s = A.C.uqh s.
+proof. by rewrite /B.C.uqh /A.C.uqh is_uask_eq uask_of_eq query_hash_eq. qed.
+
+module Fixed = { proc get(x:A.aux_query) : A.aux_answer = { return point x; } }.
+module FrozenMS (S:Scheme) (R:B.L.MS.Oracle) = S(Fixed).
+module FrozenHash (G:KeyGen) (R:B.L.MS.Oracle) = {
+ proc gen = G(Fixed).gen
+ proc eval(k:A.L.hk,x:A.L.lin) : int = {
+   var v; v <@ R.get(A.L.HQ (A.L.hq k x)); return A.L.ofHR v;
+ }
+}.
+module FrozenTests (D:A.Tests) (O:B.C.FOracle) = D(Fixed).
+module FrozenCom (Com:A.CommitEval) (O:B.C.FOracle) = Com(Fixed).
+module FrozenSetup (Setup:A.CommitSetup) (O:B.C.FOracle) = Setup(Fixed).
+module FrozenAdversary (As:A.C.Adv_UGS) (O:B.C.FOracle) (AL:B.L.MSAlg) = As(Fixed,AL).
+end Fiber.

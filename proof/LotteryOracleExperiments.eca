@@ -1,0 +1,332 @@
+(* On a sampled auxiliary table, freezing the primitive query replies
+   preserves each transition visible to the stoppable adversary. *)
+require import AllCore Distr List FMap FSet.
+require LotteryOracleFamily.
+clone include LotteryOracleFamily.
+abstract theory Experiments.
+clone include Fiber.
+section Games.
+declare module D <: A.Tests {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore}.
+declare module S <: Scheme {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D}.
+declare module G <: KeyGen {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G}.
+declare module Com <: A.CommitEval {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G,-As}.
+declare module Setup <: A.CommitSetup {-A.L.FO,-A.L.MS.MSO,-A.L.UGO,-A.C.UOL,-A.C.HE,-A.C.UOP,-A.C.HPP,-A.C.Drive,-A.C.HLog,-A.C.Fix,-A.C.FRun,-A.C.CFix,-A.SharedCore,-A.LiveCore,-B.L.FO,-B.L.MS.MSO,-B.L.UGO,-B.C.UOL,-B.C.HE,-B.C.UOP,-B.C.HPP,-B.C.Drive,-B.C.HLog,-B.C.Fix,-B.C.FRun,-B.C.CFix,-B.SharedCore,-B.LiveCore,-D,-S,-G,-As,-Com}.
+local module AO = A.C.OmR(A.L.FO).
+local module AQ = A.C.OmO.
+local module AP = A.C.OmR(A.C.OmW(AQ)).
+local module AX = A.C.ALI(MS(S),Hash(G),AQ).
+local module BX = B.C.ALI(FrozenMS(S),FrozenHash(G),B.C.OmO).
+local module AS = As(AO,S(AO)).
+local module BS = As(Fixed,S(Fixed)).
+local module AT = As(AQ,AX).
+local module BT = As(Fixed,BX).
+local lemma read_AO : equiv [AO.get ~ Fixed.get : ={arg} /\ A.C.omega A.L.FO.h{1}=point ==> ={res}].
+proof. proc; inline *; wp; skip => />; rewrite /A.C.omega; smt(). qed.
+local lemma read_AQ : equiv [AQ.get ~ Fixed.get : ={arg} /\ A.C.omega A.L.FO.h{1}=point ==> ={res}].
+proof. proc; inline *; wp; skip => />; rewrite /A.C.omega; smt(). qed.
+local lemma read_AP : equiv [AP.get ~ Fixed.get : ={arg} /\ A.C.omega A.L.FO.h{1}=point ==> ={res}].
+proof. proc; inline *; wp; skip => />; rewrite /A.C.omega; smt(). qed.
+local lemma source_init : equiv [AS.init ~ BS.init :
+ ={arg,glob As,glob S} /\ A.C.omega A.L.FO.h{1}=point ==> ={res,glob As,glob S}].
+proof.
+proc (={glob S} /\ A.C.omega A.L.FO.h{1}=point) => //;
+ (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+local lemma source_next : equiv [AS.next ~ BS.next :
+ ={arg,glob As,glob S} /\ A.C.omega A.L.FO.h{1}=point ==> ={res,glob As,glob S}].
+proof.
+proc (={glob S} /\ A.C.omega A.L.FO.h{1}=point) => //;
+ (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+local lemma target_init : equiv [AT.init ~ BT.init :
+ ={arg,glob As,glob S} /\ A.C.omega A.L.FO.h{1}=point ==> ={res,glob As,glob S}].
+proof.
+proc (={glob S} /\ A.C.omega A.L.FO.h{1}=point) => //;
+ (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+local lemma target_next : equiv [AT.next ~ BT.next :
+ ={arg,glob As,glob S} /\ A.C.omega A.L.FO.h{1}=point ==> ={res,glob As,glob S}].
+proof.
+proc (={glob S} /\ A.C.omega A.L.FO.h{1}=point) => //;
+ (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+local lemma source_body : equiv [A.LiveBody(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).main ~ B.LiveBody(FrozenTests(D),FrozenMS(S),FrozenHash(G),B.C.Drive(FrozenMS(S),FrozenAdversary(As))).main :
+ ={glob S,glob G,glob As,glob D} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
+proof.
+proc.
+proc change {1} ^A.L.UGO.pvc<$ : { A.L.UGO.pvc <$ dmap A.setup_coins (A.setup point); }.
++ by rnd; skip => /> &1 *; smt().
+proc change {1} ^if.^c<- : { c <- A.evaluate point A.L.UGO.pvc vks A.L.UGO.ws; }.
++ by auto => /> /#.
+inline *.
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+sim (AS.init ~ BS.init : ={glob As,glob S})
+    (AS.next ~ BS.next : ={glob As,glob S})
+    (G(AO).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+ / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq source_init => /> /#) || (by conseq source_next => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#)).
+qed.
+lemma source_at : equiv [A.NativeSource(D,MS(S),Hash(G),A.C.Drive(MS(S),As)).at ~ B.NativeSource(FrozenTests(D),FrozenMS(S),FrozenHash(G),B.C.Drive(FrozenMS(S),FrozenAdversary(As))).at :
+ ={arg,glob S,glob G,glob As,glob D} /\ arg{1}=point ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
+proof.
+proc; call source_body; inline A.Install.init B.Install.init; wp; rnd; auto => />.
+by move=> _ f *; rewrite combine_eq.
+qed.
+local lemma logged_body : equiv [A.LiveBody(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).main ~ B.LiveBody(FrozenTests(D),FrozenMS(S),B.C.HLog(FrozenHash(G)),B.C.Drive(FrozenMS(S),FrozenAdversary(As))).main :
+ ={glob S,glob G,glob As,glob D} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2} /\ A.C.HLog.q{1}=B.C.HLog.q{2}].
+proof.
+proc.
+proc change {1} ^A.L.UGO.pvc<$ : { A.L.UGO.pvc <$ dmap A.setup_coins (A.setup point); }.
++ by rnd; skip => /> &1 *; smt().
+proc change {1} ^if.^c<- : { c <- A.evaluate point A.L.UGO.pvc vks A.L.UGO.ws; }.
++ by auto => /> /#.
+inline *.
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+sim (AS.init ~ BS.init : ={glob As,glob S})
+    (AS.next ~ BS.next : ={glob As,glob S})
+    (G(AO).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+ / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq source_init => /> /#) || (by conseq source_next => /> /#) ||
+ (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) || (by conseq read_AQ => /> /#)).
+qed.
+lemma logged_at : equiv [A.NativeSource(D,MS(S),A.C.HLog(Hash(G)),A.C.Drive(MS(S),As)).at ~ B.NativeSource(FrozenTests(D),FrozenMS(S),B.C.HLog(FrozenHash(G)),B.C.Drive(FrozenMS(S),FrozenAdversary(As))).at :
+ ={arg,glob S,glob G,glob As,glob D} /\ arg{1}=point ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2} /\ A.C.HLog.q{1}=B.C.HLog.q{2}].
+proof.
+proc; call logged_body; inline A.Install.init B.Install.init; wp; rnd; auto => />.
+by move=> _ f *; rewrite combine_eq.
+qed.
+lemma fixing_at : equiv [A.LiveFixTrial(D,A.C.ALI(MS(S),Hash(G)),As,Com).at ~ B.LiveFixTrial(FrozenTests(D),B.C.ALI(FrozenMS(S),FrozenHash(G)),FrozenAdversary(As),FrozenCom(Com)).at :
+ ={arg,glob S,glob G,glob D,glob As,glob Com} /\ arg{1}.`1=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob G,glob D,glob As,glob Com,e} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point).
++ inline A.Install.init B.Install.init; wp; rnd; auto => />; by move=> _ f *; rewrite combine_eq.
+proc change {1} ^p<$ : { p <$ dmap A.setup_coins (A.setup point); }; first by rnd; skip => /> /#.
+proc change {1} ^if.^b<- : { b <- 1<=l<=A.C.Fix.k /\ A.evaluate point p y.`1 y.`2=A.C.Fix.decl.[l]
+      /\ Some y<>e (A.C.omega A.L.FO.h,p) (oget A.C.Fix.pre.[l]); }; first by auto => /> /#.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim (AT.init ~ BT.init : ={glob As,glob S})
+    (AT.next ~ BT.next : ={glob As,glob S})
+    (AT.getState ~ BT.getState : ={glob As})
+    (AT.setState ~ BT.setState : ={glob As})
+    (S(AP).setup ~ S(Fixed).setup : ={glob S})
+    (S(AP).gen ~ S(Fixed).gen : ={glob S})
+    (S(AP).sig ~ S(Fixed).sig : ={glob S})
+    (S(AP).ver ~ S(Fixed).ver : ={glob S})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+    (G(AP).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (Com(AQ).eval ~ Com(Fixed).eval : ={glob Com})
+    (Setup(AQ).run ~ Setup(Fixed).run : ={glob Setup}) / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
+ (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+lemma binding_at : equiv [A.Binding(A.SharedReplay(A.C.ALI(MS(S),Hash(G)),A.LiveFix(D,As,Com),Com)).at ~ B.Binding(B.SharedReplay(B.C.ALI(FrozenMS(S),FrozenHash(G)),B.LiveFix(FrozenTests(D),FrozenAdversary(As),FrozenCom(Com)),FrozenCom(Com))).at :
+ ={arg,glob S,glob G,glob D,glob As,glob Com} /\ arg{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob G,glob D,glob As,glob Com} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point).
++ inline A.Install.init B.Install.init; wp; rnd; auto => />; by move=> _ f *; rewrite combine_eq.
+proc change {1} ^p<$ : { p <$ dmap A.setup_coins (A.setup point); }; first by rnd; skip => /> /#.
+proc change {1} ^left<- : { left <- A.evaluate point p r.`1 r.`2; }; first by auto => /> /#.
+proc change {1} ^right<- : { right <- A.evaluate point p r.`3 r.`4; }; first by auto => /> /#.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim (AT.init ~ BT.init : ={glob As,glob S})
+    (AT.next ~ BT.next : ={glob As,glob S})
+    (AT.getState ~ BT.getState : ={glob As})
+    (AT.setState ~ BT.setState : ={glob As})
+    (S(AP).setup ~ S(Fixed).setup : ={glob S})
+    (S(AP).gen ~ S(Fixed).gen : ={glob S})
+    (S(AP).sig ~ S(Fixed).sig : ={glob S})
+    (S(AP).ver ~ S(Fixed).ver : ={glob S})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+    (G(AP).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (Com(AQ).eval ~ Com(Fixed).eval : ={glob Com})
+    (Setup(AQ).run ~ Setup(Fixed).run : ={glob Setup}) / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
+ (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+lemma prediction_at : equiv [A.NativePrediction(D,MS(S),A.LivePredictionReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at ~ B.NativePrediction(FrozenTests(D),FrozenMS(S),B.LivePredictionReduction(FrozenTests(D),B.C.ALI(FrozenMS(S),FrozenHash(G)),FrozenAdversary(As),FrozenSetup(Setup),FrozenCom(Com))).at :
+ ={arg,glob S,glob G,glob D,glob As,glob Com,glob Setup} /\ arg{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob G,glob D,glob As,glob Com,glob Setup} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point).
++ inline A.Install.init B.Install.init; wp; rnd; auto => />; by move=> _ f *; rewrite combine_eq.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim (AT.init ~ BT.init : ={glob As,glob S})
+    (AT.next ~ BT.next : ={glob As,glob S})
+    (AT.getState ~ BT.getState : ={glob As})
+    (AT.setState ~ BT.setState : ={glob As})
+    (S(AP).setup ~ S(Fixed).setup : ={glob S})
+    (S(AP).gen ~ S(Fixed).gen : ={glob S})
+    (S(AP).sig ~ S(Fixed).sig : ={glob S})
+    (S(AP).ver ~ S(Fixed).ver : ={glob S})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+    (G(AP).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (Com(AQ).eval ~ Com(Fixed).eval : ={glob Com})
+    (Setup(AQ).run ~ Setup(Fixed).run : ={glob Setup}) / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
+ (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+lemma canonicity_at : equiv [A.NativeCanon(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).at ~ B.NativeCanon(FrozenTests(D),FrozenMS(S),B.LiveCanonicalReduction(FrozenTests(D),B.C.ALI(FrozenMS(S),FrozenHash(G)),FrozenAdversary(As),FrozenSetup(Setup),FrozenCom(Com))).at :
+ ={arg,glob S,glob G,glob D,glob As,glob Com,glob Setup} /\ arg{1}=point ==> ={res}].
+proof.
+proc; seq 1 1 : (={glob S,glob G,glob D,glob As,glob Com,glob Setup} /\ A.L.FO.h{1}=B.L.FO.h{2} /\ A.C.omega A.L.FO.h{1}=point).
++ inline A.Install.init B.Install.init; wp; rnd; auto => />; by move=> _ f *; rewrite combine_eq.
+inline A.NativeCanonBody(D,MS(S),A.LiveCanonicalReduction(D,A.C.ALI(MS(S),Hash(G)),As,Setup,Com)).main.
+proc change {1} ^if.^while.^b0<- : { b0 <- b0 \/ (ok /\ z <> A.C.val point A.L.MS.MSO.pp tr.`1 tr.`2); }; first by auto => /> /#.
+inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} step_hash_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+try (proc rewrite {2} is_ask_eq).
+try (proc rewrite {2} ask_of_eq).
+try (proc rewrite {2} done_of_eq).
+try (proc rewrite {2} query_hash_eq).
+sim (AT.init ~ BT.init : ={glob As,glob S})
+    (AT.next ~ BT.next : ={glob As,glob S})
+    (AT.getState ~ BT.getState : ={glob As})
+    (AT.setState ~ BT.setState : ={glob As})
+    (S(AP).setup ~ S(Fixed).setup : ={glob S})
+    (S(AP).gen ~ S(Fixed).gen : ={glob S})
+    (S(AP).sig ~ S(Fixed).sig : ={glob S})
+    (S(AP).ver ~ S(Fixed).ver : ={glob S})
+    (S(AO).setup ~ S(Fixed).setup : ={glob S})
+    (S(AO).gen ~ S(Fixed).gen : ={glob S})
+    (S(AO).sig ~ S(Fixed).sig : ={glob S})
+    (S(AO).ver ~ S(Fixed).ver : ={glob S})
+    (G(AP).gen ~ G(Fixed).gen : ={glob G})
+    (D(AQ).contains ~ D(Fixed).contains : ={glob D})
+    (D(AQ).project ~ D(Fixed).project : ={glob D})
+    (Com(AQ).eval ~ Com(Fixed).eval : ={glob Com})
+    (Setup(AQ).run ~ Setup(Fixed).run : ={glob Setup}) / (A.C.omega A.L.FO.h{1}=point);
+ (by conseq target_init => /> /#) || (by conseq target_next => /> /#) ||
+ (by proc true) || (proc (A.C.omega A.L.FO.h{1}=point) => //; (by conseq read_AO => /> /#) ||
+ (by conseq read_AQ => /> /#) || (by conseq read_AP => /> /#)).
+qed.
+end section Games.
+section FinishedSource.
+declare module S <: A.L.MS.Scheme {-B.L.FO,-B.L.UGO,-B.C.Drive}.
+declare module H <: A.L.LH.Scheme {-B.L.FO,-B.L.UGO,-B.C.Drive,-S}.
+declare module As <: A.C.Adv_UGS {-B.L.FO,-B.L.UGO,-B.C.Drive,-S,-H}.
+local module Driven = B.C.Drive(S,As).
+local module Packed = {
+ proc main() : bool = {
+   var b; B.L.FO.init(); b <@ B.FixedBody(S,H,Driven).main(); return b;
+ }
+}.
+local lemma finished_body : equiv [B.SourceBody(S,H,Driven).main ~ B.FixedBody(S,H,Driven).main :
+ ={glob S,glob H,glob As,glob B.C.Drive,glob B.L.FO,glob B.L.UGO} /\ B.C.omega B.L.FO.h{1}=point ==>
+ ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}].
+proof.
+by proc; sim.
+qed.
+lemma finished : equiv [B.Source(S,H,B.C.Drive(S,As)).at ~ B.C.LotUnGrind(S,H,B.L.FO,B.C.Drive(S,As)).main :
+ ={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} /\ arg{1}=point ==>
+ ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}].
+proof.
+transitivity Packed.main
+ (={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} /\ arg{1}=point ==> ={res,glob H,B.C.Drive.qs,B.L.UGO.nn})
+ (={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} ==> ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}) => //.
++ by move=> &1 &2 /> *; smt().
++ proc; call finished_body; call B.fixed_install; by auto.
+proc; inline{1} B.FixedBody(S,H,Driven).main; swap{2} 1 1; by sim.
+qed.
+end section FinishedSource.
+
+end Experiments.
