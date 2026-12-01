@@ -1,0 +1,87 @@
+(* Transport the component specifications to a chosen environment using only
+   equality of the externally observable oracle and the component state. *)
+require import AllCore Distr List FMap FSet.
+require LotteryEnvironmentFamily.
+clone include LotteryEnvironmentFamily.
+
+abstract theory BoundsAt.
+clone include FiberAt.
+
+abstract theory ComponentCall.
+type input, output.
+type table = A.L.rin -> A.L.rout.
+module type Algorithm (R:A.L.MS.Oracle) = { proc run(x:input) : output }.
+section Transfer.
+declare module K <: Algorithm {-A.L.FO,-B.L.FO}.
+local lemma same : equiv [K(B.L.FO).run ~ K(A.L.FO).run :
+ ={arg,glob K} /\ B.L.FO.h{1}=A.L.FO.h{2} ==>
+ ={res,glob K} /\ B.L.FO.h{1}=A.L.FO.h{2}].
+proof. proc (B.L.FO.h{1}=A.L.FO.h{2}) => //; by proc; auto. qed.
+
+lemma exact_spec (pre:input -> table -> (glob K) -> bool) (post:output -> table -> (glob K) -> bool) :
+ phoare [K(A.L.FO).run : pre arg A.L.FO.h (glob K) ==> post res A.L.FO.h (glob K)] = 1%r =>
+ phoare [K(B.L.FO).run : pre arg B.L.FO.h (glob K) ==> post res B.L.FO.h (glob K)] = 1%r.
+proof.
+move=> h; conseq same h => //.
++ by move=> &1 hp; exists (glob K){1} B.L.FO.h{1} arg{1}.
+qed.
+lemma support_spec (pre:input -> table -> (glob K) -> bool) (post:output -> table -> (glob K) -> bool) :
+ hoare [K(A.L.FO).run : pre arg A.L.FO.h (glob K) ==> post res A.L.FO.h (glob K)] =>
+ hoare [K(B.L.FO).run : pre arg B.L.FO.h (glob K) ==> post res B.L.FO.h (glob K)].
+proof.
+move=> h; conseq same h => //.
++ by move=> &1 hp; exists (glob K){1} B.L.FO.h{1} arg{1}.
+qed.
+lemma no_lottery :
+ equiv [K(A.L.FO).run ~ K(A.L.FO).run : ={arg,glob K} /\ A.L.omeq A.L.FO.h{1} A.L.FO.h{2} ==> ={res,glob K}] =>
+ equiv [K(B.L.FO).run ~ K(B.L.FO).run : ={arg,glob K} /\ B.L.omeq B.L.FO.h{1} B.L.FO.h{2} ==> ={res,glob K}].
+proof.
+move=> noH.
+transitivity K(A.L.FO).run
+ (={arg,glob K} /\ B.L.FO.h{1}=A.L.FO.h{2} ==> ={res,glob K} /\ B.L.FO.h{1}=A.L.FO.h{2})
+ (={arg,glob K} /\ A.L.omeq A.L.FO.h{1} B.L.FO.h{2} ==> ={res,glob K}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact same.
+transitivity K(A.L.FO).run
+ (={arg,glob K} /\ A.L.omeq A.L.FO.h{1} A.L.FO.h{2} ==> ={res,glob K})
+ (={arg,glob K} /\ A.L.FO.h{1}=B.L.FO.h{2} ==> ={res,glob K}) => //.
++ by move=> &1 &2 /> *; smt().
+symmetry; conseq same => />.
+qed.
+end section Transfer.
+end ComponentCall.
+
+section FinishedSource.
+declare module S <: A.L.MS.Scheme {-B.L.FO,-B.L.UGO,-B.C.Drive}.
+declare module H <: A.L.LH.Scheme {-B.L.FO,-B.L.UGO,-B.C.Drive,-S}.
+declare module As <: A.C.Adv_UGS {-B.L.FO,-B.L.UGO,-B.C.Drive,-S,-H}.
+local module Driven = B.C.Drive(S,As).
+local module Packed = {
+ proc main() : bool = {
+   var b; B.L.FO.init(); b <@ B.FixedBody(S,H,Driven).main(); return b;
+ }
+}.
+local lemma finished_body : equiv [B.SourceBody(S,H,Driven).main ~ B.FixedBody(S,H,Driven).main :
+ ={glob S,glob H,glob As,glob B.C.Drive,glob B.L.FO,glob B.L.UGO} /\ B.C.omega B.L.FO.h{1}=point ==>
+ ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}].
+proof.
+proc.
+proc change {1} ^B.L.UGO.pvc<$ : { B.L.UGO.pvc <$ dmap A.setup_coins (A.setup point); }.
+by rnd; skip => /> &1 ->.
+proc change {1} ^if.^c<- : { c <- A.evaluate point B.L.UGO.pvc vks B.L.UGO.ws; }; first by auto => /> &1 &2 ->.
+by sim.
+qed.
+lemma finished : equiv [B.Source(S,H,B.C.Drive(S,As)).at ~ B.C.LotUnGrind(S,H,B.L.FO,B.C.Drive(S,As)).main :
+ ={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} /\ arg{1}=point ==>
+ ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}].
+proof.
+transitivity Packed.main
+ (={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} /\ arg{1}=point ==> ={res,glob H,B.C.Drive.qs,B.L.UGO.nn})
+ (={glob S,glob H,glob As,glob B.C.Drive,glob B.L.UGO} ==> ={res,glob H,B.C.Drive.qs,B.L.UGO.nn}) => //.
++ by move=> &1 &2 /> *; smt().
++ proc; call finished_body; call B.fixed_install; by auto.
+proc; inline{1} B.FixedBody(S,H,Driven).main; swap{2} 1 1; by sim.
+qed.
+end section FinishedSource.
+
+end BoundsAt.

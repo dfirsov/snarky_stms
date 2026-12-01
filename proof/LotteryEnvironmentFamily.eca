@@ -79,9 +79,9 @@ lemma install_at : equiv [A.Install.init ~ B.Install.init : ={arg} ==>
 proof. proc; wp; rnd; auto => /> &2 _ fL _ _; by rewrite combine_eq. qed.
 
 section Source.
-declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive}.
-declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-S}.
-declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-S,-H}.
+declare module S <: A.L.MS.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-A.C.HLog,-B.C.HLog}.
+declare module H <: A.L.LH.Scheme {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-A.C.HLog,-B.C.HLog,-S}.
+declare module As <: A.C.Adv_UGS {-A.L.FO,-B.L.FO,-A.L.UGO,-B.L.UGO,-A.C.Drive,-B.C.Drive,-A.C.HLog,-B.C.HLog,-S,-H}.
 local module AO = A.C.OmR(A.L.FO).
 local module BO = B.C.OmR(B.L.FO).
 local module KA = As(AO,S(A.L.FO)).
@@ -128,6 +128,34 @@ qed.
 lemma source_at_point : equiv [A.Source(S,H,A.C.Drive(S,As)).at ~ B.Source(S,H,B.C.Drive(S,As)).at :
  ={arg,glob S,glob H,glob As} ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2}].
 proof. proc; call source_execution; call install_at; by auto. qed.
+lemma logged_execution : equiv [A.SourceBody(S,A.C.HLog(H),A.C.Drive(S,As)).main ~ B.SourceBody(S,B.C.HLog(H),B.C.Drive(S,As)).main :
+ ={glob S,glob H,glob As} /\ A.L.FO.h{1}=B.L.FO.h{2} ==>
+ ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2} /\ A.C.HLog.q{1}=B.C.HLog.q{2}].
+proof.
+proc; inline *.
+try (proc rewrite {2} omega_eq).
+try (proc rewrite {2} ofOR_eq).
+try (proc rewrite {2} ofHR_eq).
+try (proc rewrite {2} is_uask_eq).
+try (proc rewrite {2} uask_of_eq).
+try (proc rewrite {2} is_setw_eq).
+try (proc rewrite {2} setw_of_eq).
+try (proc rewrite {2} is_forge_eq).
+try (proc rewrite {2} forge_of_eq).
+sim
+ (KA.init ~ KB.init : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (KA.next ~ KB.next : ={glob As,glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).setup ~ S(B.L.FO).setup : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).gen ~ S(B.L.FO).gen : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).sig ~ S(B.L.FO).sig : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (S(A.L.FO).ver ~ S(B.L.FO).ver : ={glob S} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(A.L.FO).gen ~ H(B.L.FO).gen : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+ (H(A.L.FO).eval ~ H(B.L.FO).eval : ={glob H} /\ A.L.FO.h{1}=B.L.FO.h{2})
+; (conseq adversary_init => /> /#) || (conseq adversary_next => /> /#) || (proc (A.L.FO.h{1}=B.L.FO.h{2}) => //; by proc; auto).
+qed.
+lemma logged_at_point : equiv [A.Source(S,A.C.HLog(H),A.C.Drive(S,As)).at ~ B.Source(S,B.C.HLog(H),B.C.Drive(S,As)).at :
+ ={arg,glob S,glob H,glob As} ==> ={res} /\ A.L.UGO.nn{1}=B.L.UGO.nn{2} /\ A.C.Drive.qs{1}=B.C.Drive.qs{2} /\ A.C.HLog.q{1}=B.C.HLog.q{2}].
+proof. proc; call logged_execution; call install_at; by auto. qed.
 end section Source.
 
 lemma is_ask_eq s : B.C.is_ask s = A.C.is_ask s.
