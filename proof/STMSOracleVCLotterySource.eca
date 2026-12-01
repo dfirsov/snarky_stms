@@ -15,36 +15,29 @@ module FactoredTrial (D:B.A.Tests) (S:M.MS.Scheme) (H:M.LH.Scheme) (Adv:M.Adv_Un
  proc main() : bool = {
    var b;
    SampleOracles.init();
-   b <@ FactoredBody(D,S,H,M.PaperUGAdapter(Adv)).main();
+   b <@ FactoredBody(D,S,H,B.A.L.PaperUGAdapter(Adv)).main();
    return b;
  }
 }.
 
 section Source.
-declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-M.Stop,-B.A.L.FO,-B.A.L.UGO}.
-declare module D <: B.A.Tests {-M.FO,-M.UGO,-M.Abort,-M.Stop,-B.A.L.FO,-B.A.L.UGO,-V}.
-declare module S <: M.MS.Scheme {-M.FO,-M.UGO,-M.Abort,-M.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D}.
-declare module H <: M.LH.Scheme {-M.FO,-M.UGO,-M.Abort,-M.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D,-S}.
-declare module Adv <: M.Adv_UnGrind {-M.FO,-M.UGO,-M.Abort,-M.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D,-S,-H}.
-
-declare axiom setup_law : equiv [V(M.FO).setup ~ DrawVC.run :
- M.FO.h{1}=B.A.L.FO.h{2} ==>
- ={res} /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
-declare axiom commit_correct h p y : phoare [V(M.FO).commit :
- arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
- res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+declare module V <: M.OracleVC {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO}.
+declare module D <: B.A.Tests {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V}.
+declare module S <: M.MS.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D}.
+declare module H <: M.LH.Scheme {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D,-S}.
+declare module Adv <: M.Adv_UnGrind {-M.FO,-M.UGO,-M.Abort,-B.A.L.Stop,-B.A.L.FO,-B.A.L.UGO,-V,-D,-S,-H}.
 
 local module Q = M.DomainPaperUGO(Domain(D),S).
 local module RQ = B.A.LiveHandles(D,S).
-local module Monitored = M.StopUGO(RQ).
-local lemma get_same : equiv [M.AbortRO.get ~ M.StopRO(B.A.L.FO).get :
- ={arg} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=M.Stop.failed{2} ==> ={res}].
+local module Monitored = B.A.L.StopUGO(RQ).
+lemma get_same : equiv [M.AbortRO.get ~ B.A.L.StopRO(B.A.L.FO).get :
+ ={arg} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==> ={res}].
 proof. proc; inline *; by auto => /> /#. qed.
 
-local lemma gen_same : equiv [Q.gen ~ Monitored.gen :
+lemma gen_same : equiv [M.DomainPaperUGO(Domain(D),S).gen ~ B.A.L.StopUGO(B.A.LiveHandles(D,S)).gen :
  ={arg,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.Abort.failed{1}=M.Stop.failed{2} /\ M.UGO.nn{1}=M.Stop.nn{2} ==>
- ={res,glob S} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=M.Stop.failed{2}].
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2} ==>
+ ={res,glob S} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
 proof.
 proc; sp; if => //; if; first by auto => /> /#.
 + inline M.UGO(S,M.FO).gen B.A.L.UGO(S,B.A.L.FO).gen.
@@ -57,16 +50,16 @@ proc; sp; if => //; if; first by auto => /> /#.
   by auto => /> /#.
 by auto => /> /#.
 qed.
-local lemma corrupt_same : equiv [Q.corrupt ~ Monitored.corrupt :
+lemma corrupt_same : equiv [M.DomainPaperUGO(Domain(D),S).corrupt ~ B.A.L.StopUGO(B.A.LiveHandles(D,S)).corrupt :
  ={arg} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.Abort.failed{1}=M.Stop.failed{2} /\ M.UGO.nn{1}=M.Stop.nn{2} ==>
- ={res} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=M.Stop.failed{2}].
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2} ==>
+ ={res} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
 proof. proc*; inline *; by auto => /> /#. qed.
 
-local lemma reveal_same : equiv [Q.reveal ~ Monitored.reveal :
+lemma reveal_same : equiv [M.DomainPaperUGO(Domain(D),S).reveal ~ B.A.L.StopUGO(B.A.LiveHandles(D,S)).reveal :
  ={arg,glob S,glob D} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.Abort.failed{1}=M.Stop.failed{2} ==>
- ={res,glob S,glob D} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=M.Stop.failed{2}].
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==>
+ ={res,glob S,glob D} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
 proof.
 proc; sp; if; [by auto => /> /# | | by auto => /> /#].
 inline RQ.reveal; sp.
@@ -80,45 +73,52 @@ wp; call (_ : ={arg,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob S}).
 by auto => /> /#.
 qed.
 
-local lemma same_setw : equiv [Adv(M.AbortRO,Q).setw ~ Adv(M.StopRO(B.A.L.FO),Monitored).setw :
- ={arg,glob Adv} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=M.Stop.failed{2} ==> ={res,glob Adv}].
+local lemma same_setw : equiv [Adv(M.AbortRO,Q).setw ~ Adv(B.A.L.StopRO(B.A.L.FO),Monitored).setw :
+ ={arg,glob Adv} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} ==> ={res,glob Adv}].
 proof.
-proc (M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=M.Stop.failed{2}) => //.
+proc (M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}) => //.
 by conseq get_same => /> /#.
 qed.
-local lemma same_forge : equiv [Adv(M.AbortRO,Q).forge ~ Adv(M.StopRO(B.A.L.FO),Monitored).forge :
+local lemma same_forge : equiv [Adv(M.AbortRO,Q).forge ~ Adv(B.A.L.StopRO(B.A.L.FO),Monitored).forge :
  ={glob Adv,glob D,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.Abort.failed{1}=M.Stop.failed{2} /\ M.UGO.nn{1}=M.Stop.nn{2} ==>
- ={res,glob Adv,glob D,glob S} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=M.Stop.failed{2}].
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2} ==>
+ ={res,glob Adv,glob D,glob S} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2}].
 proof.
 proc (={glob D,glob S} /\ M.FO.h{1}=B.A.L.FO.h{2} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.Abort.failed{1}=M.Stop.failed{2} /\ M.UGO.nn{1}=M.Stop.nn{2}) => //.
+ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\ M.UGO.nn{1}=B.A.L.Stop.nn{2}) => //.
 + by conseq gen_same => /> /#.
 + by conseq corrupt_same => /> /#.
 + by conseq reveal_same => /> /#.
 by conseq get_same => /> /#.
 qed.
 
+declare axiom setup_law : equiv [V(M.FO).setup ~ DrawVC.run :
+ M.FO.h{1}=B.A.L.FO.h{2} ==>
+ ={res} /\ commitment_parameters (auxiliary M.FO.h{1}) res{1}].
+declare axiom commit_correct h p y : phoare [V(M.FO).commit :
+ arg=(p,y) /\ M.FO.h=h /\ commitment_parameters (auxiliary h) p /\ M.admissible y ==>
+ res<>None /\ (oget res).`1=public_commitment (auxiliary h) p y]=1%r.
+
 lemma ordinary_lottery_source &m :
  Pr[M.DomainPaperUnGrind(Domain(D),V,Project(D),S,H,Adv).main() @ &m : res] =
- Pr[B.A.NativeSource(D,S,H,M.PaperUGAdapter(Adv)).main(R.dO) @ &m : res].
+ Pr[B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(Adv)).main(R.dO) @ &m : res].
 proof.
 have right : Pr[FactoredTrial(D,S,H,Adv).main() @ &m : res] =
- Pr[B.A.NativeSource(D,S,H,M.PaperUGAdapter(Adv)).main(R.dO) @ &m : res].
-+ byequiv (: ={glob D,glob S,glob H,glob Adv,glob M.Stop} /\ arg{2}=R.dO ==> ={res}) => //.
-  proc; inline{2} B.A.NativeSource(D,S,H,M.PaperUGAdapter(Adv)).at.
-  wp; call (factor_native_finish D S H (M.PaperUGAdapter(Adv))).
+ Pr[B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(Adv)).main(R.dO) @ &m : res].
++ byequiv (: ={glob D,glob S,glob H,glob Adv,glob B.A.L.Stop} /\ arg{2}=R.dO ==> ={res}) => //.
+  proc; inline{2} B.A.NativeSource(D,S,H,B.A.L.PaperUGAdapter(Adv)).at.
+  wp; call (factor_native_finish D S H (B.A.L.PaperUGAdapter(Adv))).
   by inline SampleOracles.init B.A.Install.init; auto.
 rewrite -right.
 byequiv (: ={glob V,glob D,glob S,glob H,glob Adv} ==> ={res}) => //.
-proc; inline{2} FactoredBody(D,S,H,M.PaperUGAdapter(Adv)).main.
+proc; inline{2} FactoredBody(D,S,H,B.A.L.PaperUGAdapter(Adv)).main.
 seq 3 2 : (M.FO.h{1}=B.A.L.FO.h{2} /\ ={glob V,glob D,glob S,glob H,glob Adv} /\ !M.Abort.failed{1} /\ !b{1} /\ !b0{2}).
 + wp; call same_oracle_setup; by auto.
 seq 12 12 : (={w,glob D,glob S,glob H,glob Adv} /\
  (glob M.UGO){1}=(glob B.A.L.UGO){2} /\ M.FO.h{1}=B.A.L.FO.h{2} /\
- !M.Abort.failed{1} /\ !M.Stop.failed{2} /\ M.Stop.nn{2}=size w{1} /\
+ !M.Abort.failed{1} /\ !B.A.L.Stop.failed{2} /\ B.A.L.Stop.nn{2}=size w{1} /\
  commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
-+ inline{2} M.PaperUGAdapter(Adv,B.A.L.FO,RQ).setw.
++ inline{2} B.A.L.PaperUGAdapter(Adv,B.A.L.FO,RQ).setw.
   wp; call same_setw; wp.
   call (_ : ={arg,glob H} /\ M.FO.h{1}=B.A.L.FO.h{2} ==> ={res,glob H}).
   - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
@@ -128,9 +128,9 @@ seq 12 12 : (={w,glob D,glob S,glob H,glob Adv} /\
   - proc (M.FO.h{1}=B.A.L.FO.h{2}) => //; proc; by auto.
   by auto => /> /#.
 wp; if; [by auto => /> /# | | by auto => /> /#].
-inline{2} M.PaperUGAdapter(Adv,B.A.L.FO,RQ).forge.
+inline{2} B.A.L.PaperUGAdapter(Adv,B.A.L.FO,RQ).forge.
 seq 4 4 : (u{1}=u0{2} /\ vks{1}=vks0{2} /\ sl{1}=sl0{2} /\ ={glob D,glob S,glob H} /\ (glob M.UGO){1}=(glob B.A.L.UGO){2} /\
- M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=M.Stop.failed{2} /\
+ M.FO.h{1}=B.A.L.FO.h{2} /\ M.Abort.failed{1}=B.A.L.Stop.failed{2} /\
  commitment_parameters (auxiliary M.FO.h{1}) M.UGO.pvc{1} /\ !b{1} /\ !b0{2}).
 + call same_forge; by auto => /> /#.
 case (M.Abort.failed{1}).
