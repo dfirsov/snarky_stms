@@ -79,7 +79,7 @@ For the last term of (iii), `reveal_candidate` couples the signer’s reveal cal
 
 The RO instantiation uses the same independently sampled lottery and auxiliary tables on both sides. Its commitment is the modular registry key, and the standalone source’s full final verification agrees with the modular finalizer from the same state and submission. [Oracle setup, commitment, and final verification](proof/STMSOracleVCLotteryRO.eca)
 
-To finish the application of the standalone RO bound, one still needs to relate `DomainPaperUnGrind` on the extracted-witness adversary to `LotteryPaperSource.UnGrind` on a corresponding resumable adversary, with the RO hash and the STMS commitment used on both sides. A one-sided transfer of success suffices. The application must also establish the position and distinct-query bounds, including final verification, and the binding version requires replay. The existing Schnorr instantiation applies an earlier lottery theorem to its own scheduler. [Standalone source and hypotheses](proof/LotteryPaperBounds.eca) · [Schnorr lottery instantiation](proof/SchnorrSTMSGeneratedLottery.eca)
+The existing Schnorr instantiation applies an earlier lottery theorem to its own scheduler. [Standalone source and hypotheses](proof/LotteryPaperBounds.eca) · [Schnorr lottery instantiation](proof/SchnorrSTMSGeneratedLottery.eca)
 
 ## Lottery from binding · `thm:lottery-ro-bounds`
 
