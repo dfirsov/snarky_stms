@@ -1,0 +1,106 @@
+(* Disintegration of the actual games over the auxiliary oracle. The
+   ordinary reductions are fixed before the environment is sampled. *)
+require import AllCore Distr.
+require LotterySharedBounds RealSeries RandomFacts.
+clone include LotterySharedBounds.
+
+module Mixture (K:Reflection.RunnableRefl) = {
+ proc main(law:environment distr) : bool = {
+   var g,b; g <$ law; b <@ K.main(g); return b;
+ }
+}.
+lemma sample_environment (K <: Reflection.RunnableRefl) law &m :
+ Pr[Mixture(K).main(law) @ &m : res] =
+ E law (fun g => Pr[K.main(g) @ &m : res]).
+proof.
+have [D hD] := Reflection.reflection_simple_res K.
+pose k := D (glob K){m}.
+have -> : Pr[Mixture(K).main(law) @ &m : res]=
+ Pr[FromKernel(K).main(law,k) @ &m : res].
++ byequiv (: ={glob K} /\
+    (glob K){1}=(glob K){m} /\ arg{1}=law /\ arg{2}=(law,k) ==> ={res}) => //.
+  proc; seq 1 1 : (={g,glob K} /\ (glob K){1}=(glob K){m} /\ kernel{2}=k); first by rnd; auto.
+  exlim g{1} => g0; symmetry; call (Reflection.asdistr K D hD &m g0); by auto => /> /#.
+have -> : Pr[FromKernel(K).main(law,k) @ &m : res]=Pr[Sample.SampleDep.sample(law,k) @ &m : res]
+ by byequiv => //; proc; inline Reflection.PP(K).sampleFrom; auto => />.
+have -> : Pr[Sample.SampleDep.sample(law,k) @ &m : res]=Pr[Sample.SampleDLet.sample(law,k) @ &m : res]
+ by byequiv Sample.SampleDepDLet.
+have -> : Pr[Sample.SampleDLet.sample(law,k) @ &m : res]=mu (dlet law k) (fun b=>b)
+ by byphoare (_: arg=(law,k) ==> _) => //; proc; rnd; skip.
+rewrite RandomFacts.dlet_mu_main /E; apply RealSeries.eq_sum => g /=.
+by rewrite /k (hD &m (fun b=>b) g) /=; smt().
+qed.
+
+lemma same_kernel (K <: Reflection.RunnableRefl) : equiv [K.main ~ K.main :
+ ={arg,glob K} ==> ={res}].
+proof. by proc true. qed.
+
+module SourceKernel (S:L.MS.Scheme) (H:L.LH.Scheme) (A:L.Adv_UnGrind) = { proc main = Source(S,H,A).at }.
+lemma source_mixture (S <: L.MS.Scheme) (H <: L.LH.Scheme) (A <: L.Adv_UnGrind) law &m :
+ Pr[Source(S,H,A).main(law) @ &m : res] =
+ E law (fun g => Pr[Source(S,H,A).at(g) @ &m : res]).
+proof.
+rewrite -(sample_environment (SourceKernel(S,H,A)) law &m).
+byequiv (: ={arg,glob SourceKernel(S,H,A)} ==> ={res}) => //; proc.
+call (same_kernel (SourceKernel(S,H,A))); by rnd; auto.
+qed.
+
+module BindingKernel (A:BindingAdversary) = { proc main = Binding(A).at }.
+lemma binding_mixture (A <: BindingAdversary) law &m :
+ Pr[Binding(A).main(law) @ &m : res] =
+ E law (fun g => Pr[Binding(A).at(g) @ &m : res]).
+proof.
+rewrite -(sample_environment (BindingKernel(A)) law &m).
+byequiv (: ={arg,glob BindingKernel(A)} ==> ={res}) => //; proc.
+call (same_kernel (BindingKernel(A))); by rnd; auto.
+qed.
+
+module CanonicityKernel (S:L.MS.Scheme) (A:C.Adv_ProjCanon) = { proc main = ConditionalCanon(S,A).at }.
+lemma canonicity_mixture (S <: L.MS.Scheme) (A <: C.Adv_ProjCanon) law &m :
+ Pr[ConditionalCanon(S,A).main(law) @ &m : res] =
+ E law (fun g => Pr[ConditionalCanon(S,A).at(g) @ &m : res]).
+proof.
+rewrite -(sample_environment (CanonicityKernel(S,A)) law &m).
+byequiv (: ={arg,glob CanonicityKernel(S,A)} ==> ={res}) => //; proc.
+call (same_kernel (CanonicityKernel(S,A))); by rnd; auto.
+qed.
+
+module PredictionKernel (S:L.MS.Scheme) (A:L.MS.Adv_HMP) = { proc main = ConditionalPrediction(S,A).at }.
+lemma prediction_mixture (S <: L.MS.Scheme) (A <: L.MS.Adv_HMP) law &m :
+ Pr[ConditionalPrediction(S,A).main(law) @ &m : res] =
+ E law (fun g => Pr[ConditionalPrediction(S,A).at(g) @ &m : res]).
+proof.
+rewrite -(sample_environment (PredictionKernel(S,A)) law &m).
+byequiv (: ={arg,glob PredictionKernel(S,A)} ==> ={res}) => //; proc.
+call (same_kernel (PredictionKernel(S,A))); by rnd; auto.
+qed.
+
+module type FixingPort = {
+ proc at(g:environment,e:C.fenv -> C.fpre -> C.fopen option) : bool
+}.
+lemma same_fixing (K <: FixingPort) : equiv [K.at ~ K.at : ={arg,glob K} ==> ={res}].
+proof. by proc true. qed.
+section FixingMixture.
+declare module AL <: C.FAlg.
+declare module As <: C.Adv_UGS.
+declare module Com <: CommitEval.
+declare op selector : C.fenv -> C.fpre -> C.fopen option.
+local module FixKernel = {
+ proc main(g:environment) : bool = {
+   var b; b <@ FixTrial(AL,As,Com).at(g,selector); return b;
+ }
+}.
+lemma fixing_mixture law &m :
+ Pr[FixTrial(AL,As,Com).main(law,selector) @ &m : res] =
+ E law (fun g => Pr[FixTrial(AL,As,Com).at(g,selector) @ &m : res]).
+proof.
+have step : forall g, Pr[FixKernel.main(g) @ &m : res] = Pr[FixTrial(AL,As,Com).at(g,selector) @ &m : res].
++ move=> g; byequiv (: ={glob FixKernel} /\ (arg{1},selector)=arg{2} ==> ={res}) => //.
+  proc*; inline{1} FixKernel.main; wp; call (same_fixing (FixTrial(AL,As,Com))); by auto.
+have -> : E law (fun g => Pr[FixTrial(AL,As,Com).at(g,selector) @ &m : res]) =
+ E law (fun g => Pr[FixKernel.main(g) @ &m : res]) by apply eq_exp => g _ /=; rewrite (step g).
+rewrite -(sample_environment FixKernel law &m).
+byequiv (: ={glob FixKernel,law} /\ e{1}=selector ==> ={res}) => //; proc; inline{2} FixKernel.main; wp.
+call (same_fixing (FixTrial(AL,As,Com))); by auto.
+qed.
+end section FixingMixture.
