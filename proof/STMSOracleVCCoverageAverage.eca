@@ -1,0 +1,73 @@
+(* Exact decomposition of the public RandExt game over its hidden bit and
+   the reduction's uniformly sampled registration rank. *)
+require import AllCore List FSet FMap Distr DInterval DBool StdBigop.
+require STMSOracleVCRankedScore.
+clone include STMSOracleVCRankedScore.
+
+module CoverageIndex = { var rank:int var bit:bool }.
+module CoverageAt (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) (O:MS.Oracle) (Q:REOracles) =
+ CoverageReduction(V,J,MSc,H,P,A,O,Q) with {
+ proc guess [ ^GR.kk<$ ~ { GR.kk <- CoverageIndex.rank; } ]
+}.
+module ConditionalRandExt (D:MessageSpace) (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) =
+ OracleRandExt(D,J,MSc,H,FO,CoverageAt(V,J,MSc,H,P,A)) with {
+ proc main [ ^REO.b<$ ~ { REO.b <- CoverageIndex.bit; } ]
+}.
+module FixedCoverage (D:MessageSpace) (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc main(b:bool,k:int) : bool = {
+   var win; CoverageIndex.rank <- k; CoverageIndex.bit <- b;
+   win <@ ConditionalRandExt(D,V,J,MSc,H,P,A).main();
+   return win;
+ }
+}.
+module RandomCoverage (D:MessageSpace) (V:OracleVC) (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme)
+ (P:PS.PS) (A:STMS.Adv_AggCorr) = {
+ proc main(u:unit,b:bool) : bool = {
+   var win;
+   win <@ TRK.Rand(FixedCoverage(D,V,J,MSc,H,P,A)).f(drange 1 (qgen+1),b);
+   return win;
+ }
+}.
+
+section Averaging.
+declare module V <: OracleVC {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO}.
+declare module D <: MessageSpace {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V}.
+declare module J <: OracleProjection {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V,-D}.
+declare module MSc <: MS.Scheme {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V,-D,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V,-D,-J,-MSc}.
+declare module P <: PS.PS {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V,-D,-J,-MSc,-H}.
+declare module A <: STMS.Adv_AggCorr {-FO,-GR,-REO,-CoverageIndex,-STMS.STMSO,-V,-D,-J,-MSc,-H,-P}.
+local module O = OracleRE(D,J,MSc,H,FO).
+local module B = CoverageReduction(V,J,MSc,H,P,A).
+local module Fixed = FixedCoverage(D,V,J,MSc,H,P,A).
+local module Random = RandomCoverage(D,V,J,MSc,H,P,A).
+
+lemma coverage_average &m :
+ Pr[OracleRandExt(D,J,MSc,H,FO,CoverageReduction(V,J,MSc,H,P,A)).main() @ &m : res] =
+ Bigreal.BRA.bigi predT (fun k=>Pr[FixedCoverage(D,V,J,MSc,H,P,A).main(true,k) @ &m : res]/qgen%r) 1 (qgen+1)/2%r +
+ Bigreal.BRA.bigi predT (fun k=>Pr[FixedCoverage(D,V,J,MSc,H,P,A).main(false,k) @ &m : res]/qgen%r) 1 (qgen+1)/2%r.
+proof.
+have -> : Pr[OracleRandExt(D,J,MSc,H,FO,B).main() @ &m : res] =
+ Pr[TB.Rand(Random).f(dbool,()) @ &m : res].
++ byequiv (: ={glob V,glob D,glob J,glob MSc,glob H,glob P,glob A} /\ arg{2}=(dbool,()) ==> ={res}) => //.
+  proc; inline{2} Random.main TRK.Rand(Fixed).f Fixed.main ConditionalRandExt(D,V,J,MSc,H,P,A).main.
+  inline B(FO,O).guess CoverageAt(V,J,MSc,H,P,A,FO,O).guess.
+  swap{1} ^GR.kk<$ -13.
+  swap{2} ^GR.kk<- -13.
+  seq 2 12 : (={glob V,glob D,glob J,glob MSc,glob H,glob P,glob A,REO.b,GR.kk}).
+  - wp; rnd; wp; rnd; auto => />; smt().
+  wp; sim.
+rewrite (TB.total_prob_bool Random () &m).
+have hr : forall b, Pr[Random.main((),b) @ &m : res] =
+ Bigreal.BRA.bigi predT (fun k=>Pr[Fixed.main(b,k) @ &m : res]/qgen%r) 1 (qgen+1).
++ move=> b.
+  have -> : Pr[Random.main((),b) @ &m : res] = Pr[TRK.Rand(Fixed).f(drange 1 (qgen+1),b) @ &m : res]
+    by byequiv => //; proc*; inline Random.main; wp; call (: ={glob V,glob D,glob J,glob MSc,glob H,glob P,glob A}); [sim | auto].
+  rewrite (TRK.total_prob_drange Fixed 1 (qgen+1) b &m); first by smt(ge1_qgen).
+  apply Bigreal.BRA.eq_big_int => k _ /=; smt().
+by rewrite (hr true) (hr false).
+qed.
+end section Averaging.
