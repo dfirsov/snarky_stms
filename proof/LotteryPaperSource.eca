@@ -1,0 +1,260 @@
+(* The paper stops at the first failed UnGrind check. A terminal step is
+   enough to stop the existing driver, including between two hash queries.
+   Save the declared size alongside the attacker's own rewind state. *)
+require import AllCore Distr List FSet.
+require LotteryOracleBounds.
+
+type attacker_state.
+clone include LotteryOracleBounds with type A.C.ustate <- int option * attacker_state.
+
+import A.L A.C.
+
+module type Attacker (O:A.C.FOracle) (MA:A.L.MSAlg) = {
+  proc init(p:A.L.ms_pp,v:A.L.vc_pp,k:A.L.hk) : A.C.ustep
+  proc next(r:A.C.ur) : A.C.ustep
+  proc getState() : attacker_state {}
+  proc setState(s:attacker_state) : unit {}
+}.
+
+(* In the SetW stage this ends the run with no weights. In the forge stage
+   the driver submits no keys, which fails the positive-length check. *)
+abbrev stopped = A.C.USetW [].
+op in_range (n:int option) i = 1 <= i <= odflt 0 n.
+op permitted (n:int option) (q:A.C.uq) =
+  with q = A.C.UQH _ => true
+  with q = A.C.UQGen i => in_range n i
+  with q = A.C.UQCor i => in_range n i
+  with q = A.C.UQRev _ => n <> None.
+
+module Weights = {
+  var count : int option
+
+  proc accept(s:A.C.ustep) : A.C.ustep = {
+    var r;
+    r <- stopped;
+    match s with
+    | A.C.UAsk q => { if (permitted count q) { r <- s; } }
+    | A.C.USetW w => {
+        if (count=None) {
+          count <- Some (size w);
+          if (0 < A.L.wtotal w /\ all (fun x => 0<=x) w) { r <- s; }
+        }
+      }
+    | A.C.UForge u => { if (count<>None) { r <- s; } }
+    end;
+    return r;
+  }
+}.
+
+module Checked (As:Attacker) (O:A.C.FOracle) (MA:A.L.MSAlg) = {
+  proc init(p:A.L.ms_pp,v:A.L.vc_pp,k:A.L.hk) : A.C.ustep = {
+    var s;
+    Weights.count <- None;
+    s <@ As(O,MA).init(p,v,k);
+    s <@ Weights.accept(s);
+    return s;
+  }
+  proc next(r:A.C.ur) : A.C.ustep = {
+    var s;
+    s <- stopped;
+    (* A valid in-range corrupt-before-gen may return an empty key. Only
+       an empty Reveal response denotes a failed oracle check. *)
+    if (r <> A.C.URRev None) {
+      s <@ As(O,MA).next(r);
+      s <@ Weights.accept(s);
+    }
+    return s;
+  }
+  proc getState() : int option * attacker_state = {
+    var s; s <@ As(O,MA).getState(); return (Weights.count,s);
+  }
+  proc setState(s:int option * attacker_state) : unit = {
+    As(O,MA).setState(s.`2);
+    Weights.count <- s.`1;
+  }
+}.
+
+module UnGrind (D:A.Tests) (S:A.L.MS.Scheme) (H:A.L.LH.Scheme) (As:Attacker) = {
+  proc main(law:A.environment distr) : bool = {
+    var b;
+    b <@ A.NativeSource(D,S,H,A.C.Drive(S,Checked(As))).main(law);
+    (* SetW records N before checking the proposed weights. *)
+    A.L.UGO.nn <- odflt 0 Weights.count;
+    return b /\ A.C.is_forge A.C.Drive.s;
+  }
+}.
+
+lemma positive_size ws : 0<A.L.wtotal ws => 0<size ws.
+proof. case: ws => //=; rewrite /A.L.wtotal /=; smt(size_ge0). qed.
+
+lemma refuse_request n q : !permitted n q =>
+ phoare [Weights.accept : Weights.count=n /\ arg=A.C.UAsk q ==>
+                          res=stopped /\ Weights.count=n]=1%r.
+proof. move=> hn; proc; sp; match; auto => /> /#. qed.
+
+lemma refuse_weights w : !(0<A.L.wtotal w /\ all (fun x => 0<=x) w) =>
+ phoare [Weights.accept : Weights.count=None /\ arg=A.C.USetW w ==>
+                          res=stopped /\ Weights.count=Some (size w)]=1%r.
+proof. move=> hw; proc; sp; match; auto => /> /#. qed.
+
+lemma refuse_second_weights n w :
+ phoare [Weights.accept : Weights.count=Some n /\ arg=A.C.USetW w ==>
+                          res=stopped /\ Weights.count=Some n]=1%r.
+proof. proc; sp; match; auto => /> /#. qed.
+
+section Driver.
+declare module As <: Attacker {-Drive,-Weights}.
+declare module S <: A.L.MS.Scheme {-Drive,-Weights}.
+declare module RO <: A.L.MS.Oracle {-Drive,-Weights}.
+declare module O <: A.L.UGOracles {-Drive,-Weights}.
+local module T = Checked(As,A.C.OmR(RO),S(RO)).
+local module Run = A.C.Drive(S,Checked(As),RO,O).
+
+(* The stopping code ends both stages without resuming the attacker or
+   appending to the lottery-query log. A positive weight declaration makes
+   the empty key list fail before any finalizer hash evaluation. *)
+lemma failed_reveal (st:glob As) : phoare [Checked(As,A.C.OmR(RO),S(RO)).next :
+ arg=A.C.URRev None /\ (glob As)=st ==> res=stopped /\ (glob As)=st]=1%r.
+proof. proc; sp; rcondf 1; by auto. qed.
+
+lemma stop_setw_stage q : phoare [Drive(S,Checked(As),RO,O).tr :
+ Drive.s=stopped /\ Drive.qs=q ==> Drive.ph=3 /\ Drive.qs=q]=1%r.
+proof. proc; rcondt 1; first by auto. rcondf 1; first by auto => />; rewrite /wtotal. by auto. qed.
+
+lemma stop_forge_stage ws q : 0<wtotal ws => phoare [Drive(S,Checked(As),RO,O).forge :
+ Drive.s=stopped /\ Drive.qs=q ==> size res.`2<>size ws /\ Drive.qs=q]=1%r.
+proof. move=> hw; proc; rcondf 1; first by auto. auto => />; smt(positive_size). qed.
+
+local abbrev seen (n:int option) (s:A.C.ustep) =
+  0<=odflt 0 n /\ (A.C.is_setw s /\ 0<A.L.wtotal (A.C.setw_of s) =>
+                    n=Some (size (A.C.setw_of s))).
+local abbrev tracked (n:int option) (w:int list) (s:A.C.ustep) =
+  seen n s /\ (0<A.L.wtotal w => n=Some (size w)).
+
+local lemma accept_step c : hoare [Weights.accept : Weights.count=c /\ 0<=odflt 0 c ==>
+  seen Weights.count res /\ (c<>None => Weights.count=c)].
+proof.
+proc; sp; match; auto => />; rewrite /A.L.wtotal /=; smt(size_ge0).
+qed.
+local lemma next_step c : hoare [T.next : Weights.count=c /\ 0<=odflt 0 c ==>
+  seen Weights.count res /\ (c<>None => Weights.count=c)].
+proof.
+proc; sp; if.
++ call (accept_step c); call (_ : true); by auto => />.
+by auto => />; rewrite /A.L.wtotal.
+qed.
+local lemma init_step : hoare [T.init : true ==> seen Weights.count res].
+proof. proc; call (accept_step None); call (_ : true); by auto => />. qed.
+
+local lemma transition : hoare [Run.tr :
+ tracked Weights.count Drive.w Drive.s ==> tracked Weights.count Drive.w Drive.s].
+proof.
+proc; if; last by auto.
+if; last by auto.
+exlim Drive.s => s0; wp; call (next_step (Some (size (setw_of s0)))); by auto => /> /#.
+qed.
+local lemma before_step : hoare [Run.step0 :
+ tracked Weights.count Drive.w Drive.s ==> tracked Weights.count Drive.w Drive.s].
+proof.
+proc; exlim Weights.count => c; call (next_step c); sp; match; wp; try (call (_ : true)); auto => /> /#.
+qed.
+lemma declared : hoare [A.C.Drive(S,Checked(As),RO,O).setw : true ==>
+ 0<=odflt 0 Weights.count /\ (0<A.L.wtotal res => Weights.count=Some (size res))].
+proof.
+proc; while (tracked Weights.count Drive.w Drive.s).
++ call transition; call before_step; by auto.
+call transition; wp; call init_step; by auto => />; rewrite /A.L.wtotal /=.
+qed.
+local lemma after_step n : hoare [Run.step1 :
+ Weights.count=Some n /\ 0<=n ==> Weights.count=Some n].
+proof.
+proc; call (next_step (Some n)); sp; match; wp; call (_ : true); auto => />.
+qed.
+lemma forged n : hoare [A.C.Drive(S,Checked(As),RO,O).forge : Weights.count=Some n /\ 0<=n ==> Weights.count=Some n /\ (A.C.is_forge Drive.s \/ res.`2=[])].
+proof. proc; while (Weights.count=Some n /\ 0<=n); first by call (after_step n); auto. by auto => /> /#. qed.
+end section Driver.
+
+module type Trial = { proc main(law:A.environment distr) : bool }.
+lemma same_trial (T <: Trial) : equiv [T.main ~ T.main : ={arg,glob T} ==> ={res,glob T}].
+proof. by proc true. qed.
+
+section Source.
+declare module D <: A.Tests {-Weights,-UGO,-Drive,-A.L.FO}.
+declare module S <: A.L.MS.Scheme {-Weights,-UGO,-Drive,-A.L.FO,-D}.
+declare module H <: A.L.LH.Scheme {-Weights,-UGO,-Drive,-A.L.FO,-D,-S}.
+declare module As <: Attacker {-Weights,-UGO,-Drive,-A.L.FO,-D,-S,-H}.
+local module O = A.LiveHandles(D,S).
+local module Run = Drive(S,Checked(As),FO,O).
+local module Body = A.LiveBody(D,S,H,Drive(S,Checked(As))).
+
+local lemma body_result : hoare [Body.main :
+ true ==> UGO.nn<=odflt 0 Weights.count /\ (res => is_forge Drive.s)].
+proof.
+proc; seq 13 : (!b /\ UGO.nn=0 /\ 0<=odflt 0 Weights.count /\
+                 (0<wtotal w => Weights.count=Some (size w))).
++ call (declared As S FO O).
+  wp; call (_ : true); first by proc; auto.
+  wp; rnd; call (_ : true); first by proc; auto. by auto.
+if; last by auto => />.
+exlim w => ws; seq 4 : (!b /\ 0<UGO.nn /\ UGO.nn=size ws /\ Weights.count=Some (size ws) /\
+                        (is_forge Drive.s \/ vks=[])).
++ call (forged As S FO O (size ws)); by auto => />; smt(size_ge0 positive_size).
+sp; if; last by auto => />.
+conseq (_ : is_forge Drive.s /\ UGO.nn=size ws /\ Weights.count=Some (size ws) ==>
+            is_forge Drive.s /\ UGO.nn=size ws /\ Weights.count=Some (size ws)) => />; first smt().
+by conseq (_ : true ==> true).
+qed.
+
+lemma source_result : hoare [A.NativeSource(D,S,H,Drive(S,Checked(As))).main :
+ true ==> UGO.nn<=odflt 0 Weights.count /\ (res => is_forge Drive.s)].
+proof. proc; inline A.NativeSource(D,S,H,Drive(S,Checked(As))).at;
+ wp; call body_result; inline A.Install.init; auto. qed.
+
+local module Native = A.NativeSource(D,S,H,Drive(S,Checked(As))).
+
+lemma source_observations : equiv [
+ A.NativeSource(D,S,H,Drive(S,Checked(As))).main ~ UnGrind(D,S,H,As).main :
+ ={arg,glob A.NativeSource(D,S,H,Drive(S,Checked(As)))} ==>
+ ={res,Drive.qs,glob H} /\ UGO.nn{1}<=UGO.nn{2}].
+proof.
+proc*; inline{2} UnGrind(D,S,H,As).main; wp.
+call (_ : ={arg,glob Native} ==> ={res,glob Native} /\
+         UGO.nn{1}<=odflt 0 Weights.count{1} /\ (res{1} => is_forge Drive.s{1})).
++ conseq (_ : ={arg,glob Native} ==> ={res,glob Native}) source_result _ => //.
+  exact (same_trial Native).
+by auto => /> /#.
+qed.
+lemma source_score law &m :
+ Pr[A.NativeSource(D,S,H,Drive(S,Checked(As))).main(law) @ &m : res] =
+ Pr[UnGrind(D,S,H,As).main(law) @ &m : res].
+proof. by byequiv source_observations => //. qed.
+
+lemma paper_positions law n :
+ hoare [UnGrind(D,S,H,As).main : arg=law ==> UGO.nn<=n] =>
+ hoare [A.NativeSource(D,S,H,Drive(S,Checked(As))).main : arg=law ==> UGO.nn<=n].
+proof.
+move=> hb; bypr => &m ->.
+have le : Pr[Native.main(law) @ &m : !(UGO.nn<=n)] <=
+ Pr[UnGrind(D,S,H,As).main(law) @ &m : !(UGO.nn<=n)] by byequiv source_observations => // /#.
+have hz : Pr[UnGrind(D,S,H,As).main(law) @ &m : !(UGO.nn<=n)]=0%r
+ by byphoare (: arg=law ==> !(UGO.nn<=n)) => //; hoare; conseq hb => /> /#.
+smt(mu_bounded).
+qed.
+end section Source.
+
+section QueryBudget.
+declare module D <: A.Tests {-Weights,-UGO,-Drive,-A.L.FO,-HLog}.
+declare module S <: A.L.MS.Scheme {-Weights,-UGO,-Drive,-A.L.FO,-HLog,-D}.
+declare module H <: A.L.LH.Scheme {-Weights,-UGO,-Drive,-A.L.FO,-HLog,-D,-S}.
+declare module As <: Attacker {-Weights,-UGO,-Drive,-A.L.FO,-HLog,-D,-S,-H}.
+lemma paper_queries law q :
+ hoare [UnGrind(D,S,HLog(H),As).main : arg=law ==> card (Drive.qs `|` HLog.q)<=q] =>
+ hoare [A.NativeSource(D,S,HLog(H),Drive(S,Checked(As))).main : arg=law ==> card (Drive.qs `|` HLog.q)<=q].
+proof.
+move=> hb; bypr => &m ->.
+have -> : Pr[A.NativeSource(D,S,HLog(H),Drive(S,Checked(As))).main(law) @ &m : !(card (Drive.qs `|` HLog.q)<=q)] =
+ Pr[UnGrind(D,S,HLog(H),As).main(law) @ &m : !(card (Drive.qs `|` HLog.q)<=q)]
+ by byequiv (source_observations D S (HLog(H)) As) => //.
+by byphoare (: arg=law ==> !(card (Drive.qs `|` HLog.q)<=q)) => //; hoare; conseq hb => /> /#.
+qed.
+end section QueryBudget.
