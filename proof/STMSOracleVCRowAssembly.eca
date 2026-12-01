@@ -1,0 +1,47 @@
+(* The public row evaluator has a deterministic result once the reserved
+   challenge and the earlier uniform rows have been drawn. *)
+require import AllCore List FSet FMap Distr DList DInterval.
+require STMSOracleVCCoverageReduction.
+clone include STMSOracleVCCoverageReduction.
+
+op row_at (ids:int list) (random:int list list) (ord:(int,int) fmap) cutoff target
+ (actual:int->int list) (j:int) =
+ let i=nth 0 ids j in
+ if oget ord.[i]<cutoff \/ i=target then nth [] random j else actual i.
+
+section Assembly.
+declare module J <: OracleProjection {-FO,-GR,-STMS.STMSO}.
+declare module MSc <: MS.Scheme {-FO,-GR,-STMS.STMSO,-J}.
+declare module H <: LH.Scheme {-FO,-GR,-STMS.STMSO,-J,-MSc}.
+declare axiom projection h p sig0 : phoare [J(FO).proj : arg=(p,sig0) /\ FO.h=h ==> res=project_at h p sig0]=1%r.
+declare axiom honest_signature h p sk0 vk0 x : phoare [MSc(FO).sig :
+ arg=(p,sk0,x) /\ FO.h=h /\ kp_valid h p sk0 vk0 /\ domain_at h p x ==>
+ project_at h p res=projf h p sk0 x]=1%r.
+declare axiom hash_value h k l : phoare [H(FO).eval : arg=(k,l) /\ FO.h=h ==> res=eval_f h k l]=1%r.
+declare axiom encoded h p sk0 vk0 x j : kp_valid h p sk0 vk0 => domain_at h p x => 1<=j<=n =>
+ projf h p sk0 x<>None /\ enc_lot x j (oget (projf h p sk0 x))<>None.
+
+lemma assembled_rows h p0 k0 x0 ids0 coins0 ord cutoff target (skm:(int,sk) fmap) (vkm:(int,vk) fmap) :
+ domain_at h p0 x0 =>
+ (forall i, i \in ids0 => i<>target => kp_valid h p0 (oget skm.[i]) (oget vkm.[i])) =>
+ phoare [RemainingRows(J,MSc,H,FO).run :
+ arg=(p0,k0,x0,ids0,coins0) /\ FO.h=h /\ STMS.STMSO.sk=skm /\ GR.gid=ord /\ GR.kk=cutoff /\ GR.ri=target ==>
+ res=map (row_at ids0 coins0 ord cutoff target
+ (fun i=>lrow h p0 k0 (oget skm.[i]) (oget vkm.[i]) x0)) (range 0 (size ids0))]=1%r.
+proof.
+move=> hd hv.
+pose atj := row_at ids0 coins0 ord cutoff target
+ (fun i=>lrow h p0 k0 (oget skm.[i]) (oget vkm.[i]) x0).
+proc; while ((p,k,x,ids,coins)=(p0,k0,x0,ids0,coins0) /\ FO.h=h /\ STMS.STMSO.sk=skm /\
+ GR.gid=ord /\ GR.kk=cutoff /\ GR.ri=target /\ 0<=j<=size ids0 /\ rows=map atj (range 0 j)) (size ids0-j).
++ move=> step; exlim j => j0; sp; if.
+  - auto => /> &m *; rewrite (rangeSr 0 j0) 1:/# map_rcons -cats1 /atj /row_at; smt().
+  have [good|bad] : (0<=j0<size ids0 /\ nth 0 ids0 j0<>target) \/ !(0<=j0<size ids0 /\ nth 0 ids0 j0<>target) by smt().
+  - have hkey := hv (nth 0 ids0 j0) (mem_nth 0 ids0 j0 _) _; first 2 by smt().
+    wp; call (other_honest_row J MSc H projection honest_signature hash_value encoded h p0 k0
+      (oget skm.[nth 0 ids0 j0]) (oget vkm.[nth 0 ids0 j0]) x0 hkey hd).
+    auto => /> &m *; rewrite (rangeSr 0 j0) 1:/# map_rcons -cats1 /atj /row_at; smt().
+  by exfalso => &m /> /#.
+auto => />; smt(range_geq size_ge0).
+qed.
+end section Assembly.

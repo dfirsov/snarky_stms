@@ -36,19 +36,28 @@ module CoverageGate (V:OracleVC) (O:MS.Oracle) = {
  }
 }.
 
+module RemainingRows (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) = {
+ proc run(p:ms_pp,k:hk,x:ms_msg,ids:int list,coins:int list list) : int list list = {
+   var rows,j,i,row;
+   rows <- []; j <- 0;
+   while (j<size ids) {
+     i <- nth 0 ids j;
+     if (oget GR.gid.[i]<GR.kk \/ i=GR.ri) { row <- nth [] coins j; }
+     else { row <@ EvaluatedRow(J,MSc,H,O).run(p,k,oget STMS.STMSO.sk.[i],x); }
+     rows <- rows++[row]; j <- j+1;
+   }
+   return rows;
+ }
+}.
+
 module CoverageRows (J:OracleProjection) (MSc:MS.Scheme) (H:LH.Scheme) (O:MS.Oracle) (Q:REOracles) = {
  proc run(p:ms_pp,k:hk,x:ms_msg,tt:int fset) : int list list = {
-   var rows,left,i,row;
-   rows <- []; left <- elems tt;
-   while (left<>[]) {
-     i <- head witness left; left <- behead left;
-     if (oget GR.gid.[i]<GR.kk) { row <$ dlist [0..M-1] n; }
-     else {
-       if (i=GR.ri) { row <@ ChallengeRow(Q).run(x); }
-       else { row <@ EvaluatedRow(J,MSc,H,O).run(p,k,oget STMS.STMSO.sk.[i],x); }
-     }
-     rows <- rows++[row];
-   }
+   var ids,challenge,other,coins,rows;
+   ids <- elems tt;
+   challenge <@ ChallengeRow(Q).run(x);
+   other <$ dlist (dlist [0..M-1] n) (size ids-1);
+   coins <- insert challenge other (index GR.ri ids);
+   rows <@ RemainingRows(J,MSc,H,O).run(p,k,x,ids,coins);
    return rows;
  }
 }.
