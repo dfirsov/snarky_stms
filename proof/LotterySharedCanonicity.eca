@@ -1,0 +1,120 @@
+(* The canonicity reduction simulates its lottery table privately. It sets
+   up and evaluates the commitment through the challenger's auxiliary oracle. *)
+require import AllCore List FSet FMap Distr.
+require LotterySharedReductions.
+clone include LotterySharedReductions.
+
+module type CommitSetup (O:C.FOracle) = { proc run() : L.vc_pp }.
+module SetupDraw = {
+ proc run(g:environment) : L.vc_pp = {
+   var p; p <$ dmap setup_coins (setup g); return p;
+ }
+}.
+module CanonicalReduction (Algorithms:C.FAlg) (As:C.Adv_UGS) (Setup:CommitSetup) (Com:CommitEval) (O:C.FOracle) = {
+ module AL = Algorithms(O)
+ module Core = SharedCore(As,Com,O,AL,C.HE,C.UOL(AL))
+ proc run(pp:L.ms_pp) : (L.vk * L.ms_msg * L.sig) list = {
+   var pv,s,u,vks,sl,d,x,r;
+   C.HE.f <$ L.dH;
+   pv <@ Setup(O).run();
+   s <@ Core.init2(pv,pp);
+   while (C.is_ask s) { s <@ Core.next(C.RDeclare); }
+   r <- [];
+   if (SharedCore.wn) {
+     (u,vks,sl) <- SharedCore.fo;
+     d <@ Com(O).eval(SharedCore.pvc,vks,SharedCore.ws);
+     x <- encode (oget d,u);
+     r <- map (fun (t:int*int*L.sig) => (oget (L.STMS.nth1 vks t.`2),x,t.`3)) sl;
+   }
+   return r;
+ }
+}.
+module type CanonicalAux (O:C.FOracle) = {
+ proc run(pp:L.ms_pp) : (L.vk * L.ms_msg * L.sig) list
+}.
+module OnMS (A:CanonicalAux) (R:L.MS.Oracle) (M:L.MS.GOracles) = A(C.OmR(R)).
+module CanonBody (S:L.MS.Scheme) (A:C.Adv_ProjCanon) = C.ProjCanon(S,A) with {
+ proc main [ 2 - ]
+}.
+module ConditionalCanon (S:L.MS.Scheme) (A:C.Adv_ProjCanon) = {
+ proc at(g:environment) : bool = {
+   var b; Install.init(g); b <@ CanonBody(S,A).main(); return b;
+ }
+ proc main(law:environment distr) : bool = {
+   var g,b; g <$ law; b <@ at(g); return b;
+ }
+}.
+section Routing.
+declare module A <: CanonicalAux {-L.FO}.
+lemma canonical_aux_router : equiv [A(C.OmR(L.FO)).run ~ A(C.OmO).run :
+ ={arg,glob A,glob L.FO} ==> ={res,glob A,glob L.FO}].
+proof. proc (={glob L.FO}) => //; by proc; inline L.FO.get; auto. qed.
+end section Routing.
+
+section Transfer.
+declare module S <: L.MS.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.HE}.
+declare module H <: L.LH.Scheme {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.HE,-S}.
+declare module As <: C.Adv_UGS {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.HE,-S,-H}.
+declare module Com <: CommitEval {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.HE,-S,-H,-As}.
+declare module Setup <: CommitSetup {-L.FO,-L.MS.MSO,-C.UCore,-C.UOL,-SharedCore,-C.HE,-S,-H,-As,-Com}.
+local module Algorithms = C.ALI(S,H).
+local module B = CanonicalReduction(Algorithms,As,Setup,Com).
+local module MO = L.MS.MSO(S,L.FO).
+local module Classic = C.BCan(S,H,As,L.FO,MO).
+declare axiom setup_public g : equiv [Setup(C.OmO).run ~ SetupDraw.run :
+ C.omega L.FO.h{1}=g /\ arg{2}=g ==> ={res}].
+declare axiom evaluate_public g p ks ws : phoare [Com(C.OmO).eval :
+ arg=(p,ks,ws) /\ C.omega L.FO.h=g ==> res=evaluate g p ks ws]=1%r.
+
+local lemma reduction : equiv [B(C.OmO).run ~ Classic.run :
+ ={arg,glob As,glob S,glob H,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.FO}].
+proof.
+proc.
+seq 2 2 : (={pp,pv,glob As,glob S,glob H,glob L.FO,C.HE.f} /\ C.omega L.FO.h{1}=fixed).
++ proc change {2} 2 : { pv <@ SetupDraw.run(fixed); }; first by inline SetupDraw.run; auto.
+  call (setup_public fixed); by rnd; auto.
+seq 1 1 : (={s,glob As,glob S,glob H,glob L.FO,C.HE.f,glob C.UOL} /\ (glob SharedCore){1}=(glob C.UCore){2} /\ C.omega L.FO.h{1}=fixed).
++ call (shared_init2 As Com Algorithms C.HE evaluate_public); by auto => />.
+seq 1 1 : (#pre).
++ while (#pre); last by auto.
+  call (shared_next As Com Algorithms C.HE evaluate_public); by auto => />.
+seq 1 1 : (#pre /\ ={r}); first by auto.
+if; [by auto => /> | | by auto].
+seq 1 1 : (#pre /\ ={u,vks,sl}); first by auto => />.
+exlim SharedCore.pvc{1},vks{1},SharedCore.ws{1} => p ks ws0.
+wp; call{1} (evaluate_public fixed p ks ws0); by auto => /> /#.
+qed.
+local lemma routed : equiv [OnMS(B,L.FO,MO).run ~ Classic.run :
+ ={arg,glob As,glob S,glob H,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.FO}].
+proof.
+transitivity B(C.OmO).run
+ (={arg,glob B,glob L.FO} ==> ={res,glob B,glob L.FO})
+ (={arg,glob As,glob S,glob H,glob L.FO} /\ C.omega L.FO.h{1}=fixed ==> ={res,glob S,glob H,glob L.FO}) => //.
++ by move=> &1 &2 /> *; smt().
++ exact (canonical_aux_router B).
+exact reduction.
+qed.
+local lemma target : equiv [CanonBody(S,OnMS(B)).main ~ CanonBody(S,C.BCan(S,H,As)).main :
+ ={glob As,glob S,glob H,glob L.FO,glob L.MS.MSO} /\ C.omega L.FO.h{1}=fixed ==> ={res}].
+proof.
+proc; seq 2 2 : (={b,glob As,glob S,glob H,glob L.FO,glob L.MS.MSO} /\ C.omega L.FO.h{1}=fixed).
+inline L.MS.MSO(S,L.FO).init; wp; call (_: ={glob S,glob L.FO} ==> ={res,glob S,glob L.FO}); first by sim.
+by auto => />.
+seq 1 1 : (={l,b,glob S,glob L.FO,L.MS.MSO.pp}); first by call routed; auto => />.
+by sim.
+qed.
+local module PackedCanon = {
+ proc main() : bool = {
+   var b; L.FO.init(); b <@ CanonBody(S,C.BCan(S,H,As)).main(); return b;
+ }
+}.
+lemma canonical_at &m : Pr[ConditionalCanon(S,OnMS(CanonicalReduction(C.ALI(S,H),As,Setup,Com))).at(fixed) @ &m : res] =
+ Pr[C.ProjCanon(S,C.BCan(S,H,As)).main() @ &m : res].
+proof.
+have -> : Pr[ConditionalCanon(S,OnMS(B)).at(fixed) @ &m : res]=Pr[PackedCanon.main() @ &m : res].
++ byequiv (: ={glob S,glob H,glob As,glob L.MS.MSO} /\ arg{1}=fixed ==> ={res}) => //.
+  proc; call target; call fixed_install; by auto.
+byequiv (: ={glob S,glob H,glob As,glob L.MS.MSO} ==> ={res}) => //; proc.
+inline{1} CanonBody(S,C.BCan(S,H,As)).main; swap{2} 1 1; by sim.
+qed.
+end section Transfer.
