@@ -1133,7 +1133,7 @@ declare axiom dgen_ll h pms : is_lossless (dgen h pms).
 (*    terminal shares, signed with fresh coins, have exactly these      *)
 (*    lottery values;                                                   *)
 (*  - the signatures computed inside CHALLENGE and by B_rand for later  *)
-(*    generations give the rows lrow.  See HYPOTHESES.md.               *)
+(*    generations give the rows lrow.                                   *)
 declare axiom sig_ok pms s v x :
   phoare [MSc(FO).sig : arg = (pms, s, x) /\ kp_valid FO.h pms s v /\ MS.msp pms x
           ==> ver_f FO.h pms v x res /\ MS.proj pms res = projf FO.h pms s x] = 1%r.
@@ -1145,8 +1145,7 @@ declare axiom sig_ok pms s v x :
 (* any other input ([app:stms-construction-conventions]). Needed:       *)
 (* otherwise CHALLENGE returns bottom instead of a uniform value, so    *)
 (* B_rand does not bridge adjacent hybrids, and honest rows could lose  *)
-(* at an index, contradicting the premise of coverage_tail. See         *)
-(* HYPOTHESES.md.                                                       *)
+(* at an index, contradicting the premise of coverage_tail.             *)
 declare axiom enc_ok h pms s v (tp : topic) j :
   kp_valid h pms s v => MS.msp pms (enc_top tp) => 1 <= j <= n =>
   projf h pms s (enc_top tp) <> None

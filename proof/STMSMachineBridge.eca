@@ -1,7 +1,5 @@
-(* Explicit continuations for the Blot reduction.  This module defines
-   the execution adapter; its equivalence obligation is documented in
-   COMPOSITION.md.  In particular, defining an adapter is not a proof of
-   the end-to-end security theorem. *)
+(* Explicit continuations for the Blot reduction. The sampled-group
+   corollary uses sampled_blot_driver in SchnorrSTMSGeneratedFinal. *)
 require import AllCore List FSet FMap Distr.
 require LotteryBounds.
 clone include LotteryBounds.

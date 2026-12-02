@@ -46,7 +46,7 @@ LaTeX labels.
 | [SchnorrMS.eca](proof/SchnorrMS.eca) | [sec:schnorr-ms], [thm:schnorr-ms-security] (i), (ii), (viii) | the compact Schnorr-style MS on a prime-order cyclic group, with H_1, H_2 keyed hashes on one component oracle; perfect individual correctness and the honest projection `enc(H_1(m)^sk)` (`schnorr_sig_corr`, `schnorr_sig_proj`), perfect aggregate correctness (`schnorr_agg_corr`) and perfect batch soundness (`schnorr_batch`), for every oracle function. The computational parts (iii)–(vii) are in `SchnorrROM.eca` |
 | [SchnorrROM.eca](proof/SchnorrROM.eca) | [thm:schnorr-ms-security] (iii)–(vii) | H_1, H_2 as a lazily sampled random oracle (`SRO`; H_1 uniform on G \ {1}, H_2 uniform on Z_q); Chaum–Pedersen uniqueness (`cp_unique`: a false statement has at most one accepting challenge); projection uniqueness `Adv^Proj-Unique <= (Q_chal + 2)/q` (`schnorr_proj_unique`); individual unforgeability under DDH, `Adv^Indv-UF <= (Q_chal + 1 + Q_sign (Q_chal + Q_sign))/q + Q_gen (Adv^DDH + (Q_chal + 2)/q)` (`schnorr_indv_uf`); projection unforgeability `Adv^Proj-UF <= Adv^Indv-UF(A) + Adv^Proj-Unique(C_uniq)` ([lem:ms-projection-security] (i), `schnorr_proj_uf_red`) and with both bounds substituted (`schnorr_proj_uf`); aggregate unforgeability with the bound of (iii), via a reduction to Indv-UF that selects the constituent and PROM's `RO_LRO` (`schnorr_agg_uf_red`, `schnorr_agg_uf`); projection unpredictability under DDH, `Adv^Proj-Pred <= Q_sign (Q_chal + Q_sign)/q + Q_gen (Adv^DDH + 3/q)` (`schnorr_proj_pred`) |
 | [SchnorrPaperGames.eca](proof/SchnorrPaperGames.eca) | paper-game fidelity | Exact abort-to-continuation transfer for the existing Schnorr canonicity game |
-| [DDHGapAveraging.ec](proof/DDHGapAveraging.ec) | generated-group lifting arithmetic | Signed-gap expectation bounds and the square-root binding term; the connection to uniform generated-group executions is described in COMPOSITION.md |
+| [DDHGapAveraging.ec](proof/DDHGapAveraging.ec) | generated-group lifting arithmetic | Signed-gap expectation bounds and the square-root binding term |
 | [SchnorrCanon.eca](proof/SchnorrCanon.eca) | [lem:ms-projection-canonicity] (ii) | Schnorr canonicity for lists of adversarial keys, bound `(Q_chal + k)/q`; equivalence with an oracle-only finalizer |
 | [SchnorrOracle.eca](proof/SchnorrOracle.eca) | composition support | Whole-experiment finite eager/lazy oracle equivalence; aggregate-unforgeability, projection-prediction, and canonicity bounds for `Fixed` |
 
@@ -149,10 +149,8 @@ LaTeX labels.
 | [SchnorrSTMSGames.eca](proof/SchnorrSTMSGames.eca) | concrete component security | Whole STMS aggregate, prediction, and canonicity games connected to product-oracle security bounds under their explicit query/output-count premises |
 | [SchnorrProduct.eca](proof/SchnorrProduct.eca) | composition support | Independent auxiliary-oracle product; whole-experiment equivalence and concrete aggregate, prediction, and canonicity bounds |
 
-The final sampled-group corollary is
-[`sampled_schnorr_paper_end_to_end`](proof/SchnorrSTMSGeneratedFinal.eca#L28).
-Its [composition proof](COMPOSITION.md) gives the bound and the assumptions
-on the group sampler and program budgets.
+The final sampled-group corollary states the bound and its assumptions on
+the group sampler and program budgets. [`sampled_schnorr_paper_end_to_end`](proof/SchnorrSTMSGeneratedFinal.eca#L28)
 
 ## Modeling decisions
 
@@ -160,14 +158,14 @@ The modular construction uses a topic signature for lottery eligibility
 and a full-message signature for the body. The registry commits
 to verification keys and thresholds. Positions are one-based. The proofs
 treat the security parameters and budgets as explicit constants.
-[Construction](proof/STMSConstruction.eca) · [Hypotheses](HYPOTHESES.md)
+[Construction](proof/STMSConstruction.eca)
 
 The component games include both operator-based and oracle-aware interfaces.
 In the oracle-aware modular theorem, VC setup, commitment, opening and
 verification may use the shared oracle. Randomized auxiliary data and openings
 are compatible with a deterministic commitment value. The paper-facing
 games implement the paper’s failed-check conventions.
-[Oracle-aware construction](proof/STMSOracleVCScheme.eca) · [Game correspondence](EASYCRYPT_PAPER_STATEMENTS.md)
+[Oracle-aware construction](proof/STMSOracleVCScheme.eca) · [Paper games](proof/STMSPaperGames.eca)
 
 The lottery binding reduction saves the adversary’s state at a declaration and
 restores it for replay. The hash and lottery games give the adversary access

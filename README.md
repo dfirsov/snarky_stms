@@ -31,15 +31,12 @@ assumptions and adversary hypotheses.
 The lottery bounds allow a generic deterministic commitment. For lottery fixing,
 the checked bound uses a reduced transcript. Applying it to the paper’s full
 prefix requires two additional premises. The Schnorr DDH bounds sample the
-group using the same generator as the signature scheme. See the comparison for
-the precise scope of each probability bound and its query accounting.
-[Paper and EasyCrypt comparison](EASYCRYPT_PAPER_STATEMENTS.md)
+group using the same generator as the signature scheme.
 
 The end-to-end Schnorr corollary bounds success in the STMS unforgeability
 game by proof-system extraction, VC binding, two DDH advantages, and explicit
 error terms. It assumes fixed per-phase budgets for the adversary and the
 other programs in the game. [Checked corollary](proof/SchnorrSTMSGeneratedFinal.eca#L28)
-· [Bound and assumptions](COMPOSITION.md)
 
 ## Checking the proofs
 
@@ -87,5 +84,4 @@ Check that the configuration lists Alt-Ergo 2.6.3, CVC4 1.8 and Z3 4.12.6.
 ## Proof documentation
 
 - [Proof guide](PROOF_GUIDE.md) — files implementing the games, reductions, and Schnorr composition.
-- [Hypotheses](HYPOTHESES.md) — component assumptions, game conventions, and where the proofs use them.
 - [Rewinding library](deps/rewinding/README.md) — the Firsov–Unruh library used in the reduction from commitment fixing to binding.
