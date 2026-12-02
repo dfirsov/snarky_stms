@@ -2,17 +2,47 @@
 
 Machine-checked formalization in [EasyCrypt](https://github.com/EasyCrypt/easycrypt)
 of the modular stake-based threshold multisignature (STMS) construction from the
-manuscript *Every Draw Counts: Modular and Adaptively Secure Stake-Based
-Threshold Multisignatures* (earlier titles: *Snarky Stakes*, and *Modular
+manuscript *Every Draw Counts: Implementing and Formally Proving Modular and
+Adaptively Secure Stake-Based Threshold Multisignatures* (earlier titles: *Snarky Stakes*, and *Modular
 Stake-Based Threshold Multisignatures with Adaptive Security*).
 
-References to the paper are the LaTeX labels of its source, written in
-brackets, e.g. `[thm:stms-modular-security](ii)` or
-`[eq:stms-modular-aggregate-correctness]`. Labels stay fixed when the
-numbering changes. The source is the paper's Overleaf project. The model follows the paper at Overleaf commit
-e6d7938 (2026-11-20), rechecked against 1b9e455 (2026-11-23) and 178485c
-(2026-11-25), neither of which changes a mechanized statement; the remaining differences are listed under
-"Notes on the paper" in [`HYPOTHESES.md`](HYPOTHESES.md).
+## Paper theorems in EasyCrypt
+
+The table uses the manuscript’s LaTeX labels at Overleaf revision `e3770ab`.
+Each link opens the EasyCrypt declaration for that probability statement.
+In the bounds, `let adv_…` identifies the game and the concrete reduction whose
+advantage appears in the final inequality. The enclosing sections supply the
+component contracts and adversary hypotheses.
+
+| Paper theorem | Part | EasyCrypt lemma |
+| --- | --- | --- |
+| `thm:stms-modular-security` | (i) | [`stms_modular_avk_correctness`](proof/STMSOracleVCScheme.eca#L193) |
+|  | (ii) | [`stms_modular_aggregate_correctness`](proof/STMSOracleVCModularCorrectness.eca#L137) |
+|  | (iii) | [`stms_modular_unforgeability`](proof/STMSOracleVCLottery.eca#L1154) |
+|  | (iv) | [`stms_modular_avk_collision_resistance`](proof/STMSOracleVCScheme.eca#L250) |
+| `thm:lottery-ro-bounds` | — | [`lottery_ungrindability_from_binding`](proof/LotteryPaperBounds.eca#L139) |
+| `thm:lottery-ro-fixing` | — | [`lottery_ungrindability_from_fixing`](proof/LotteryPaperBounds.eca#L80) |
+| `thm:schnorr-ms-security` | (i) | [`schnorr_individual_correctness`](proof/SchnorrPaperPerfect.eca#L59) |
+|  | (ii) | [`schnorr_aggregate_correctness`](proof/SchnorrPaperPerfect.eca#L236) |
+|  | (iii) | [`schnorr_individual_unforgeability`](proof/SchnorrGeneratedSecurity.eca#L43) |
+|  | (iv) | [`schnorr_projection_unforgeability`](proof/SchnorrOptionGames.eca#L274) |
+|  | (v) | [`schnorr_aggregate_unforgeability`](proof/SchnorrGeneratedAggregate.eca#L272) |
+|  | (vi) | [`schnorr_projection_uniqueness`](proof/SchnorrGeneratedROM.eca#L234) |
+|  | (vii) | [`schnorr_projection_unpredictability`](proof/SchnorrGeneratedSecurity.eca#L108) |
+|  | (viii) | [`schnorr_batch_soundness`](proof/SchnorrPaperPerfect.eca#L187) |
+| `thm:ro-hash-unpredictable-outputs` | — | [`ro_hash_randomness_from_projection_unpredictability`](proof/HashOracleSecurity.eca#L50) |
+
+For Schnorr (i), one lemma gives both the honest-signature projection and zero
+individual correctness error. Part (ii) gives zero error in both aggregate
+correctness games. The DDH advantages in (iii), (v), and (vii) use the same
+group generator as the signature scheme.
+
+The lottery fixing result quantifies over selectors of the formal observation.
+Using an extractor on the paper’s full prefix requires the two selector-transfer
+premises. Uniform polynomial running times and some reduction cost clauses are
+outside these probability statements. The comparison records the precise
+hypotheses and the separately proved query bounds.
+[Paper and EasyCrypt comparison](EASYCRYPT_PAPER_STATEMENTS.md)
 
 ## Installation
 

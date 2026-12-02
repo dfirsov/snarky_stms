@@ -267,4 +267,21 @@ have hz : Pr[AggUFBudget.PaperSession(A).main() @ &m : !AggUFBudget.within Count
  by byphoare (: true ==> !AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
 smt().
 qed.
+
+(* thm:schnorr-ms-security (v). Both DDH experiments sample from grpgen. *)
+lemma schnorr_aggregate_unforgeability &m :
+  is_finite (support grpgen) =>
+  hoare [AggUFBudget.PaperSession(A).main : true ==>
+    AggUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+  let adv_agg_uf =
+    Pr[PaperAggUF(Native, UniformRO, A).main() @ &m : res] in
+  let pr_ddh_real =
+    Pr[Generated(RealDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res] in
+  let pr_ddh_random =
+    Pr[Generated(RandomDH(NativeUF(Selected(AggUFBudget.Stopped(A))))).main() @ &m : res] in
+  let adv_ddh = `|pr_ddh_real - pr_ddh_random| in
+  let q = F.p%r in
+  adv_agg_uf <= (qchal + 1 + qsign * (qchal + qsign))%r / q
+     + qgen%r * (adv_ddh + (qchal + 2)%r / q).
+proof. exact (generated_agg_uf &m). qed.
 end section Sample_aggregate.

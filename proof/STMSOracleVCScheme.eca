@@ -189,6 +189,11 @@ exact (oracle_vc_modular_i V (Components(V,J,MSc,H,P)) (SignatureAlgorithms(V,J,
  setup_value commit_value).
 qed.
 
+(* thm:stms-modular-security (i). *)
+lemma stms_modular_avk_correctness (A <: STMS.Adv_AvkCorr {-FO,-STMS.STMSO,-Abort}) &m :
+  Pr[PaperAvkCorr(OracleSTMS(V, J, MSc, H, P), A).main() @ &m : res] = 0%r.
+proof. exact (scheme_modular_i A &m). qed.
+
 declare module B <: AvkCollisionAdv {-FO,-V,-J,-MSc,-H,-P}.
 local module Rest = Components(V,J,MSc,H,P).
 local module K = OracleSTMS(V,J,MSc,H,P).
@@ -240,4 +245,19 @@ seq 1 2 : (p{2}=q /\ FO.h{2}=h /\ (b{1} => accepted h q w{2})).
   call{1} (score_value V h q t (commit_value h)); by auto => /> /#.
 exlim w{2} => w0; call{2} (check_pair_value V h q w0 (hv h q)); by auto => /> /#.
 qed.
+
+(* thm:stms-modular-security (iv). *)
+lemma stms_modular_avk_collision_resistance &m :
+  phi_exp => wmax%r <= f * (1%r - f) * M%r =>
+  (forall h p y i, phoare [CommitOpen(V,FO).run :
+     arg = (p,y,i) /\ FO.h = h /\ setup_ok h p /\ admissible y /\ 1 <= i <= size y
+     ==> opens h p y i res] = 1%r) =>
+  (forall h p c i y o, phoare [V(FO).verify :
+     arg = (p,c,i,y,o) /\ FO.h = h ==> res = verifies h p c i y o] = 1%r) =>
+  let adv_avk_cr =
+    Pr[PaperAvkCR(OracleSTMS(V, J, MSc, H, P), FO, B).main() @ &m : res] in
+  let adv_vc_binding =
+    Pr[OracleBinding(V, BindAdv(V, Components(V, J, MSc, H, P), B)).main() @ &m : res] in
+  adv_avk_cr <= adv_vc_binding.
+proof. exact (scheme_modular_iv &m). qed.
 end section ConcreteKeys.

@@ -38,6 +38,25 @@ have h := generated_ddh_bound (ContinuingUF(IndvUFBudget.Capped(IndvUFBudget.Sto
 + move=> g hg; have hp := per_description_uf g &m; smt().
 smt().
 qed.
+
+(* thm:schnorr-ms-security (iii). Both DDH experiments sample from grpgen. *)
+lemma schnorr_individual_unforgeability &m :
+  is_finite (support grpgen) =>
+  hoare [IndvUFBudget.PaperSession(A).main : true ==>
+    IndvUFBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+  let adv_indv_uf =
+    Pr[PaperIndvUF(Native, UniformRO, A).main() @ &m : res] in
+  let pr_ddh_real =
+    Pr[Generated(
+       RealDH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))))).main() @ &m : res] in
+  let pr_ddh_random =
+    Pr[Generated(
+       RandomDH(NativeUF(IndvUFBudget.Capped(IndvUFBudget.Stopped(A))))).main() @ &m : res] in
+  let adv_ddh = `|pr_ddh_real - pr_ddh_random| in
+  let q = F.p%r in
+  adv_indv_uf <= (qchal + 1 + qsign * (qchal + qsign))%r / q
+     + qgen%r * (adv_ddh + (qchal + 2)%r / q).
+proof. exact (generated_uf &m). qed.
 end section Sample_uf.
 section Sample_pred.
 declare module A <: MS.Adv_HMP {-UniformRO,-MS.MSO,-Stop,-Abort,-Given,-Reduction,-Count,-MeterKeys,-ProjPredBudget.Limit}.
@@ -84,4 +103,25 @@ have hz : Pr[ProjPredBudget.PaperSession(A).main() @ &m : !ProjPredBudget.within
  by byphoare (: true ==> !ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns) => //; hoare; conseq hb => /> /#.
 smt().
 qed.
+
+(* thm:schnorr-ms-security (vii). Both DDH experiments sample from grpgen. *)
+lemma schnorr_projection_unpredictability &m :
+  is_finite (support grpgen) =>
+  hoare [ProjPredBudget.PaperSession(A).main : true ==>
+    ProjPredBudget.within Count.c MeterKeys.ng MeterKeys.ns] =>
+  let adv_proj_pred =
+    Pr[PaperProjPred(Native, UniformRO, A).main() @ &m : res] in
+  let pr_ddh_real =
+    Pr[Generated(
+       RealDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))))
+       .main() @ &m : res] in
+  let pr_ddh_random =
+    Pr[Generated(
+       RandomDH(NativePred(ProjPredBudget.Capped(ProjPredBudget.Stopped(A)))))
+       .main() @ &m : res] in
+  let adv_ddh = `|pr_ddh_real - pr_ddh_random| in
+  let q = F.p%r in
+  adv_proj_pred <= (qsign_pred * (qchal + qsign_pred))%r / q
+     + qgen_pred%r * (adv_ddh + 3%r / q).
+proof. exact (generated_pred &m). qed.
 end section Sample_pred.

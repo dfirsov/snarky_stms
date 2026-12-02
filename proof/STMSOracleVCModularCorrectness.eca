@@ -131,4 +131,27 @@ have bound := coverage_shortfall_bound V D J MSc H P B membership projection sig
  vcsetup_ll mssetup_ll hashgen_ll pssetup_ll dgen_lossless (paper_setw_ll MSc H P A setw_ll) &m hf hp hb budget.
 have ge := ge1_qgen; smt(RealOrder.ler_norm).
 qed.
+
+(* thm:stms-modular-security (ii). bminus is the paper's q_min = phi(beta) - N_max / M.
+   eta_ = (q_min - t/n)^2 / (2 q_min). *)
+lemma stms_modular_aggregate_correctness &m :
+  0%r < f < 1%r =>
+  phi = (fun r => 1%r - exp (r * ln (1%r - f))) =>
+  t%r / n%r < bminus =>
+  Pr[GenerationCount(OracleSTMS(V, J, MSc, H, P), PaperCorrectnessAdapter(A))
+       .main() @ &m : qgen < res] = 0%r =>
+  Pr[PS.Complete(OracleRS(V, J, MSc, H), P, FO,
+       SelectionPrefix(V, J, MSc, H, P, PaperCorrectnessAdapter(A))).main() @ &m : res] = 0%r =>
+  let adv_agg_corr =
+    Pr[PaperCorrectness(OracleSTMS(V, J, MSc, H, P), A).main() @ &m : res] in
+  let adv_avk_cr =
+    Pr[PaperAvkCR(OracleSTMS(V, J, MSc, H, P), FO,
+       CorrCollision(V, OracleSTMS(V, J, MSc, H, P), PaperCorrectnessAdapter(A)))
+       .main() @ &m : res] in
+  let pr_rand_ext_win =
+    Pr[OracleRandExt(D, J, MSc, H, FO,
+       CoverageReduction(V, J, MSc, H, P, PaperCorrectnessAdapter(A))).main() @ &m : res] in
+  let adv_rand_ext = `|2%r * pr_rand_ext_win - 1%r| in
+  adv_agg_corr <= adv_avk_cr + qgen%r * adv_rand_ext + exp (-eta_ * n%r).
+proof. exact (paper_oracle_vc_modular_ii &m). qed.
 end section Correctness.

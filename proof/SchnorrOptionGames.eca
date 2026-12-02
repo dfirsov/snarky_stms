@@ -269,3 +269,20 @@ rewrite (option_ProjUF A &m) -(erased_IndvUF (GuardIndvUF(ProjUFAdapter(HandleFo
  -(erased_ProjUnique (GuardProjUnique(CU(ProjUFAdapter(HandleForgery.ToCore(A))))) &m).
 exact (uniform_proj_uf (HandleForgery.ToCore(A)) &m).
 qed.
+
+(* thm:schnorr-ms-security (iv). *)
+lemma schnorr_projection_unforgeability
+    (A <: HandleForgery.Player {-View, -MS.MSO, -CUL, -Handles, -Abort, -Stop,
+         -UniformRO, -Lazy, -Second, -FirstRO.RO, -FirstRO.FRO, -FirstEager.FunRO}) &m :
+  let adv_proj_uf =
+    Pr[OptionProjUF(A).main() @ &m : res] in
+  let adv_indv_uf =
+    Pr[OptionIndvUF(
+       HandleForgery.FromCore(GuardIndvUF(ProjUFAdapter(HandleForgery.ToCore(A)))))
+       .main() @ &m : res] in
+  let adv_proj_unique =
+    Pr[OptionProjUnique(
+       TwoSignatures.FromCore(GuardProjUnique(CU(ProjUFAdapter(HandleForgery.ToCore(A))))))
+       .main() @ &m : res] in
+  adv_proj_uf <= adv_indv_uf + adv_proj_unique.
+proof. exact (option_projection_split A &m). qed.

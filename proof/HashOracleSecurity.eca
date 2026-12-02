@@ -45,4 +45,15 @@ rewrite -(source_score S G D membership projection A &m) -(prediction_score S G 
 apply (packed_hash_bound S G A parameters keys signatures encoding parses decodes ms_ll keygen_ll adversary_ll qpos &m).
 by rewrite (source_budget S G D membership projection A &m).
 qed.
+
+(* thm:ro-hash-unpredictable-outputs. Log.qs excludes internal challenge evaluations. *)
+lemma ro_hash_randomness_from_projection_unpredictability &m :
+  0 <= R.qlot =>
+  Pr[RandExt(D, S, G, K.LogA(A)).main() @ &m : R.qlot < card K.Log.qs] = 0%r =>
+  let adv_rand_ext =
+    `|2%r * Pr[RandExt(D,S,G,A).main() @ &m : res] - 1%r| in
+  let adv_proj_pred =
+    Pr[ProjPred(D, S, Predictor(D, S, G, K.CapA(A))).main() @ &m : res] in
+  adv_rand_ext <= R.qlot%r * adv_proj_pred.
+proof. exact (ro_hash_unpredictable_outputs &m). qed.
 end section Theorem.

@@ -75,6 +75,30 @@ apply (lottery_ro_fixing D S G (Checked(As)) Com Setup environment_law law_ll me
 + exact (paper_positions D (MS(S)) (Hash(G)) As environment_law A.C.nN positions_bound).
 exact (paper_queries D (MS(S)) (Hash(G)) As environment_law A.L.qlot queries_bound).
 qed.
+
+(* thm:lottery-ro-fixing. The selector sees the formal environment and prefix. *)
+lemma lottery_ungrindability_from_fixing (extractor : A.C.fenv -> A.C.fpre -> A.C.fopen option) &m :
+  let adv_ungrind =
+    Pr[UnGrind(D, MS(S), Hash(G), As).main(environment_law) @ &m : res] in
+  let adv_fix =
+    Pr[A.LiveFixTrial(D, A.C.ALI(MS(S), Hash(G)),
+       Checked(As), Com).main(environment_law, extractor) @ &m : res] in
+  let adv_proj_canon =
+    Pr[A.NativeCanon(D, MS(S),
+       A.LiveCanonicalReduction(D, A.C.ALI(MS(S), Hash(G)), Checked(As), Setup, Com))
+       .main(environment_law) @ &m : res] in
+  let adv_proj_pred =
+    Pr[A.NativePrediction(D, MS(S),
+       A.LivePredictionReduction(D, A.C.ALI(MS(S), Hash(G)), Checked(As), Setup, Com))
+       .main(environment_law) @ &m : res] in
+  let max_positions = A.C.nN in
+  let q_lot = A.L.qlot in
+  let binomial_tail =
+    LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t in
+  adv_ungrind <= adv_fix + adv_proj_canon
+                 + (max_positions * q_lot)%r * adv_proj_pred
+                 + q_lot%r * binomial_tail.
+proof. exact (paper_lottery_ro_fixing extractor &m). qed.
 declare axiom As_rew : exists (fA : (glob As) -> attacker_state),
   (forall (g : glob As),
      phoare [As(A.C.OmO, A.C.ALI(MS(S),Hash(G),A.C.OmO)).getState : (glob As) = g ==> (glob As) = g /\ res = fA g] = 1%r) /\
@@ -110,4 +134,29 @@ apply (lottery_ro_bounds D S G (Checked(As)) Com Setup environment_law law_ll me
 + exact (paper_positions D (MS(S)) (Hash(G)) As environment_law A.C.nN positions_bound).
 exact (paper_queries D (MS(S)) (Hash(G)) As environment_law A.L.qlot queries_bound).
 qed.
+
+(* thm:lottery-ro-bounds. *)
+lemma lottery_ungrindability_from_binding &m :
+  let adv_ungrind =
+    Pr[UnGrind(D, MS(S), Hash(G), As).main(environment_law) @ &m : res] in
+  let adv_binding =
+    Pr[A.Binding(
+       A.SharedReplay(A.C.ALI(MS(S), Hash(G)), A.LiveFix(D, Checked(As), Com), Com))
+       .main(environment_law) @ &m : res] in
+  let adv_proj_canon =
+    Pr[A.NativeCanon(D, MS(S),
+       A.LiveCanonicalReduction(D, A.C.ALI(MS(S), Hash(G)), Checked(As), Setup, Com))
+       .main(environment_law) @ &m : res] in
+  let adv_proj_pred =
+    Pr[A.NativePrediction(D, MS(S),
+       A.LivePredictionReduction(D, A.C.ALI(MS(S), Hash(G)), Checked(As), Setup, Com))
+       .main(environment_law) @ &m : res] in
+  let max_positions = A.C.nN in
+  let q_lot = A.L.qlot in
+  let binomial_tail =
+    LotteryCount.bt A.L.n (A.L.phi A.L.alpha) A.L.t in
+  adv_ungrind <= RealExp.sqrt (q_lot%r * adv_binding) + adv_proj_canon
+                 + (max_positions * q_lot)%r * adv_proj_pred
+                 + q_lot%r * binomial_tail.
+proof. exact (paper_lottery_ro_bounds &m). qed.
 end section PaperBounds.

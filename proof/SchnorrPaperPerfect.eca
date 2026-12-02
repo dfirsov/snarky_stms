@@ -55,6 +55,19 @@ sp; if; first by auto => /> /#.
 by auto => /> /#.
 qed.
 
+(* thm:schnorr-ms-security (i). The cached H1 answer is the one used to sign. *)
+lemma schnorr_individual_correctness
+    (A <: MS.Adv_HM {-Stop, -Abort, -MS.MSO,
+         -UniformRO, -HashRO.RO, -HashRO.FRO, -Eager.FunRO, -UniformTables.RO}) &m :
+  (forall pp sk msg,
+    phoare [Native(UniformRO).sig :
+      arg = (pp, sk, msg) /\ cells_ok UniformRO.tab ==>
+      let h1 = ofR1 (oget UniformRO.tab.[Q1 pp.`1 pp.`2 msg]) in
+      projection pp res = Some (encode pp.`1 (power pp.`1 h1 sk))] = 1%r) /\
+  Pr[PaperSigCorr(A).main() @ &m : res] = 0%r.
+proof. split; first by move=> pp sk msg; apply uniform_sig_proj.
+       exact (paper_sig_corr_zero A &m). qed.
+
 module PaperAggCorr (A : MS.Adv_AggCorr) = {
   proc main() : bool = {
     var m, vks, ss, ok, b, i;
@@ -170,6 +183,13 @@ sp; if; first by auto => /> /#.
 by auto => /> /#.
 qed.
 
+(* thm:schnorr-ms-security (viii). *)
+lemma schnorr_batch_soundness
+    (A <: MS.Adv_Batch {-Stop, -Abort, -MS.MSO,
+         -UniformRO, -HashRO.RO, -HashRO.FRO, -Eager.FunRO, -UniformTables.RO}) &m :
+  Pr[PaperBatch(A).main() @ &m : res] = 0%r.
+proof. exact (paper_batch_zero A &m). qed.
+
 (* Aggregate-key correctness for the revised part (ii). The adversary may
    return arbitrary keys, including keys it did not obtain from Gen. *)
 module PaperAvkCorr (A : MS.Adv_AvkCorr) = {
@@ -211,3 +231,12 @@ seq 3 : (1 <= size vks /\ (ok => all (good MS.MSO.pp.`1) vks)).
   auto => />; smt(all_nthP).
 inline *; auto => />; smt().
 qed.
+
+(* thm:schnorr-ms-security (ii). Each game quantifies over its own adversary interface. *)
+lemma schnorr_aggregate_correctness
+    (Akey <: MS.Adv_AvkCorr {-Abort,-MS.MSO,-UniformRO})
+    (Asig <: MS.Adv_AggCorr {-Stop,-Abort,-MS.MSO,-UniformRO,-HashRO.RO,-HashRO.FRO,-Eager.FunRO,-UniformTables.RO})
+    &m :
+  Pr[PaperAvkCorr(Akey).main() @ &m : res] = 0%r /\
+  Pr[PaperAggCorr(Asig).main() @ &m : res] = 0%r.
+proof. split; [exact (paper_avk_corr_zero Akey &m) | exact (paper_agg_corr_zero Asig &m)]. qed.

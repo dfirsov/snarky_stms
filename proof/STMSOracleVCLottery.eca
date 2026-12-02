@@ -1149,4 +1149,32 @@ have hl := real_domain_lottery_ungrindability V J MSc H P X (PaperUFAdapter(A)) 
 have cases := registry_cases &m.
 rewrite /consistent_registry in cases; rewrite /consistent_registry in ha; smt().
 qed.
+
+(* thm:stms-modular-security (iii). *)
+lemma stms_modular_unforgeability &m :
+  let adv_uf_cma =
+    Pr[PaperUF(OracleSTMS(V, J, MSc, H, P), A).main() @ &m : res] in
+  let adv_extract =
+    Pr[PS.Extract(OracleRS(V, J, MSc, H), P, X, FO,
+       ForgePrefix(OracleSTMS(V, J, MSc, H, P), PaperUFAdapter(A))).main() @ &m : res] in
+  let adv_avk_cr =
+    Pr[PaperAvkCR(OracleSTMS(V, J, MSc, H, P), FO,
+       CollisionSearch(V, J, MSc, H, P, PaperUFAdapter(A))).main() @ &m : res] in
+  let adv_vc_binding =
+    Pr[OracleBinding(V,
+       OpeningAdversary(V, ExtractedRegistry(V, J, MSc, H, P, X, PaperUFAdapter(A))))
+       .main() @ &m : res] in
+  let adv_batch =
+    Pr[DomainPaperBatch(Dom, MSc,
+       ExtractedBatch(V, J, MSc, H, P, X, PaperUFAdapter(A))).main() @ &m : res] in
+  let adv_agg_uf =
+    Pr[DomainPaperAggUF(Dom, MSc,
+       HandleAggregate(ExtractedAggregate(V, J, MSc, H, P, X, PaperUFAdapter(A))))
+       .main() @ &m : res] in
+  let adv_ungrind =
+    Pr[DomainPaperUnGrind(Dom, V, J, MSc, H,
+       HandleUG(ExtractedSlots(V, J, MSc, H, P, X, PaperUFAdapter(A)))).main() @ &m : res] in
+  adv_uf_cma <= adv_extract + adv_avk_cr + adv_vc_binding
+                + 2%r * adv_batch + adv_agg_uf + adv_ungrind.
+proof. have bound := paper_oracle_domain_modular_iii &m; smt(). qed.
 end section PaperUnforgeability.

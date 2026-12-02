@@ -229,3 +229,15 @@ wp; sp; if => //; first by wp; call (: ={glob MS.MSO,glob Lazy,Count.c}); [sim |
 by auto => /> /#.
 by smt().
 qed.
+
+(* thm:schnorr-ms-security (vi). UniqueLimit detects a challenge-budget overflow. *)
+lemma schnorr_projection_uniqueness
+    (A <: MS.Adv_ProjUnique {-MS.MSO, -Abort, -Watch, -Metered, -Count,
+         -UniformRO, -Lazy, -Second, -FirstRO.RO, -FirstRO.FRO, -FirstEager.FunRO}) &m :
+  0 <= qchal =>
+  (forall &s, Pr[LazyTrial(UniqueLimit(A)).main() @ &s : res] = 0%r) =>
+  let adv_proj_unique =
+    Pr[PaperProjUnique(Native, UniformRO, A).main() @ &m : res] in
+  let q = F.p%r in
+  adv_proj_unique <= (qchal + 2)%r / q.
+proof. exact (uniform_proj_unique A &m). qed.
