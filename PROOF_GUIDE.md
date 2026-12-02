@@ -1,10 +1,10 @@
 # Guide to the EasyCrypt proofs
 
 The [theorem index](README.md#paper-theorems-in-easycrypt) lists the
-EasyCrypt lemma that states each paper result. This guide gives, for each
-of those lemmas, the games it is stated on, the assumptions it adds to the
-paper, and the checked resource lemmas that accompany it. It then lists every
-file of the development. Paper references use the manuscript’s LaTeX labels.
+EasyCrypt lemma that states each paper result. This guide describes the games and assumptions of those
+lemmas and links to selected proofs of resource bounds. The file inventory
+covers every EasyCrypt source under `proof/`. Paper references use the
+manuscript’s LaTeX labels.
 
 The development also contains earlier formulations of the same theorems,
 for example over a fixed group or with games that continue after a failed
@@ -18,8 +18,8 @@ correspond to the paper are the ones in the theorem index.
 
 | Part | Lemma | Notes |
 |------|-------|-------|
-| (i) | [`stms_modular_avk_correctness`](proof/STMSOracleVCScheme.eca#L193) | AVK-Corr is zero under perfect VC correctness. |
-| (ii) | [`stms_modular_aggregate_correctness`](proof/STMSOracleVCModularCorrectness.eca#L137) | AVK-CR, `Q_gen·|2·Pr[RandExt]−1|` and `exp(−η·n)`. The generation bound and perfect PS completeness are premises stating that two auxiliary games have success probability zero. |
+| (i) | [`stms_modular_avk_correctness`](proof/STMSOracleVCScheme.eca#L193) | AVK-Corr is zero if VC setup yields valid parameters and commitment to each admissible vector returns its prescribed value with probability one. [VC premises](proof/STMSOracleVCScheme.eca#L180) |
+| (ii) | [`stms_modular_aggregate_correctness`](proof/STMSOracleVCModularCorrectness.eca#L137) | AVK-CR, `Q_gen·\|2·Pr[RandExt]−1\|` and `exp(−η·n)`. The generation bound and perfect PS completeness are premises stating that two auxiliary games have success probability zero. |
 | (iii) | [`stms_modular_unforgeability`](proof/STMSOracleVCLottery.eca#L1154) | All six component terms with the paper’s coefficients. The extractor also receives the H_PS trace. |
 | (iv) | [`stms_modular_avk_collision_resistance`](proof/STMSOracleVCScheme.eca#L250) | AVK-CR from VC binding. In [`PaperAvkCR`](proof/STMSPaperSecurity.eca#L22) the adversary receives the public parameters and the random oracle, without the other STMS game oracles. |
 
@@ -30,11 +30,14 @@ of the components on admissible inputs, losslessness, and termination of the
 adversary on lossless oracles. Source games: [STMSOracleVCPaper.eca](proof/STMSOracleVCPaper.eca),
 [STMSPaperSecurity.eca](proof/STMSPaperSecurity.eca).
 
-Checked resource lemmas:
+**Selected resource lemmas**
 
 - [`modular_iv_direct_calls`](proof/STMSOracleVCBindingCosts.eca#L93): calls made by the (iv) reduction and its binding challenger.
-- [`coverage_randext_calls`](proof/STMSOracleVCCoverageCosts.eca#L118), [`coverage_terminal_reduction`](proof/STMSOracleVCCoverageCosts.eca#L269), [`randext_single_run`](proof/STMSOracleVCCoverageCosts.eca#L311), [`collision_single_run`](proof/STMSOracleVCCoverageCosts.eca#L322): RandExt and collision reductions of (ii), each running the adversary once.
+- Part (ii) bounds the reveals, challenges, reference signatures and hash evaluations of the RandExt reduction. [`coverage_randext_calls`](proof/STMSOracleVCCoverageCosts.eca#L118) · [`coverage_terminal_reduction`](proof/STMSOracleVCCoverageCosts.eca#L269)
+- The RandExt and collision reductions each call the adversary’s weight-selection procedure once and its output procedure at most once. [`randext_single_run`](proof/STMSOracleVCCoverageCosts.eca#L311) · [`collision_single_run`](proof/STMSOracleVCCoverageCosts.eca#L322)
 - [`forgery_handle_calls`](proof/STMSOracleVCHandleCosts.eca#L88): handle calls of the aggregate-UF reduction of (iii).
+- The batch accounting counts coefficient-oracle inputs seen before the batch test, then adds only new inputs seen during the test. [`logged_input`](proof/STMSOracleVCBatchBudget.eca#L51) · [`total_distinct`](proof/STMSOracleVCBatchBudget.eca#L58)
+- A distinct-query cap on the recorded modular lottery game transfers to the recorded native lottery game. [`native_query_budget`](proof/STMSOracleVCLotteryQueries.eca#L213)
 
 [STMSOracleVCRepresentedComposition.eca](proof/STMSOracleVCRepresentedComposition.eca)
 substitutes the four-term lottery bound into (iii). It assumes that the
@@ -44,13 +47,17 @@ lottery reduction of (iii) has a rewindable implementation of its two phases.
 
 | Lemma | Notes |
 |-------|-------|
-| [`ro_hash_randomness_from_projection_unpredictability`](proof/HashOracleSecurity.eca#L50) | `|2·Pr[RandExt]−1| ≤ Q_lot·Pr[ProjPred]`. The budget premise bounds the distinct lottery-hash queries of the real RandExt game. Games: [HashOracleGames.eca](proof/HashOracleGames.eca). |
+| [`ro_hash_randomness_from_projection_unpredictability`](proof/HashOracleSecurity.eca#L50) | `\|2·Pr[RandExt]−1\| ≤ Q_lot·Pr[ProjPred]`. The real RandExt budget counts distinct lottery-hash queries and excludes internal challenge evaluations. [HashOracleGames.eca](proof/HashOracleGames.eca). |
 
 MS membership and projection are public procedures that may query the
-auxiliary oracle. Hypothesis (a) of the theorem is the global axiom
-`inner_distinct` ([HashRandKeyed.eca](proof/HashRandKeyed.eca#L187)). The input
-type of the random oracle is finite (`HinFin`). That the lottery encoding of
-the construction satisfies the hypothesis is not mechanized.
+auxiliary oracle. Hypothesis (a) has two parts. For a fixed key, message and
+projection, defined encodings at distinct indices are distinct (`inner_distinct`).
+Decoding any defined encoding recovers the projection (`decodes`).
+[Distinct indices](proof/HashRandKeyed.eca#L187) · [Decoder premise](proof/HashOracleSecurity.eca#L20)
+
+The STMS instantiation discharges `inner_distinct` using the construction
+axiom `enc_lot_distinct` and assumes decoder recovery as `dec_enc`.
+[STMS instantiation](proof/HashRandRO.eca#L40) · [Decoder assumption](proof/HashRandRO.eca#L213)
 
 ### `thm:lottery-ro-bounds` and `thm:lottery-ro-fixing`
 
@@ -127,9 +134,9 @@ Schnorr bounds, for bounded programs with fixed per-phase budgets.
 ## Additional assumptions and scope
 
 - **Adversary classes.** The lottery theorems quantify over step machines with readable state; the binding version also needs restorable state and a terminating replay. Several theorems assume that the adversary terminates on lossless oracles.
-- **Finite domains.** Random-oracle input types are finite, and the Schnorr group generator has finite support at the fixed security parameter.
+- **Finite domains.** The hash theorem assumes a finite lottery-oracle input type (`hin`) and leaves the auxiliary-oracle input type (`oin`) unrestricted. Schnorr parts (iii), (v) and (vii) assume finite support of `grpgen` at the fixed security parameter. [Oracle types](proof/HashRandKeyed.eca#L13)
 - **Budgets.** Query bounds are stated as hoare triples or as zero-probability overflow events on the paper’s real game.
-- **Resource clauses.** Checked counts are listed with each theorem above. Running-time claims and the remaining counts in the theorem statements are not mechanized.
+- **Resource clauses.** The theorem entries highlight selected checked query and invocation counts. Polynomial running time and some further resource bounds in the paper remain outside the mechanization.
 - **Global axioms.** Outside sections, axioms constrain abstract parameters: sizes and bounds, properties of encodings and message domains, and group laws.
   - [Consistency.ec](proof/Consistency.ec) gives models for the global axioms reached through `LotteryBounds`, `SchnorrMS` and `SchnorrSTMSFinal`.
   - The axioms of [SchnorrGenerated.eca](proof/SchnorrGenerated.eca#L26) and [LotteryConditioned.eca](proof/LotteryConditioned.eca#L20) are not modelled there.
@@ -141,7 +148,7 @@ Schnorr bounds, for bounded programs with fixed per-phase budgets.
 | [STMSAvk.eca](proof/STMSAvk.eca), [STMSCorr.eca](proof/STMSCorr.eca), [STMSUF.eca](proof/STMSUF.eca) | `stms_modular_security_i`–`iv` | Operator VC and games that continue after a failed check. Part (ii) states the RandExt term as `qgen·(2·Pr[RandExt]−1)`, without the absolute value. The end-to-end Schnorr corollary uses parts (iii) and (iv). |
 | [HashRandRO.eca](proof/HashRandRO.eca), [HashRandKeyed.eca](proof/HashRandKeyed.eca) | `ro_hash_unpredictable_outputs` (line 2149), `ro_hash_unpredictable_outputs_real_budget` (line 2446) | Membership and projection are operators. [HashOracleSecurity.eca](proof/HashOracleSecurity.eca#L38) reuses the name `ro_hash_unpredictable_outputs` for its oracle-aware version. |
 | [LotteryBounds.eca](proof/LotteryBounds.eca) | `lottery_ro_fixing`, `lottery_ro_bounds`, `lottery_ro_fixing_paper_prefix` | Fixed oracle and the non-aborting `LotUnGrind` game. |
-| [SchnorrMS.eca](proof/SchnorrMS.eca), [SchnorrROM.eca](proof/SchnorrROM.eca) | `schnorr_sig_corr`, `schnorr_agg_corr`, `schnorr_batch`, `schnorr_proj_unique`, `schnorr_indv_uf`, `schnorr_proj_uf`, `schnorr_agg_uf`, `schnorr_proj_pred` | One fixed group, games that continue after a failed check, and budget hypotheses quantified over all oracles. The sampled-group lemmas are derived from them. |
+| [SchnorrMS.eca](proof/SchnorrMS.eca), [SchnorrROM.eca](proof/SchnorrROM.eca) | `schnorr_sig_corr`, `schnorr_agg_corr`, `schnorr_batch`, `schnorr_proj_unique`, `schnorr_indv_uf`, `schnorr_proj_uf`, `schnorr_agg_uf`, `schnorr_proj_pred` | One fixed group, games that continue after a failed check, and budget hypotheses quantified over all oracles. The sampled-group DDH reductions use these fixed-group proofs. Individual correctness, aggregate correctness and batch soundness are proved directly for the sampled-group scheme. [Sampled-group proofs](proof/SchnorrGenerated.eca#L215) |
 
 ## Files
 
