@@ -1,6 +1,6 @@
 # Paper and EasyCrypt fidelity
 
-The baseline paper revision is Overleaf `908a98e`. The standalone Schnorr comparison also covers the revised theorem at `a494677`. The README indexes the public EasyCrypt statements for all five probability bounds against Overleaf revision `e3770ab`. [Theorem index](README.md#paper-theorems-in-easycrypt) Paper sources are cited by their path in the Overleaf project, which is not part of this repository.
+The comparison uses the 2026-11-30 manuscript and includes the revision to the standalone Schnorr theorem from the same day. The theorem index covers all five probability bounds in the 2026-12-02 manuscript. Paper source paths refer to the manuscript project. [Theorem index](README.md#paper-theorems-in-easycrypt)
 
 ## Consolidated gap summary
 

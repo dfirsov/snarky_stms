@@ -222,7 +222,7 @@ proof failure.
 
 On 2026-11-26, the signed core bounds, oracle adapters, composition and
 averaging arithmetic passed individual checks. The full 117-target regression
-(`make check EC=/home/aneto/.opam/ec/bin/easycrypt`) also passed with exit
+(`make check`) also passed with exit
 status 0, including the combined consistency model. Existing theorem statements
 are unchanged; no axioms or admitted proofs were added. `git diff --check`
 passes. The earlier 116-target result above refers to the preceding revision.
@@ -256,5 +256,4 @@ bounds and cryptographic hypotheses unchanged. They do not enlarge the
 bounded-machine Schnorr theorem to arbitrary EasyCrypt modules, mechanize
 PPT representation, or add a Schnorr correctness theorem. See
 HYPOTHESES.md, "Paper-game transfers", for the exact statements and
-termination premises. The paper comparison remains against local revision
-`1b9e455`; no paper source was changed for this extension.
+termination premises. The comparison uses the 2026-11-23 manuscript.

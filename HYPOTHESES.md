@@ -17,11 +17,10 @@ parts), except the end-to-end theorem
 "Completed Schnorr end-to-end instantiation"). The global axioms have a
 model (see "Global axioms").
 
-Paper references are LaTeX labels of the paper source (its Overleaf
-project), written `[label]`. The model
-follows Overleaf commit e6d7938, rechecked against 1b9e455 (2026-11-23)
-and 178485c (2026-11-25), neither of which changes a mechanized statement; "Notes on the paper" lists the
-remaining differences.
+Paper references use the manuscript’s LaTeX labels, written `[label]`.
+The model follows the 2026-11-20 manuscript. Checks against the November 23
+and November 25 drafts found the same mechanized statements. “Notes on the
+paper” lists the remaining differences.
 
 ## Scope of the mechanization
 
@@ -410,7 +409,7 @@ extension; no admissible-signing-query convention is required.
 
 ### Paper-game transfers
 
-`proof/STMSPaperGames.eca` uses the checked local paper source `1b9e455`.
+`proof/STMSPaperGames.eca` uses the 2026-11-23 manuscript.
 Its `PaperO` checks the honest position and matching key, calls all `n`
 signing positions, and records exposure even for out-of-domain messages.
 This is the paper's SIGN rule; the core `STMSO` definition is unchanged.
@@ -463,7 +462,7 @@ corrections remain separate. This adds no Schnorr correctness instantiation.
 
 Validation: on 2026-11-26 the three paper-transfer files passed direct
 checks, and the full 122-target
-`make check EC=/home/aneto/.opam/ec/bin/easycrypt` build exited with status 0.
+`make check` build exited with status 0.
 The paper-transfer extension adds no axiom declarations or admitted proofs.
 The earlier correctness-budget extension passed its 119-target build.
 Existing theorem statements are unchanged.
@@ -605,7 +604,7 @@ The corollary `ro_hash_unpredictable_outputs_real_budget` replaces the uniform `
   the run. Both steps need every honest signature to have projection
   `projf`, and need signing not to change the scheme state that later
   reveals use. `projf` is the same operator as in part (ii).
-- `enc_pub`: paper revision `908a98e` tests lottery encodability publicly.
+- `enc_pub`: the 2026-11-30 manuscript tests lottery encodability publicly.
   The STMS instantiation uses the key-independent predicate `encp pms x`.
   Encoded topics are encodable and other admissible MS messages may still be
   revealed. The reduction evaluates the test when setting its target, caches
@@ -1263,8 +1262,8 @@ setup exit, not run adversary initialization twice.
 
 ## Notes on the paper
 
-- The model follows the paper at Overleaf commit e6d7938 (2026-11-20),
-  rechecked against 1b9e455 (2026-11-23) and 178485c (2026-11-25):
+- The model follows the 2026-11-20 manuscript, rechecked against the
+  November 23 and November 25 drafts:
   registry entries `(vk, theta)`, the stake bound `W_max`, the lottery
   encoding without the key, and the premises of part (iv). Remaining
   differences:
@@ -1301,7 +1300,7 @@ setup exit, not run adversary initialization twice.
     G0 the discarded evaluation H(y_j) still fixes H at y_j. The formal
     proof makes this evaluation a `sample` of the lazy oracle, which is a
     no-op (`PROM.RO_LRO`).
-- Historical points sent to the authors (paper revision `908a98e` resolves P1 and P2):
+- Historical points sent to the authors (the 2026-11-30 manuscript resolves P1 and P2):
   - **P1.** Part (iii) of [thm:stms-modular-security] assumes the
     projection hypothesis of part (ii) and `phi(r) = 1 - (1-f)^r`; the
     mechanized (iii) uses neither (its only premise is perfect VC

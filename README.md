@@ -1,9 +1,8 @@
 # EasyCrypt formalization of stake-based threshold multisignatures
 
-This repository contains the game-based security proofs for *Every Draw Counts:
-Implementing and Formally Proving Modular and Adaptively Secure Stake-Based
-Threshold Multisignatures*. It covers the modular STMS construction, the
-random-oracle hash and lottery bounds, and the Schnorr multisignature.
+This artifact contains the game-based security proofs for the modular STMS
+construction, the random-oracle hash and lottery bounds, and the Schnorr
+multisignature.
 
 ## Paper theorems in EasyCrypt
 

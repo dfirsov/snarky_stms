@@ -1,14 +1,10 @@
 # Fidelity review — 2026-11-25
 
-Reviewed EasyCrypt commit `77b5ef6` against the checked-out, active Overleaf
-sources at `1b9e455`. Only files reached from `main.tex` were treated as the
-paper; obsolete alternative appendices were excluded. `HYPOTHESES.md` also
-mentions a review of `178485c`, but that is not the paper revision checked
-out here. The original review below used that revision. The dated updates identify later revisions separately.
+This review covers the files included by `main.tex` in the 2026-11-23 manuscript. The earlier review below used the November 25 draft. Later updates identify their manuscript dates separately.
 
-## Current fidelity review of the five compared theorems — paper `908a98e`
+## Current fidelity review of the five compared theorems — 2026-11-30 manuscript
 
-The [Obsidian comparison](EASYCRYPT_PAPER_STATEMENTS.md) records individual verdicts for all four modular STMS conclusions, both lottery theorems, the eight Schnorr conclusions, and hash unpredictability. This update compares the active paper sources with the proof working tree based on checkpoint `417c5f0`. It supersedes older findings below for those five theorems. The verdicts use the paper’s theorem hypotheses and the checked EasyCrypt statements.
+The [Obsidian comparison](EASYCRYPT_PAPER_STATEMENTS.md) records individual verdicts for all four modular STMS conclusions, both lottery theorems, the eight Schnorr conclusions, and hash unpredictability. It supersedes older findings below for those five theorems. The verdicts use the paper’s theorem hypotheses and the checked EasyCrypt statements.
 
 | Affected results | Current finding |
 |---|---|
@@ -42,8 +38,7 @@ The 122-target regression build passed. These changes add no axioms,
 admitted proofs, new cryptographic instantiations, or new numerical losses.
 The bounded-runner/PPT representation limitation and component-interface
 restrictions remain; this update does not claim full paper generality or
-resolve the paper corrections assigned to the team. The paper revision
-checked remains `1b9e455`.
+resolve the paper corrections assigned to the team. The comparison uses the 2026-11-23 manuscript.
 
 ## Assessment
 
@@ -168,7 +163,7 @@ include empty-key entries as well.
 more general interface if those instances are required. Clarify the paper's
 entry domain to include empty registry positions.
 
-**Historical entry-domain gap (now resolved) in `thm:stms-modular-security` (i), confirmed against paper revision `908a98e`.** Both statements assume perfect VC correctness and conclude zero aggregate-key correctness failure. EasyCrypt is less general in the VC assumption. The paper requires correctness for valid vectors over its declared entry domain. EasyCrypt requires correctness at every valid position of every typed vector of admissible length. The STMS entry type permits arbitrary integer thresholds. A VC that is correct on the declared domain but rejects a typed entry outside it can satisfy the paper’s premise and fail the EasyCrypt premise. [Paper VC correctness](papers/overleaf/appendix/appendixA-primitive-details.tex) · [EasyCrypt predicate](proof/VectorCommitment.eca) · [STMS entry type](proof/STMSConstruction.eca)
+**Historical entry-domain gap (now resolved) in `thm:stms-modular-security` (i), confirmed in the 2026-11-30 manuscript.** Both statements assume perfect VC correctness and conclude zero aggregate-key correctness failure. EasyCrypt is less general in the VC assumption. The paper requires correctness for valid vectors over its declared entry domain. EasyCrypt requires correctness at every valid position of every typed vector of admissible length. The STMS entry type permits arbitrary integer thresholds. A VC that is correct on the declared domain but rejects a typed entry outside it can satisfy the paper’s premise and fail the EasyCrypt premise. [Paper VC correctness](papers/overleaf/appendix/appendixA-primitive-details.tex) · [EasyCrypt predicate](proof/VectorCommitment.eca) · [STMS entry type](proof/STMSConstruction.eca)
 
 The current predicate restricts correctness to admissible entries and the STMS construction proves registry admissibility. See the current review above.
 
@@ -273,7 +268,6 @@ use the dated review above for current status.
 # EasyCrypt formalization review
 
 The 2026-11-11 review uses the printed page numbers of the archived manuscript.
-[Manuscript snapshot](https://github.com/dfirsov/snarky_stms/blob/457a2238561858efad35f2800c5c0f51f2ea7669/papers/Snarky_STMS.pdf)
 
 ## Assessment
 
