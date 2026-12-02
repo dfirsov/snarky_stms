@@ -1,156 +1,275 @@
 # Guide to the EasyCrypt proofs
 
-The [theorem index](README.md#paper-theorems-in-easycrypt) links the five
-paper results to their public EasyCrypt declarations. The tables below locate
-the underlying games and reductions. Paper references use the manuscript’s
-LaTeX labels.
+The [theorem index](README.md#paper-theorems-in-easycrypt) lists the
+EasyCrypt lemma that states each paper result. This guide gives, for each
+of those lemmas, the games it is stated on, the assumptions it adds to the
+paper, and the checked resource lemmas that accompany it. It then lists every
+file of the development. Paper references use the manuscript’s LaTeX labels.
 
-## Component games and modular reductions
+The development also contains earlier formulations of the same theorems,
+for example over a fixed group or with games that continue after a failed
+check. They are used internally and are listed under
+[Earlier formulations](#earlier-formulations). The statements that
+correspond to the paper are the ones in the theorem index.
+
+## Paper theorems
+
+### `thm:stms-modular-security`
+
+| Part | Lemma | Notes |
+|------|-------|-------|
+| (i) | [`stms_modular_avk_correctness`](proof/STMSOracleVCScheme.eca#L193) | AVK-Corr is zero under perfect VC correctness. |
+| (ii) | [`stms_modular_aggregate_correctness`](proof/STMSOracleVCModularCorrectness.eca#L137) | AVK-CR, `Q_gen·|2·Pr[RandExt]−1|` and `exp(−η·n)`. The generation bound and perfect PS completeness are premises stating that two auxiliary games have success probability zero. |
+| (iii) | [`stms_modular_unforgeability`](proof/STMSOracleVCLottery.eca#L1154) | All six component terms with the paper’s coefficients. The extractor also receives the H_PS trace. |
+| (iv) | [`stms_modular_avk_collision_resistance`](proof/STMSOracleVCScheme.eca#L250) | AVK-CR from VC binding. In [`PaperAvkCR`](proof/STMSPaperSecurity.eca#L22) the adversary receives the public parameters and the random oracle, without the other STMS game oracles. |
+
+The VC, MS membership and projection may query the shared random oracle.
+The component hypotheses are the `declare axiom`s of the enclosing sections:
+deterministic and stateless component procedures, the correctness contracts
+of the components on admissible inputs, losslessness, and termination of the
+adversary on lossless oracles. Source games: [STMSOracleVCPaper.eca](proof/STMSOracleVCPaper.eca),
+[STMSPaperSecurity.eca](proof/STMSPaperSecurity.eca).
+
+Checked resource lemmas:
+
+- [`modular_iv_direct_calls`](proof/STMSOracleVCBindingCosts.eca#L93): calls made by the (iv) reduction and its binding challenger.
+- [`coverage_randext_calls`](proof/STMSOracleVCCoverageCosts.eca#L118), [`coverage_terminal_reduction`](proof/STMSOracleVCCoverageCosts.eca#L269), [`randext_single_run`](proof/STMSOracleVCCoverageCosts.eca#L311), [`collision_single_run`](proof/STMSOracleVCCoverageCosts.eca#L322): RandExt and collision reductions of (ii), each running the adversary once.
+- [`forgery_handle_calls`](proof/STMSOracleVCHandleCosts.eca#L88): handle calls of the aggregate-UF reduction of (iii).
+
+[STMSOracleVCRepresentedComposition.eca](proof/STMSOracleVCRepresentedComposition.eca)
+substitutes the four-term lottery bound into (iii). It assumes that the
+lottery reduction of (iii) has a rewindable implementation of its two phases.
+
+### `thm:ro-hash-unpredictable-outputs`
+
+| Lemma | Notes |
+|-------|-------|
+| [`ro_hash_randomness_from_projection_unpredictability`](proof/HashOracleSecurity.eca#L50) | `|2·Pr[RandExt]−1| ≤ Q_lot·Pr[ProjPred]`. The budget premise bounds the distinct lottery-hash queries of the real RandExt game. Games: [HashOracleGames.eca](proof/HashOracleGames.eca). |
+
+MS membership and projection are public procedures that may query the
+auxiliary oracle. Hypothesis (a) of the theorem is the global axiom
+`inner_distinct` ([HashRandKeyed.eca](proof/HashRandKeyed.eca#L187)). The input
+type of the random oracle is finite (`HinFin`). That the lottery encoding of
+the construction satisfies the hypothesis is not mechanized.
+
+### `thm:lottery-ro-bounds` and `thm:lottery-ro-fixing`
+
+| Theorem | Lemma | Notes |
+|---------|-------|-------|
+| `thm:lottery-ro-bounds` | [`lottery_ungrindability_from_binding`](proof/LotteryPaperBounds.eca#L139) | `sqrt(Q_lot·Binding) + ProjCanon + N·Q_lot·ProjPred + Q_lot·Bin(n, φ(α)) tail`. |
+| `thm:lottery-ro-fixing` | [`lottery_ungrindability_from_fixing`](proof/LotteryPaperBounds.eca#L80) | The first term is the formal Fix game for an arbitrary formal selector; see below. |
+
+Both lemmas use the paper’s aborting UnGrind game ([LotteryPaperSource.eca](proof/LotteryPaperSource.eca)),
+a generic deterministic commitment, and an auxiliary oracle drawn from an
+arbitrary lossless law. The position bound and the bound on distinct lottery
+queries, finalization included, are hoare premises on that game.
+
+The adversary is a step machine: each step asks one query or returns its
+output. Both lemmas require its state to be readable (`snapshot`). The binding
+lemma also requires exact state restoration (`As_rew`) and termination of the
+replay loop of its reduction (`replay_ll`).
+
+**Fixing transcript.** In the formal Fix game ([LotteryCommitFix.eca](proof/LotteryCommitFix.eca))
+the transcript records `Sample` and `Declare` queries. The selector receives
+the non-lottery oracle, the commitment parameters, and the saved prefix,
+which includes the adversary state at the declaration. The reduction samples
+lottery values internally. In `def:com-fixing` the adversary is deterministic,
+draws its randomness from `Coin` and `Sample`, and its prefix logs these calls
+and its auxiliary-oracle queries. [`paper_fix_selector_transfer`](proof/LotteryCommitSelector.eca#L166)
+and [`lottery_ro_fixing_paper_prefix`](proof/LotteryBounds.eca#L5165) relate the
+two selector classes under two premises: the projected paper prefix has the
+same joint law with the valid opening as the formal observation, and the
+remaining history carries no further information about the opening. Both are
+stated for the formulation in `LotteryBounds.eca`. The binding bound does not
+use a selector.
+
+Checked resource lemma: [`paper_prediction_query_counts`](proof/LotteryPredictionBudget.eca#L210).
+The prediction reduction makes at most one Gen query and no more Sign queries
+than the source issues Reveal requests, and its finalizer adds at most one
+signing call.
+
+### `thm:schnorr-ms-security`
+
+| Part | Lemma | Notes |
+|------|-------|-------|
+| (i) | [`schnorr_individual_correctness`](proof/SchnorrPaperPerfect.eca#L59) | Zero Sig-Corr for every adversary. The honest projection is [`uniform_sig_proj`](proof/SchnorrGeneratedPerfect.eca). |
+| (ii) | [`schnorr_aggregate_correctness`](proof/SchnorrPaperPerfect.eca#L236) | Zero Agg-Corr. Zero Avk-Corr is [`paper_avk_corr_zero`](proof/SchnorrPaperPerfect.eca#L221). |
+| (iii) | [`schnorr_individual_unforgeability`](proof/SchnorrGeneratedSecurity.eca#L43) | DDH over the same sampled group. |
+| (iv) | [`schnorr_projection_unforgeability`](proof/SchnorrOptionGames.eca#L274) | Gen returns an optional key, as in the paper. |
+| (v) | [`schnorr_aggregate_unforgeability`](proof/SchnorrGeneratedAggregate.eca#L272) | Same bound as (iii). |
+| (vi) | [`schnorr_projection_uniqueness`](proof/SchnorrGeneratedROM.eca#L234) | `(Q_chal + 2)/q`. The budget counts H₂ queries made before the finalizer ([`UniqueLimit`](proof/SchnorrGeneratedROM.eca#L205)). |
+| (vii) | [`schnorr_projection_unpredictability`](proof/SchnorrGeneratedSecurity.eca#L108) | DDH over the same sampled group. |
+| (viii) | [`schnorr_batch_soundness`](proof/SchnorrPaperPerfect.eca#L187) | Zero batch error. |
+
+Setup samples the group description from `grpgen`, and the DDH experiments
+sample from the same generator ([SchnorrGeneratedDDH.eca](proof/SchnorrGeneratedDDH.eca)).
+H₁ and H₂ are one lazily sampled random oracle, `UniformRO`. The paper games
+abort on a rejected signing query ([MSPaperGames.eca](proof/MSPaperGames.eca)).
+Parts (iii), (v) and (vii) assume finite support of `grpgen` and a terminating
+adversary. The budgets are hoare premises on the real paper session.
+
+Part (iv) uses explicit reductions. The uniqueness reduction forwards
+queries to the game oracles rather than signing with local keys. Checked
+resource lemmas:
+
+- [`projection_target_budgets`](proof/SchnorrProjectionBudget.eca#L124) and [`paper_projection_target_budgets`](proof/SchnorrProjectionSecurity.eca#L252): both targets stay within the source’s generation, signing and H₂ bounds.
+- [`indv_calls_once`](proof/SchnorrProjectionBudget.eca#L190), [`unique_calls_once`](proof/SchnorrProjectionBudget.eca#L197): each reduction runs the adversary once.
+- [`paper_projection_uf_to_ddh`](proof/SchnorrProjectionSecurity.eca#L195): (iv) composed with (iii) and (vi), from one budget on the original adversary.
+
+### End-to-end Schnorr STMS corollary
+
+[`sampled_schnorr_paper_end_to_end`](proof/SchnorrSTMSGeneratedFinal.eca#L28)
+bounds the original paper UF game for the Schnorr instantiation with a
+sampled group. It composes the earlier modular formulation
+(`stms_modular_security_iii`, `stms_modular_security_iv`) with the lottery and
+Schnorr bounds, for bounded programs with fixed per-phase budgets.
+
+## Additional assumptions and scope
+
+- **Adversary classes.** The lottery theorems quantify over step machines with readable state; the binding version also needs restorable state and a terminating replay. Several theorems assume that the adversary terminates on lossless oracles.
+- **Finite domains.** Random-oracle input types are finite, and the Schnorr group generator has finite support at the fixed security parameter.
+- **Budgets.** Query bounds are stated as hoare triples or as zero-probability overflow events on the paper’s real game.
+- **Resource clauses.** Checked counts are listed with each theorem above. Running-time claims and the remaining counts in the theorem statements are not mechanized.
+- **Global axioms.** Outside sections, axioms constrain abstract parameters: sizes and bounds, properties of encodings and message domains, and group laws.
+  - [Consistency.ec](proof/Consistency.ec) gives models for the global axioms reached through `LotteryBounds`, `SchnorrMS` and `SchnorrSTMSFinal`.
+  - The axioms of [SchnorrGenerated.eca](proof/SchnorrGenerated.eca#L26) and [LotteryConditioned.eca](proof/LotteryConditioned.eca#L20) are not modelled there.
+
+## Earlier formulations
+
+| File | Lemmas | Difference from the paper-facing statement |
+|------|--------|---------------------------------------------|
+| [STMSAvk.eca](proof/STMSAvk.eca), [STMSCorr.eca](proof/STMSCorr.eca), [STMSUF.eca](proof/STMSUF.eca) | `stms_modular_security_i`–`iv` | Operator VC and games that continue after a failed check. Part (ii) states the RandExt term as `qgen·(2·Pr[RandExt]−1)`, without the absolute value. The end-to-end Schnorr corollary uses parts (iii) and (iv). |
+| [HashRandRO.eca](proof/HashRandRO.eca), [HashRandKeyed.eca](proof/HashRandKeyed.eca) | `ro_hash_unpredictable_outputs` (line 2149), `ro_hash_unpredictable_outputs_real_budget` (line 2446) | Membership and projection are operators. [HashOracleSecurity.eca](proof/HashOracleSecurity.eca#L38) reuses the name `ro_hash_unpredictable_outputs` for its oracle-aware version. |
+| [LotteryBounds.eca](proof/LotteryBounds.eca) | `lottery_ro_fixing`, `lottery_ro_bounds`, `lottery_ro_fixing_paper_prefix` | Fixed oracle and the non-aborting `LotUnGrind` game. |
+| [SchnorrMS.eca](proof/SchnorrMS.eca), [SchnorrROM.eca](proof/SchnorrROM.eca) | `schnorr_sig_corr`, `schnorr_agg_corr`, `schnorr_batch`, `schnorr_proj_unique`, `schnorr_indv_uf`, `schnorr_proj_uf`, `schnorr_agg_uf`, `schnorr_proj_pred` | One fixed group, games that continue after a failed check, and budget hypotheses quantified over all oracles. The sampled-group lemmas are derived from them. |
+
+## Files
+
+### Component games and modular reductions
 
 | File | Paper | Contents |
 |------|-------|----------|
-| [MultiSig.eca](proof/MultiSig.eca) | [sec:preliminaries-overview], [sec:ms-component] | projected MS syntax; Game MS with SIG-CORR, AGG-CORR, AVK-CORR, BATCH, INDV-UF, PROJ-UF, AGG-UF, PROJ-UNIQUE, PROJ-PRED |
-| [HashScheme.eca](proof/HashScheme.eca) | [sec:hashing-schemes] | keyed hashing scheme; collision resistance |
-| [VectorCommitment.eca](proof/VectorCommitment.eca) | [app:primitive-details] (VC) | abstract static VC; correctness, position binding; perfect correctness gives zero correctness advantage (`corr_perfect`) |
-| [ProofSystem.eca](proof/ProofSystem.eca) | [sec:proof-system-syntax] | relation schemes, proof systems; completeness; straight-line extraction from the H_PS trace |
-| [STMSDef.eca](proof/STMSDef.eca) | [sec:stms-model], [app:stms-model-details] | generic STMS syntax; adaptive game with α-UF-CMA, β-AGG-CORR, AVK-CORR, AVK-CR |
-| [STMSConstruction.eca](proof/STMSConstruction.eca) | [sec:stms-construction], [app:stms-construction-conventions], [sec:hashing-unpredictable-outputs], [sec:lottery-game] | `STMS[MS, Hash, VC, PS]`, relation `RS_STMS`, RandExt, UnGrind, commitment binding |
-| [STMSAvk.eca](proof/STMSAvk.eca) | [thm:stms-modular-security] (i), (iv), [lem:akey-commitment] | AVK-CORR from VC correctness (`avk_corr`), zero under perfect VC correctness (`stms_modular_security_i`, [eq:stms-avk-corr-vc]); AVK-CR from VC binding (`stms_modular_security_iv`), using [lem:threshold-injective] (`threshold_injective`, in `proof/STMSConstruction.eca`); commitment binding from AVK-CR and from VC binding (`akey_commitment`, `akey_commitment_vc`) |
-| [STMSUF.eca](proof/STMSUF.eca) | [thm:stms-modular-security] (iii) | α-UF-CMA from extraction, AVK-CR, VC binding, BATCH, AGG-UF, UnGrind (`stms_modular_security_iii`) |
-| [STMSCorr.eca](proof/STMSCorr.eca) | [thm:stms-modular-security] (ii) | β-AGG-CORR from AVK-CR, hash randomness and the coverage tail under perfect VC correctness and PS completeness (`stms_modular_security_ii`, [eq:stms-modular-aggregate-correctness]); with VC-correctness and PS-completeness terms otherwise (`stms_aggcorr`) |
-| [STMSCorrBudget.eca](proof/STMSCorrBudget.eca) | correctness-budget normalization | Passive real-experiment KGen counting, universal budget wrapper, probability-preserving transfer, and `stms_modular_security_ii_real_budget` with unchanged constants |
-| [STMSCorrAbort.eca](proof/STMSCorrAbort.eca) | correctness game adaptation | Absorbing failed-check game, public-interface adapter, its composition with budget normalization, and forwarded-call bounds; uses the formal SIGN domain check |
-| [STMSPaperGames.eca](proof/STMSPaperGames.eca) | paper-game fidelity | Paper SIGN exposure, exact aggregate/AVK correctness transfers, UF containment with the paper's `mdom` check, UnGrind abort transfer, budget composition, and forwarded-call bounds |
-| [MSPaperGames.eca](proof/MSPaperGames.eca) | paper-game fidelity | Abort-to-continuation transfers for aggregate/individual/projection UF, projection prediction, and projection uniqueness |
-| [Consistency.ec](proof/Consistency.ec) | — | models of all global axioms, every axiom proved: `LotteryBounds` and `SchnorrMS` separately, and `SchnorrSTMSFinal` (the combined Schnorr STMS chain), in which `combined_end_to_end` also discharges every premise of the final theorem |
+| [MultiSig.eca](proof/MultiSig.eca) | [sec:preliminaries-overview], [sec:ms-component] | Projected MS syntax; Game MS with Sig-Corr, Agg-Corr, Avk-Corr, Batch, Indv-UF, Proj-UF, Agg-UF, Proj-Unique, Proj-Pred |
+| [HashScheme.eca](proof/HashScheme.eca) | [sec:hashing-schemes] | Keyed hashing scheme; collision resistance |
+| [VectorCommitment.eca](proof/VectorCommitment.eca) | [app:primitive-details] (VC) | Abstract static VC; correctness and position binding |
+| [ProofSystem.eca](proof/ProofSystem.eca) | [sec:proof-system-syntax] | Relation schemes and proof systems; completeness; straight-line extraction from the H_PS trace |
+| [STMSDef.eca](proof/STMSDef.eca) | [sec:stms-model], [app:stms-model-details] | Generic STMS syntax; game with α-UF-CMA, β-Agg-Corr, AVK-Corr, AVK-CR |
+| [STMSConstruction.eca](proof/STMSConstruction.eca) | [sec:stms-construction], [sec:lottery-game] | `STMS[MS, Hash, VC, PS]`, relation `RS_STMS`, RandExt, UnGrind, commitment binding |
+| [STMSAvk.eca](proof/STMSAvk.eca) | (i), (iv), [lem:akey-commitment] | Earlier formulation of (i) and (iv); commitment binding from AVK-CR (`akey_commitment`, `akey_commitment_vc`) |
+| [STMSUF.eca](proof/STMSUF.eca) | (iii) | Earlier formulation of (iii) |
+| [STMSCorr.eca](proof/STMSCorr.eca) | (ii), [eq:stms-honest-coverage-tail] | Earlier formulation of (ii); the coverage tail |
+| [STMSCorrBudget.eca](proof/STMSCorrBudget.eca) | (ii) | Real-experiment key-generation counting for the earlier (ii) |
+| [STMSCorrAbort.eca](proof/STMSCorrAbort.eca) | (ii) | Aborting correctness game and its adapter, for the earlier (ii) |
+| [STMSPaperGames.eca](proof/STMSPaperGames.eca) | paper games | Paper Sign exposure, correctness transfers, UF containment, UnGrind abort transfer |
+| [STMSPaperSecurity.eca](proof/STMSPaperSecurity.eca) | (i), (iv) | Paper source games for (i) and (iv), including `PaperAvkCR` |
+| [STMSPaperUFKernel.eca](proof/STMSPaperUFKernel.eca) · [STMSPaperUFRun.eca](proof/STMSPaperUFRun.eca) | paper UF game | Public checks of the paper UF adapter compiled into the query machine of the end-to-end reductions, with the step budget preserved |
+| [STMSMSTargets.eca](proof/STMSMSTargets.eca) | composition | Construction and MS games use separate MS challengers with related parameters and registries |
+| [STMSLotteryTarget.eca](proof/STMSLotteryTarget.eca) | composition | Target reductions answer invalid UnGrind requests locally from public information |
+| [STMSAggregateTermination.eca](proof/STMSAggregateTermination.eca) | composition | Termination of the aggregate reduction |
+| [MSPaperGames.eca](proof/MSPaperGames.eca) | paper games | Aborting MS games and transfers to the continuing games |
+| [MSPaperTargets.eca](proof/MSPaperTargets.eca) | paper games | Simulation of the continuing MS interface for reductions in aborting games |
+| [Consistency.ec](proof/Consistency.ec) | — | Models of the global axioms of `LotteryBounds`, `SchnorrMS` and `SchnorrSTMSFinal`; `combined_end_to_end` discharges the premises of the earlier combined Schnorr corollary |
 
-## Hashing, lottery games, and counting
+### Oracle-aware modular construction (paper-facing (i)–(iv))
 
-| File | Paper | Contents |
-|------|-------|----------|
-| [HashRandRO.eca](proof/HashRandRO.eca) | [thm:ro-hash-unpredictable-outputs], [sec:stms-lottery-lemmas] | the component oracle split into the lottery oracle H and the family Ω; RandExt (with the algorithms as oracles, `RandExtA`) from PROJ-PRED when `Hash.Eval(hk, z) = H(<hk, z>)` (`ro_hash_unpredictable_outputs`); part (ii) composed with it (`stms_aggcorr_ro_perfect`, `stms_aggcorr_ro`) |
-| [HashRandBudget.eca](proof/HashRandBudget.eca) | [thm:ro-hash-unpredictable-outputs] | `ro_hash_unpredictable_outputs_real_budget` applies the bound from a distinct-query cap in the real RandExt game |
-| [LotteryFixSelector.eca](proof/LotteryFixSelector.eca) | [def:com-fixing], [thm:lottery-ro-fixing] | deterministic paper-prefix experiment and conditional transfer to every paper selector. `LotteryBounds.lottery_ro_fixing_paper_prefix` applies it to the lottery bound |
-| [LotteryRO.eca](proof/LotteryRO.eca) | [def:com-fixing], [lem:fixing-from-binding] | Game Fix with a resumable adversary; the binding adversary C that replays from a saved declaration; fixing from binding (`fixing_from_binding`) |
-| [Chernoff.ec](proof/Chernoff.ec) | [eq:stms-honest-coverage-tail] | the lower Chernoff tail of the binomial (`binomial_lower_tail`) and the independence, per-index probability and product bounds for independent uniform rows; `STMSCorr.coverage_tail` is proved from them |
-| [LotteryCount.ec](proof/LotteryCount.ec) | [eq:public-cumulative-lottery] | the counting game: an adversary adaptively places capped binomial lottery queries; total win probability `<= Q · bt(n, φ(α), t)` (`public_cumulative_lottery`) |
-| [LotteryOracleBounds.eca](proof/LotteryOracleBounds.eca) | [thm:lottery-ro-fixing], [thm:lottery-ro-bounds] | Sampled four-term bounds with generic oracle-dependent commitments, MS membership and signature projection. The query and position budgets are measured on the public source game. |
-| [LotteryPaperSource.eca](proof/LotteryPaperSource.eca) · [LotteryPaperBounds.eca](proof/LotteryPaperBounds.eca) | [thm:lottery-ro-fixing], [thm:lottery-ro-bounds] | Both bounds for aborting UnGrind and ProjPred. The source budgets count declared positions and distinct lottery queries through final verification. |
-| [LotteryBounds.eca](proof/LotteryBounds.eca) | [thm:lottery-ro-fixing], [thm:lottery-ro-bounds] | Game UnGrind with a stoppable adversary run by `Drive`, equal to the step-machine game `UGS` (`ungrind_ugs_pr`), whose table of H holds exactly the lottery queries of Game UnGrind (`ungrind_ugs`); the fixing adversary B_fix, B_can, B_pp; hops G1 (fixing, `hop_fix`), G2 (canonicity, `hop_canon`), G3 (projection prediction, `hop_pred`: a guessed signer and lottery query, coupled step by step with Proj-Pred(B_pp)) and G4 (counting, `hop_count`, through the counting adversary of `LotteryCount.ec`); B_fix declares at most Q_lot contexts (`bfix_qdec`); `lottery_ro_fixing` and `lottery_ro_bounds` for Game UnGrind |
-| [FixMath.ec](proof/FixMath.ec) | [lem:fixing-from-binding] | probability facts of that proof: a most likely opening exists, b² ≤ d, Jensen, Cauchy–Schwarz |
+| File | Contents |
+|------|----------|
+| [STMSOracleVC.eca](proof/STMSOracleVC.eca) | Oracle-aware VC: commitment value fixed by the oracle table; auxiliary data and openings may be randomized |
+| [STMSOracleVCScheme.eca](proof/STMSOracleVCScheme.eca) | Signing and proof algorithms with an oracle-aware registry; parts (i) and (iv) |
+| [STMSOracleVCPaper.eca](proof/STMSOracleVCPaper.eca) | Paper source games for the oracle-aware construction |
+| [STMSOracleVCBinding.eca](proof/STMSOracleVCBinding.eca) · [STMSOracleVCBindingCosts.eca](proof/STMSOracleVCBindingCosts.eca) | VC-binding reduction and its call counts |
+| [STMSOracleVCRegistry.eca](proof/STMSOracleVCRegistry.eca) | Registration collisions found by evaluating the public commitment |
+| [STMSOracleVCCorrectness.eca](proof/STMSOracleVCCorrectness.eca) · [STMSOracleVCCompleteness.eca](proof/STMSOracleVCCompleteness.eca) · [STMSOracleVCCorrectnessLottery.eca](proof/STMSOracleVCCorrectnessLottery.eca) | Part (ii): correctness finalizer factored at the PS witness; PS completeness term; registration collisions separated before randomizing eligible rows |
+| [STMSOracleVCCoverage.eca](proof/STMSOracleVCCoverage.eca) · [STMSOracleVCCoverageHybrid.eca](proof/STMSOracleVCCoverageHybrid.eca) · [STMSOracleVCGenerationRank.eca](proof/STMSOracleVCGenerationRank.eca) · [STMSOracleVCRankedScore.eca](proof/STMSOracleVCRankedScore.eca) · [STMSOracleVCEagerHistory.eca](proof/STMSOracleVCEagerHistory.eca) | Part (ii): terminal coverage and the hybrid replacing honest rows in generation order |
+| [STMSOracleVCReservation.eca](proof/STMSOracleVCReservation.eca) · [STMSOracleVCReserved.eca](proof/STMSOracleVCReserved.eca) · [STMSOracleVCReservedRow.eca](proof/STMSOracleVCReservedRow.eca) · [STMSOracleVCPrefixOracles.eca](proof/STMSOracleVCPrefixOracles.eca) · [STMSOracleVCCoupledPrefix.eca](proof/STMSOracleVCCoupledPrefix.eca) | Part (ii): the reserved key accessed through RandExt reveals |
+| [STMSOracleVCRandExt.eca](proof/STMSOracleVCRandExt.eca) · [STMSOracleVCEligibleChallenge.eca](proof/STMSOracleVCEligibleChallenge.eca) · [STMSOracleVCEvaluatedRows.eca](proof/STMSOracleVCEvaluatedRows.eca) · [STMSOracleVCRowAssembly.eca](proof/STMSOracleVCRowAssembly.eca) · [STMSOracleVCNativeRows.eca](proof/STMSOracleVCNativeRows.eca) · [STMSOracleVCAdjacentRows.eca](proof/STMSOracleVCAdjacentRows.eca) · [STMSOracleVCMatrixGame.eca](proof/STMSOracleVCMatrixGame.eca) | Part (ii): the RandExt challenger and the coupling of its challenge rows with the scored matrix |
+| [STMSOracleVCCoverageReduction.eca](proof/STMSOracleVCCoverageReduction.eca) · [STMSOracleVCFixedCoverage.eca](proof/STMSOracleVCFixedCoverage.eca) · [STMSOracleVCCoveragePair.eca](proof/STMSOracleVCCoveragePair.eca) · [STMSOracleVCCoverageDifference.eca](proof/STMSOracleVCCoverageDifference.eca) · [STMSOracleVCCoverageAverage.eca](proof/STMSOracleVCCoverageAverage.eca) · [STMSOracleVCCoverageConclusion.eca](proof/STMSOracleVCCoverageConclusion.eca) · [STMSOracleVCRandExtBound.eca](proof/STMSOracleVCRandExtBound.eca) | Part (ii): the coverage reduction and the telescoping over registration ranks |
+| [STMSOracleVCCoverageCosts.eca](proof/STMSOracleVCCoverageCosts.eca) | Part (ii): calls of the coverage reduction to the RandExt challenger |
+| [STMSOracleVCModularCorrectness.eca](proof/STMSOracleVCModularCorrectness.eca) | Part (ii) |
+| [STMSOracleVCExtraction.eca](proof/STMSOracleVCExtraction.eca) · [STMSOracleVCAggregation.eca](proof/STMSOracleVCAggregation.eca) · [STMSOracleVCOpening.eca](proof/STMSOracleVCOpening.eca) | Part (iii): shared prefix of the UF source and extractor; aggregation witness; VC position binding |
+| [STMSOracleVCBatch.eca](proof/STMSOracleVCBatch.eca) · [STMSOracleVCBatchBudget.eca](proof/STMSOracleVCBatchBudget.eca) | Part (iii): batch reduction and its coefficient-oracle inputs |
+| [STMSOracleVCAggregateUF.eca](proof/STMSOracleVCAggregateUF.eca) · [STMSOracleVCHandleCosts.eca](proof/STMSOracleVCHandleCosts.eca) | Part (iii): aggregate-UF reduction and its handle calls |
+| [STMSOracleVCLottery.eca](proof/STMSOracleVCLottery.eca) | Part (iii) |
+| [STMSOracleVCLotteryBinding.eca](proof/STMSOracleVCLotteryBinding.eca) · [STMSOracleVCLotteryRO.eca](proof/STMSOracleVCLotteryRO.eca) · [STMSOracleVCLotterySource.eca](proof/STMSOracleVCLotterySource.eca) · [STMSOracleVCLotteryExtracted.eca](proof/STMSOracleVCLotteryExtracted.eca) · [STMSOracleVCLotteryQueries.eca](proof/STMSOracleVCLotteryQueries.eca) · [STMSOracleVCLotteryComposition.eca](proof/STMSOracleVCLotteryComposition.eca) · [STMSOracleVCLotteryMachine.eca](proof/STMSOracleVCLotteryMachine.eca) · [STMSOracleVCLotteryMachineBounds.eca](proof/STMSOracleVCLotteryMachineBounds.eca) · [STMSOracleVCRepresentedComposition.eca](proof/STMSOracleVCRepresentedComposition.eca) | Part (iii) with the lottery term: registry commitment as a commitment, the sampled source, and the four-term bound under a rewindable implementation |
 
-## Schnorr and group assumptions
-
-| File | Paper | Contents |
-|------|-------|----------|
-| [SchnorrMS.eca](proof/SchnorrMS.eca) | [sec:schnorr-ms], [thm:schnorr-ms-security] (i), (ii), (viii) | the compact Schnorr-style MS on a prime-order cyclic group, with H_1, H_2 keyed hashes on one component oracle; perfect individual correctness and the honest projection `enc(H_1(m)^sk)` (`schnorr_sig_corr`, `schnorr_sig_proj`), perfect aggregate correctness (`schnorr_agg_corr`) and perfect batch soundness (`schnorr_batch`), for every oracle function. The computational parts (iii)–(vii) are in `SchnorrROM.eca` |
-| [SchnorrROM.eca](proof/SchnorrROM.eca) | [thm:schnorr-ms-security] (iii)–(vii) | H_1, H_2 as a lazily sampled random oracle (`SRO`; H_1 uniform on G \ {1}, H_2 uniform on Z_q); Chaum–Pedersen uniqueness (`cp_unique`: a false statement has at most one accepting challenge); projection uniqueness `Adv^Proj-Unique <= (Q_chal + 2)/q` (`schnorr_proj_unique`); individual unforgeability under DDH, `Adv^Indv-UF <= (Q_chal + 1 + Q_sign (Q_chal + Q_sign))/q + Q_gen (Adv^DDH + (Q_chal + 2)/q)` (`schnorr_indv_uf`); projection unforgeability `Adv^Proj-UF <= Adv^Indv-UF(A) + Adv^Proj-Unique(C_uniq)` ([lem:ms-projection-security] (i), `schnorr_proj_uf_red`) and with both bounds substituted (`schnorr_proj_uf`); aggregate unforgeability with the bound of (iii), via a reduction to Indv-UF that selects the constituent and PROM's `RO_LRO` (`schnorr_agg_uf_red`, `schnorr_agg_uf`); projection unpredictability under DDH, `Adv^Proj-Pred <= Q_sign (Q_chal + Q_sign)/q + Q_gen (Adv^DDH + 3/q)` (`schnorr_proj_pred`) |
-| [SchnorrPaperGames.eca](proof/SchnorrPaperGames.eca) | paper-game fidelity | Exact abort-to-continuation transfer for the existing Schnorr canonicity game |
-| [DDHGapAveraging.ec](proof/DDHGapAveraging.ec) | generated-group lifting arithmetic | Signed-gap expectation bounds and the square-root binding term |
-| [SchnorrCanon.eca](proof/SchnorrCanon.eca) | [lem:ms-projection-canonicity] (ii) | Schnorr canonicity for lists of adversarial keys, bound `(Q_chal + k)/q`; equivalence with an oracle-only finalizer |
-| [SchnorrOracle.eca](proof/SchnorrOracle.eca) | composition support | Whole-experiment finite eager/lazy oracle equivalence; aggregate-unforgeability, projection-prediction, and canonicity bounds for `Fixed` |
-
-## STMS execution model
-
-| File | Paper | Contents |
-|------|-------|----------|
-| [Resumable.ec](proof/Resumable.ec) | composition support | Explicit-state bounded execution, exact snapshots, ordinary/resumable execution equivalence, and termination including resumed execution |
-| [STMSMachines.eca](proof/STMSMachines.eca) | composition support | Typed ordinary runners for explicit-state adversary, PS, and extractor models; `MachineBlot` instantiation and termination lemmas; the `Blot`/`Drive` equivalence is proved for Schnorr in `SchnorrSTMSExecution` |
-| [STMSMachineBridge.eca](proof/STMSMachineBridge.eca) | composition support | Concrete nested scheduler, kernel refinements and rewindability; lottery-reduction oracle forwarding; full Schnorr execution equivalence proved in SchnorrSTMSExecution |
-| [STMSMachineSigning.eca](proof/STMSMachineSigning.eca) | composition support | Signing-slot and complete signing-row refinements, with registry and trace preservation |
-| [STMSMachineRelation.eca](proof/STMSMachineRelation.eca) | composition support | Complete raw-oracle relation-evaluation refinement |
-| [STMSMachineTermination.eca](proof/STMSMachineTermination.eca) | composition support | Inactive driver phases halt; signing-row and relation-evaluation termination |
-| [STMSMachineScheduler.eca](proof/STMSMachineScheduler.eca) | composition support | Phase/rank progress and all-memory termination of scheduler `advance`, `init`, and `next` |
-| [STMSMachineRun.eca](proof/STMSMachineRun.eca) | composition support | Global progress across scheduler suspensions and responses |
-| [STMSMachineDriver.eca](proof/STMSMachineDriver.eca) | composition support | Driver progress and losslessness, including the weight handshake and finalizer |
-| [STMSMachineFixing.eca](proof/STMSMachineFixing.eca) | composition support | All-memory termination of the actual fixing-game loop, supplying the scheduler's `As_ll` premise |
-| [STMSMachineExecution.eca](proof/STMSMachineExecution.eca) | composition support | Exact extractor-kernel execution equivalence with the scheduler's raw-query/resumption helpers, including traces and fuel exhaustion |
-| [STMSMachineExtractor.eca](proof/STMSMachineExtractor.eca) | composition support | Extractor phases through actual scheduler control steps, setup-to-adversary initialization, extraction result decoding, and emitted requests/output |
-| [STMSMachineWeights.eca](proof/STMSMachineWeights.eca) | composition support | Weight-selection queries, complete kernel execution, weight validation, adversary/registry state correspondence, and emitted weights |
-| [STMSMachineSetup.eca](proof/STMSMachineSetup.eca) | composition support | Original `MachineBlot.setw` equivalent to initialized scheduler setup and weight selection with one adversary initialization |
-| [STMSMachineForge.eca](proof/STMSMachineForge.eca) | composition support | Forge-stage key-generation and corruption requests through actual scheduler control steps, including registry and continuation frames |
-| [STMSMachineSigningFixed.eca](proof/STMSMachineSigningFixed.eca) | composition support | Signing-row refinement with a shared fixed oracle, including continuation frames and concrete Schnorr applicability |
-| [STMSMachineForgeStep.eca](proof/STMSMachineForgeStep.eca) | composition support | All adversary request types, complete forge kernel loop, initialization, and equivalence with the ordinary runner |
-| [STMSMachineFinalize.eca](proof/STMSMachineFinalize.eca) | composition support | Actual forge/verification exits and extraction from the existing initialized snapshot |
-
-## End-to-end Schnorr composition
+### Hashing
 
 | File | Paper | Contents |
 |------|-------|----------|
-| [SchnorrSTMSVerify.eca](proof/SchnorrSTMSVerify.eca) | composition support | Concrete verification, relation queries, extraction, and final submission |
-| [SchnorrSTMSCompose.eca](proof/SchnorrSTMSCompose.eca) | composition support | Original `MachineBlot.forge` equivalent to the complete phase runner |
-| [SchnorrSTMSUnGrind.eca](proof/SchnorrSTMSUnGrind.eca) | composition support | Complete original UnGrind game equivalent to the proof-only phase adapter; full Drive bridge proved in SchnorrSTMSExecution |
-| [SchnorrSTMSTermination.eca](proof/SchnorrSTMSTermination.eca) | composition support | Concrete Schnorr fixing-loop termination from kernel and key-sampling losslessness |
-| [SchnorrSTMSBatch.eca](proof/SchnorrSTMSBatch.eca) | composition support | Exact pending outputs, batched output invariant, request servicing, and `Drive.forge` refinement to the batched runner |
-| [SchnorrSTMSFlat.eca](proof/SchnorrSTMSFlat.eca) | composition support | Asynchronous proof flattening batched scheduler loops into individual steps, preserving request order and final output |
-| [SchnorrSTMSRotation.eca](proof/SchnorrSTMSRotation.eca) | composition support | Loop rotation placing request servicing after each individual step, proved equivalent to the actual batched runner |
-| [SchnorrSTMSMicro.eca](proof/SchnorrSTMSMicro.eca) | composition support | Raw, generation, and corruption phase handlers equivalent to individual scheduler steps, including suspended responses and exact transition-budget consumption |
-| [SchnorrSTMSMicroSign.eca](proof/SchnorrSTMSMicroSign.eca) | composition support | Complete signing request refinement to scheduler steps, including rejected requests, all row slots, trace preservation, and signing entry/exit |
-| [SchnorrSTMSMicroForge.eca](proof/SchnorrSTMSMicroForge.eca) | composition support | Complete adversary phase through scheduler steps, preserving registry/oracle state and consuming one adversary transition per request |
-| [SchnorrSTMSMicroRelation.eca](proof/SchnorrSTMSMicroRelation.eca) | composition support | Complete verification relation-evaluation request through scheduler steps, including the slot loop, suspended hashes, and return to the verification kernel |
-| [SchnorrSTMSMicroVerify.eca](proof/SchnorrSTMSMicroVerify.eca) | composition support | Complete verification phase through scheduler steps, covering raw queries, setup, relation evaluation, and exact verification transition-budget consumption |
-| [SchnorrSTMSMicroExtract.eca](proof/SchnorrSTMSMicroExtract.eca) | composition support | Extractor loops for setup and final extraction through scheduler steps, preserving state and exact extractor budget consumption |
-| [SchnorrSTMSMicroCompose.eca](proof/SchnorrSTMSMicroCompose.eca) | composition support | Original MachineBlot forging equivalent to composed scheduler-step phases through verification and extraction |
-| [SchnorrSTMSStateLoop.eca](proof/SchnorrSTMSStateLoop.eca) | composition support | State-based stopping loop equivalent to flat and batched scheduler execution, preserving decoded forgery output from pending states |
-| [SchnorrSTMSMicroProgress.eca](proof/SchnorrSTMSMicroProgress.eca) | composition support | Signing-step frame and progress facts transported through checked refinements, for flattening structured phase loops |
-| [SchnorrSTMSSigningLoop.eca](proof/SchnorrSTMSSigningLoop.eca) | composition support | Checked flattening of signing slots and the complete signing row, with asynchronous coupling by slot-index increments |
-| [SchnorrSTMSSigningRequestLoop.eca](proof/SchnorrSTMSSigningRequestLoop.eca) | composition support | Every adversary request equivalent to a flat step loop ending on return to the adversary kernel, including exact budget consumption |
-| [SchnorrSTMSForgeLoop.eca](proof/SchnorrSTMSForgeLoop.eca) | composition support | Complete adversary phase equivalent to one flat scheduler-step loop, grouped by exact adversary transition-budget decrements |
-| [SchnorrSTMSRelationLoop.eca](proof/SchnorrSTMSRelationLoop.eca) | composition support | Relation-slot loop equivalent to individual scheduler steps, grouped by completed slot indices |
-| [SchnorrSTMSRelationRequestLoop.eca](proof/SchnorrSTMSRelationRequestLoop.eca) | composition support | Complete relation evaluation equivalent to a flat scheduler loop returning to the verifier kernel |
-| [SchnorrSTMSVerificationRequestLoop.eca](proof/SchnorrSTMSVerificationRequestLoop.eca) | composition support | Every verifier request equivalent to a flat scheduler loop with exact transition-budget consumption |
-| [SchnorrSTMSVerificationLoop.eca](proof/SchnorrSTMSVerificationLoop.eca) | composition support | Complete verifier phase equivalent to one flat scheduler-step loop, grouped by verifier budget decrements |
-| [SchnorrSTMSExtractorLoop.eca](proof/SchnorrSTMSExtractorLoop.eca) | composition support | Final extractor phase equivalent to one flat scheduler-step loop |
-| [SchnorrSTMSPhaseExit.eca](proof/SchnorrSTMSPhaseExit.eca) | composition support | Checked terminal states and final-output initialization at each forging-phase boundary |
-| [SchnorrSTMSPhaseState.eca](proof/SchnorrSTMSPhaseState.eca) | composition support | Flat phase bodies and complete final extraction equivalent to the scheduler stopping loop |
-| [SchnorrSTMSPhaseJoin.eca](proof/SchnorrSTMSPhaseJoin.eca) | composition support | All forging phases joined into the scheduler stopping loop, preserving the final submission |
-| [SchnorrSTMSStateForge.eca](proof/SchnorrSTMSStateForge.eca) | composition support | Original Schnorr forging execution equivalent to the resumed flat scheduler, preserving the submission and trace |
-| [SchnorrSTMSSetupLoops.eca](proof/SchnorrSTMSSetupLoops.eca) | composition support | Setup extractor loop flattened and weight-selection scheduler progress checked |
-| [SchnorrSTMSWeightsLoop.eca](proof/SchnorrSTMSWeightsLoop.eca) | composition support | Complete weight-selection phase equivalent to a flat scheduler loop with exact transition-budget consumption |
-| [SchnorrSTMSSetupState.eca](proof/SchnorrSTMSSetupState.eca) | composition support | Setup phase transitions and weight-selection continuation connected to the scheduler stopping loop |
-| [SchnorrSTMSSetupJoin.eca](proof/SchnorrSTMSSetupJoin.eca) | composition support | Complete scheduled setup equivalent to initialization followed by the flat scheduler, ending at weight output |
-| [SchnorrSTMSSetupSafety.eca](proof/SchnorrSTMSSetupSafety.eca) | composition support | Setup execution preserves its phase states and exposes only raw hash requests before weight output |
-| [SchnorrSTMSDriveRotation.eca](proof/SchnorrSTMSDriveRotation.eca) | composition support | Driver setup-loop transition moved to its end by checked loop reordering |
-| [SchnorrSTMSDriveSetup.eca](proof/SchnorrSTMSDriveSetup.eca) | composition support | Driver setup requests matched to scheduler batches, with its weight transition delayed to the end |
-| [SchnorrSTMSSetupBatches.eca](proof/SchnorrSTMSSetupBatches.eca) | composition support | Driver setup batches and ordinary scheduled setup agree through the weight-output boundary |
-| [SchnorrSTMSDriveModel.eca](proof/SchnorrSTMSDriveModel.eca) | composition support | Actual driver setup equivalent to scheduled setup followed by the eager driver transition |
-| [SchnorrSTMSPrefetch.eca](proof/SchnorrSTMSPrefetch.eca) | composition support | Original forging execution equivalent to explicit resume/prefetch followed by the batched forging loop |
-| [SchnorrSTMSGameAdapters.eca](proof/SchnorrSTMSGameAdapters.eca) | composition support | Whole-game equivalences exposing the same prefetch boundary on the original and driver sides |
-| [SchnorrSTMSEagerBoundary.eca](proof/SchnorrSTMSEagerBoundary.eca) | composition support | Eager prefetch commutes with weight installation; whole games on both sides of the boundary are equivalent |
-| [SchnorrSTMSExecution.eca](proof/SchnorrSTMSExecution.eca) | composition support | Exact success-probability equality between the original Schnorr MachineBlot game and the scheduler-driven game |
-| [SchnorrSTMSModular.eca](proof/SchnorrSTMSModular.eca) | composition support | Concrete modular security inequality with the checked driver game, derived runner termination, and zero Schnorr batch error |
-| [SchnorrSTMSRegistryBound.eca](proof/SchnorrSTMSRegistryBound.eca) | composition support | Driven UnGrind registry size bounded by the configured maximum through checked weight validation |
-| [SchnorrSTMSBudget.eca](proof/SchnorrSTMSBudget.eca) | composition support | Local kernel caps preserved through scheduler execution, with a bounded decreasing potential |
-| [SchnorrSTMSQueryBound.eca](proof/SchnorrSTMSQueryBound.eca) | composition support | Complete driven lottery-game query count derived from local kernel caps, including the finalizer |
-| [SchnorrSTMSLottery.eca](proof/SchnorrSTMSLottery.eca) | composition support | Concrete lottery-security theorem with execution, query, registry, and termination premises discharged |
-| [SchnorrSTMSComposed.eca](proof/SchnorrSTMSComposed.eca) | composition support | Checked STMS security inequality composed with the concrete lottery reduction |
-| [SchnorrSTMSCanonicalSize.eca](proof/SchnorrSTMSCanonicalSize.eca) | composition support | Canonicity reduction output list bounded by the lottery threshold |
-| [SchnorrSTMSPredictionKeys.eca](proof/SchnorrSTMSPredictionKeys.eca) | composition support | Prediction reduction generates at most one game-oracle key |
-| [SchnorrSTMSPredictionSigning.eca](proof/SchnorrSTMSPredictionSigning.eca) | composition support | Prediction signing-query count derived from local kernel caps |
-| [SchnorrSTMSComponentCounts.eca](proof/SchnorrSTMSComponentCounts.eca) | composition support | Output, signing, and key counts in the exact adapters used by the Schnorr bounds |
-| [SchnorrSTMSCoreBudget.eca](proof/SchnorrSTMSCoreBudget.eca) | composition support | Budget preservation and strict progress through lottery reduction cores |
-| [SchnorrSTMSCoreTermination.eca](proof/SchnorrSTMSCoreTermination.eca) | composition support | Total core initialization and progress from local losslessness |
-| [SchnorrSTMSAggregateCounts.eca](proof/SchnorrSTMSAggregateCounts.eca) | composition support | Aggregate reduction signing and generated-key counts in the exact Schnorr adapter |
-| [SchnorrSTMSChallengePrimitives.eca](proof/SchnorrSTMSChallengePrimitives.eca) | composition support | Local query costs for concrete counted Schnorr oracle adapters |
-| [SchnorrSTMSRelationSize.eca](proof/SchnorrSTMSRelationSize.eca) | composition support | Reachable scheduler relation verification lists bounded by the threshold |
-| [SchnorrSTMSStrictSteps.eca](proof/SchnorrSTMSStrictSteps.eca) | composition support | Strict progress of internal scheduler steps |
-| [SchnorrSTMSSchedulerQueries.eca](proof/SchnorrSTMSSchedulerQueries.eca) | composition support | Concrete challenge costs of scheduler operations |
-| [SchnorrSTMSSchedulerCredit.eca](proof/SchnorrSTMSSchedulerCredit.eca) | composition support | Whole-scheduler challenge accounting by decreasing potential |
-| [SchnorrSTMSCanonicalQueries.eca](proof/SchnorrSTMSCanonicalQueries.eca) | composition support | Complete canonicity adapter challenge count |
-| [SchnorrSTMSAggregateQueryPrimitives.eca](proof/SchnorrSTMSAggregateQueryPrimitives.eca) | composition support | Local aggregate-reduction challenge costs including both relation checks |
-| [SchnorrSTMSAggregateQueries.eca](proof/SchnorrSTMSAggregateQueries.eca) | composition support | Complete aggregate adapter challenge count |
-| [SchnorrSTMSPredictionQueries.eca](proof/SchnorrSTMSPredictionQueries.eca) | composition support | Complete prediction adapter challenge count |
-| [SchnorrSTMSAggregateTermination.eca](proof/SchnorrSTMSAggregateTermination.eca) | composition support | Aggregate adapter losslessness from local kernel contracts |
-| [SchnorrSTMSPredictionTermination.eca](proof/SchnorrSTMSPredictionTermination.eca) | composition support | Prediction adapter losslessness from bounded progress |
-| [SchnorrSTMSEndToEnd.eca](proof/SchnorrSTMSEndToEnd.eca) | composition support | Original STMS game bounded by instantiated Schnorr DDH terms and lottery security |
-| [SchnorrSTMSBinding.eca](proof/SchnorrSTMSBinding.eca) | composition support | Direct registry-commitment collision reduction to VC binding |
-| [SchnorrSTMSFinal.eca](proof/SchnorrSTMSFinal.eca) | composition support | Final end-to-end PS, VC, DDH and lottery bound |
-| [SchnorrSTMS.eca](proof/SchnorrSTMS.eca) | concrete instantiation | Schnorr STMS types and oracle adapter; deterministic algorithms, projections, trace separation, termination, statelessness, and zero batch error |
-| [SchnorrSTMSGames.eca](proof/SchnorrSTMSGames.eca) | concrete component security | Whole STMS aggregate, prediction, and canonicity games connected to product-oracle security bounds under their explicit query/output-count premises |
-| [SchnorrProduct.eca](proof/SchnorrProduct.eca) | composition support | Independent auxiliary-oracle product; whole-experiment equivalence and concrete aggregate, prediction, and canonicity bounds |
+| [HashRandKeyed.eca](proof/HashRandKeyed.eca) · [HashRandRO.eca](proof/HashRandRO.eca) · [HashRandBudget.eca](proof/HashRandBudget.eca) | [thm:ro-hash-unpredictable-outputs] | Earlier formulation with operator membership and projection; the real-game budget corollary is in `HashRandKeyed.eca`, and `HashRandBudget.eca` re-exports it |
+| [HashOracleInterface.eca](proof/HashOracleInterface.eca) · [HashOracleGames.eca](proof/HashOracleGames.eca) | [thm:ro-hash-unpredictable-outputs] | Oracle-aware membership and projection; RandExt and Proj-Pred games |
+| [HashOracleSource.eca](proof/HashOracleSource.eca) · [HashOraclePrediction.eca](proof/HashOraclePrediction.eca) · [HashOraclePorts.eca](proof/HashOraclePorts.eca) · [HashOracleLift.eca](proof/HashOracleLift.eca) · [HashOracleBound.eca](proof/HashOracleBound.eca) | [thm:ro-hash-unpredictable-outputs] | Source and prediction challengers on public oracle calls, and the lift of the reduction to them |
+| [HashOracleSecurity.eca](proof/HashOracleSecurity.eca) | [thm:ro-hash-unpredictable-outputs] | The theorem |
 
-The final sampled-group corollary states the bound and its assumptions on
-the group sampler and program budgets. [`sampled_schnorr_paper_end_to_end`](proof/SchnorrSTMSGeneratedFinal.eca#L28)
+### Lottery games and counting
+
+| File | Paper | Contents |
+|------|-------|----------|
+| [LotteryCommitFix.eca](proof/LotteryCommitFix.eca) | [def:com-fixing], [def:com-binding] | Formal Fix and Binding games with a stoppable adversary and its saved state |
+| [LotteryRO.eca](proof/LotteryRO.eca) · [FixMath.ec](proof/FixMath.ec) · [LotteryExpectation.ec](proof/LotteryExpectation.ec) | [lem:fixing-from-binding] | Replay from a saved declaration; fixing from binding; the square-root averaging |
+| [LotteryRegisters.ec](proof/LotteryRegisters.ec) | — | Saved registers of the lottery reduction |
+| [LotteryCount.ec](proof/LotteryCount.ec) · [Chernoff.ec](proof/Chernoff.ec) | [eq:public-cumulative-lottery] | Counting game, `≤ Q·bt(n, φ(α), t)`; binomial tail |
+| [LotteryBounds.eca](proof/LotteryBounds.eca) | both lottery theorems | Earlier formulation: hops G1–G4, B_fix, B_can, B_pp; conditional paper-prefix corollary |
+| [LotteryFixSelector.eca](proof/LotteryFixSelector.eca) · [LotteryCommitSelector.eca](proof/LotteryCommitSelector.eca) | [def:com-fixing] | Paper-prefix experiment and the conditional selector transfer |
+| [LotteryConditioned.eca](proof/LotteryConditioned.eca) · [LotteryOracleCore.eca](proof/LotteryOracleCore.eca) · [LotteryOracleExperiments.eca](proof/LotteryOracleExperiments.eca) · [LotteryOracleFamily.eca](proof/LotteryOracleFamily.eca) · [LotteryOracleSource.eca](proof/LotteryOracleSource.eca) · [LotteryOracleTargets.eca](proof/LotteryOracleTargets.eca) · [LotteryOracleCanonicity.eca](proof/LotteryOracleCanonicity.eca) · [LotteryOraclePrediction.eca](proof/LotteryOraclePrediction.eca) · [LotteryOracleReductions.eca](proof/LotteryOracleReductions.eca) · [LotteryOracleReplay.eca](proof/LotteryOracleReplay.eca) · [LotteryOraclePointwise.eca](proof/LotteryOraclePointwise.eca) · [LotteryOracleMixture.eca](proof/LotteryOracleMixture.eca) · [LotteryOracleBounds.eca](proof/LotteryOracleBounds.eca) | both lottery theorems | Bounds at a fixed auxiliary table, then averaged over its law, with public reductions fixed before the draw |
+| [LotteryPointwise.eca](proof/LotteryPointwise.eca) · [LotteryEnvironmentFamily.eca](proof/LotteryEnvironmentFamily.eca) · [LotteryEnvironmentBounds.eca](proof/LotteryEnvironmentBounds.eca) · [LotterySharedReductions.eca](proof/LotterySharedReductions.eca) · [LotterySharedCanonicity.eca](proof/LotterySharedCanonicity.eca) · [LotterySharedPrediction.eca](proof/LotterySharedPrediction.eca) · [LotterySharedBounds.eca](proof/LotterySharedBounds.eca) | both lottery theorems | One source adversary and the same reductions at every auxiliary environment |
+| [LotterySampledGames.eca](proof/LotterySampledGames.eca) · [LotterySampledBudget.eca](proof/LotterySampledBudget.eca) · [LotterySampledBounds.eca](proof/LotterySampledBounds.eca) | both lottery theorems | Sampled games, with both source budgets charged on the sampled experiment |
+| [LotteryPaperSource.eca](proof/LotteryPaperSource.eca) · [LotteryPaperMonitor.eca](proof/LotteryPaperMonitor.eca) | both lottery theorems | The paper’s aborting UnGrind and the checked step adversary |
+| [LotteryPaperBounds.eca](proof/LotteryPaperBounds.eca) | both lottery theorems | The two theorems |
+| [LotteryPredictionBudget.eca](proof/LotteryPredictionBudget.eca) | [thm:lottery-ro-bounds] | Gen and Sign counts of the prediction reduction |
+
+### Schnorr multisignature
+
+| File | Contents |
+|------|----------|
+| [SchnorrMS.eca](proof/SchnorrMS.eca) · [SchnorrROM.eca](proof/SchnorrROM.eca) | Earlier fixed-group formulation; Chaum–Pedersen uniqueness (`cp_unique`) |
+| [SchnorrGenerated.eca](proof/SchnorrGenerated.eca) | Schnorr with sampled public group descriptions and native group operations |
+| [SchnorrGeneratedDDH.eca](proof/SchnorrGeneratedDDH.eca) | DDH over the same group sampler |
+| [SchnorrGroupGames.eca](proof/SchnorrGroupGames.eca) · [SchnorrGroupInstance.eca](proof/SchnorrGroupInstance.eca) · [SchnorrGroupReduction.eca](proof/SchnorrGroupReduction.eca) · [SchnorrGroupBudget.eca](proof/SchnorrGroupBudget.eca) | Transport of the fixed-group proofs to sampled groups through exponent coordinates; the distinguishers use native elements only |
+| [SchnorrNativeReduction.eca](proof/SchnorrNativeReduction.eca) · [SchnorrNativeBudget.eca](proof/SchnorrNativeBudget.eca) · [SchnorrRealBudget.eca](proof/SchnorrRealBudget.eca) | DDH reductions in the sampled group; budgets measured on the real paper run |
+| [SchnorrGeneratedSecurity.eca](proof/SchnorrGeneratedSecurity.eca) | Parts (iii) and (vii) |
+| [SchnorrGeneratedAggregate.eca](proof/SchnorrGeneratedAggregate.eca) | Part (v); `LazyTrial` and `EagerTrial` |
+| [SchnorrGeneratedUnique.eca](proof/SchnorrGeneratedUnique.eca) · [SchnorrGeneratedROM.eca](proof/SchnorrGeneratedROM.eca) | Part (vi) and the common lazy oracle for all quantitative parts |
+| [SchnorrGeneratedPerfect.eca](proof/SchnorrGeneratedPerfect.eca) · [SchnorrPaperPerfect.eca](proof/SchnorrPaperPerfect.eca) | Parts (i), (ii), (viii) in the common oracle and the paper games |
+| [SchnorrGeneratedProjUF.eca](proof/SchnorrGeneratedProjUF.eca) · [SchnorrPaperSecurity.eca](proof/SchnorrPaperSecurity.eca) · [SchnorrOptionGames.eca](proof/SchnorrOptionGames.eca) | Part (iv): explicit two-game reduction; optional-key Gen interface |
+| [SchnorrProjectionBudget.eca](proof/SchnorrProjectionBudget.eca) · [SchnorrProjectionSecurity.eca](proof/SchnorrProjectionSecurity.eca) | Part (iv): target budgets, single runs, composition down to DDH |
+| [SchnorrGeneratedCanonical.eca](proof/SchnorrGeneratedCanonical.eca) · [SchnorrCanon.eca](proof/SchnorrCanon.eca) | Projection canonicity, `(Q_chal + k)/q` |
+| [SchnorrPaperGames.eca](proof/SchnorrPaperGames.eca) · [SchnorrOracle.eca](proof/SchnorrOracle.eca) · [SchnorrProduct.eca](proof/SchnorrProduct.eca) · [DDHGapAveraging.ec](proof/DDHGapAveraging.ec) | Canonicity transfer, eager/lazy oracle equivalence, product oracles, DDH-gap averaging |
+
+### STMS execution model
+
+| File | Contents |
+|------|----------|
+| [Resumable.ec](proof/Resumable.ec) | Explicit-state bounded execution, exact snapshots, termination including resumed execution |
+| [STMSMachines.eca](proof/STMSMachines.eca) · [STMSMachineBridge.eca](proof/STMSMachineBridge.eca) | Runners for explicit-state adversary, PS and extractor; the nested scheduler and its rewindability |
+| [STMSMachineSigning.eca](proof/STMSMachineSigning.eca) · [STMSMachineSigningFixed.eca](proof/STMSMachineSigningFixed.eca) · [STMSMachineRelation.eca](proof/STMSMachineRelation.eca) | Signing-row and relation-evaluation refinements |
+| [STMSMachineTermination.eca](proof/STMSMachineTermination.eca) · [STMSMachineScheduler.eca](proof/STMSMachineScheduler.eca) · [STMSMachineRun.eca](proof/STMSMachineRun.eca) · [STMSMachineDriver.eca](proof/STMSMachineDriver.eca) · [STMSMachineFixing.eca](proof/STMSMachineFixing.eca) | Progress and termination of the scheduler, driver and fixing loop |
+| [STMSMachineExecution.eca](proof/STMSMachineExecution.eca) · [STMSMachineExtractor.eca](proof/STMSMachineExtractor.eca) · [STMSMachineWeights.eca](proof/STMSMachineWeights.eca) · [STMSMachineSetup.eca](proof/STMSMachineSetup.eca) · [STMSMachineForge.eca](proof/STMSMachineForge.eca) · [STMSMachineForgeStep.eca](proof/STMSMachineForgeStep.eca) · [STMSMachineFinalize.eca](proof/STMSMachineFinalize.eca) | Phase-by-phase equivalence of the ordinary runner and the scheduler |
+| [STMSMachineBudget.eca](proof/STMSMachineBudget.eca) · [STMSMachineWork.eca](proof/STMSMachineWork.eca) | Budgets of the scheduler and its lottery driver |
+
+### End-to-end Schnorr composition
+
+The `SchnorrSTMS*` files prove that the original STMS game for the Schnorr
+instantiation equals the scheduler-driven game, count its queries, and
+compose the bounds. The `SchnorrSTMSGenerated*` files do the same with group
+generation inside setup and end in `sampled_schnorr_paper_end_to_end`.
+
+| File | Contents |
+|------|----------|
+| [SchnorrSTMS.eca](proof/SchnorrSTMS.eca) · [SchnorrSTMSGames.eca](proof/SchnorrSTMSGames.eca) | Schnorr STMS types, oracle adapter and component games |
+| [SchnorrSTMSVerify.eca](proof/SchnorrSTMSVerify.eca) · [SchnorrSTMSCompose.eca](proof/SchnorrSTMSCompose.eca) · [SchnorrSTMSUnGrind.eca](proof/SchnorrSTMSUnGrind.eca) · [SchnorrSTMSTermination.eca](proof/SchnorrSTMSTermination.eca) · [SchnorrSTMSBatch.eca](proof/SchnorrSTMSBatch.eca) · [SchnorrSTMSFlat.eca](proof/SchnorrSTMSFlat.eca) · [SchnorrSTMSRotation.eca](proof/SchnorrSTMSRotation.eca) | Verification, forging and UnGrind phases; batched and flattened scheduler loops |
+| [SchnorrSTMSMicro.eca](proof/SchnorrSTMSMicro.eca) · [SchnorrSTMSMicroSign.eca](proof/SchnorrSTMSMicroSign.eca) · [SchnorrSTMSMicroForge.eca](proof/SchnorrSTMSMicroForge.eca) · [SchnorrSTMSMicroRelation.eca](proof/SchnorrSTMSMicroRelation.eca) · [SchnorrSTMSMicroVerify.eca](proof/SchnorrSTMSMicroVerify.eca) · [SchnorrSTMSMicroExtract.eca](proof/SchnorrSTMSMicroExtract.eca) · [SchnorrSTMSMicroCompose.eca](proof/SchnorrSTMSMicroCompose.eca) · [SchnorrSTMSMicroProgress.eca](proof/SchnorrSTMSMicroProgress.eca) | Each phase as individual scheduler steps |
+| [SchnorrSTMSStateLoop.eca](proof/SchnorrSTMSStateLoop.eca) · [SchnorrSTMSSigningLoop.eca](proof/SchnorrSTMSSigningLoop.eca) · [SchnorrSTMSSigningRequestLoop.eca](proof/SchnorrSTMSSigningRequestLoop.eca) · [SchnorrSTMSForgeLoop.eca](proof/SchnorrSTMSForgeLoop.eca) · [SchnorrSTMSRelationLoop.eca](proof/SchnorrSTMSRelationLoop.eca) · [SchnorrSTMSRelationRequestLoop.eca](proof/SchnorrSTMSRelationRequestLoop.eca) · [SchnorrSTMSVerificationRequestLoop.eca](proof/SchnorrSTMSVerificationRequestLoop.eca) · [SchnorrSTMSVerificationLoop.eca](proof/SchnorrSTMSVerificationLoop.eca) · [SchnorrSTMSExtractorLoop.eca](proof/SchnorrSTMSExtractorLoop.eca) | Flat step loops for each phase |
+| [SchnorrSTMSPhaseExit.eca](proof/SchnorrSTMSPhaseExit.eca) · [SchnorrSTMSPhaseState.eca](proof/SchnorrSTMSPhaseState.eca) · [SchnorrSTMSPhaseJoin.eca](proof/SchnorrSTMSPhaseJoin.eca) · [SchnorrSTMSStateForge.eca](proof/SchnorrSTMSStateForge.eca) | Phases joined into the stopping loop |
+| [SchnorrSTMSSetupLoops.eca](proof/SchnorrSTMSSetupLoops.eca) · [SchnorrSTMSWeightsLoop.eca](proof/SchnorrSTMSWeightsLoop.eca) · [SchnorrSTMSSetupState.eca](proof/SchnorrSTMSSetupState.eca) · [SchnorrSTMSSetupJoin.eca](proof/SchnorrSTMSSetupJoin.eca) · [SchnorrSTMSSetupSafety.eca](proof/SchnorrSTMSSetupSafety.eca) · [SchnorrSTMSDriveRotation.eca](proof/SchnorrSTMSDriveRotation.eca) · [SchnorrSTMSDriveSetup.eca](proof/SchnorrSTMSDriveSetup.eca) · [SchnorrSTMSSetupBatches.eca](proof/SchnorrSTMSSetupBatches.eca) · [SchnorrSTMSDriveModel.eca](proof/SchnorrSTMSDriveModel.eca) | Setup and weight selection |
+| [SchnorrSTMSPrefetch.eca](proof/SchnorrSTMSPrefetch.eca) · [SchnorrSTMSGameAdapters.eca](proof/SchnorrSTMSGameAdapters.eca) · [SchnorrSTMSEagerBoundary.eca](proof/SchnorrSTMSEagerBoundary.eca) · [SchnorrSTMSExecution.eca](proof/SchnorrSTMSExecution.eca) | Success-probability equality of the original and scheduler-driven games |
+| [SchnorrSTMSModular.eca](proof/SchnorrSTMSModular.eca) · [SchnorrSTMSRegistryBound.eca](proof/SchnorrSTMSRegistryBound.eca) · [SchnorrSTMSBudget.eca](proof/SchnorrSTMSBudget.eca) · [SchnorrSTMSQueryBound.eca](proof/SchnorrSTMSQueryBound.eca) · [SchnorrSTMSLottery.eca](proof/SchnorrSTMSLottery.eca) · [SchnorrSTMSComposed.eca](proof/SchnorrSTMSComposed.eca) | Modular inequality, registry and query bounds, lottery theorem with its premises discharged |
+| [SchnorrSTMSCanonicalSize.eca](proof/SchnorrSTMSCanonicalSize.eca) · [SchnorrSTMSPredictionKeys.eca](proof/SchnorrSTMSPredictionKeys.eca) · [SchnorrSTMSPredictionSigning.eca](proof/SchnorrSTMSPredictionSigning.eca) · [SchnorrSTMSComponentCounts.eca](proof/SchnorrSTMSComponentCounts.eca) · [SchnorrSTMSCoreBudget.eca](proof/SchnorrSTMSCoreBudget.eca) · [SchnorrSTMSCoreTermination.eca](proof/SchnorrSTMSCoreTermination.eca) · [SchnorrSTMSAggregateCounts.eca](proof/SchnorrSTMSAggregateCounts.eca) · [SchnorrSTMSChallengePrimitives.eca](proof/SchnorrSTMSChallengePrimitives.eca) · [SchnorrSTMSRelationSize.eca](proof/SchnorrSTMSRelationSize.eca) · [SchnorrSTMSStrictSteps.eca](proof/SchnorrSTMSStrictSteps.eca) · [SchnorrSTMSSchedulerQueries.eca](proof/SchnorrSTMSSchedulerQueries.eca) · [SchnorrSTMSSchedulerCredit.eca](proof/SchnorrSTMSSchedulerCredit.eca) · [SchnorrSTMSCanonicalQueries.eca](proof/SchnorrSTMSCanonicalQueries.eca) · [SchnorrSTMSAggregateQueryPrimitives.eca](proof/SchnorrSTMSAggregateQueryPrimitives.eca) · [SchnorrSTMSAggregateQueries.eca](proof/SchnorrSTMSAggregateQueries.eca) · [SchnorrSTMSPredictionQueries.eca](proof/SchnorrSTMSPredictionQueries.eca) · [SchnorrSTMSAggregateTermination.eca](proof/SchnorrSTMSAggregateTermination.eca) · [SchnorrSTMSPredictionTermination.eca](proof/SchnorrSTMSPredictionTermination.eca) | Output, key, signing and challenge counts and termination of the reductions |
+| [SchnorrSTMSEndToEnd.eca](proof/SchnorrSTMSEndToEnd.eca) · [SchnorrSTMSBinding.eca](proof/SchnorrSTMSBinding.eca) · [SchnorrSTMSFinal.eca](proof/SchnorrSTMSFinal.eca) · [SchnorrSTMSPaperUF.eca](proof/SchnorrSTMSPaperUF.eca) | Fixed-group end-to-end bound |
+| [SchnorrSTMSGenerated.eca](proof/SchnorrSTMSGenerated.eca) · [SchnorrSTMSGeneratedOracle.eca](proof/SchnorrSTMSGeneratedOracle.eca) · [SchnorrSTMSGeneratedStages.eca](proof/SchnorrSTMSGeneratedStages.eca) · [SchnorrSTMSGeneratedProjection.eca](proof/SchnorrSTMSGeneratedProjection.eca) | Composed experiment with group generation in setup |
+| [SchnorrSTMSGeneratedBounded.eca](proof/SchnorrSTMSGeneratedBounded.eca) · [SchnorrSTMSGeneratedSource.eca](proof/SchnorrSTMSGeneratedSource.eca) · [SchnorrSTMSGeneratedReduction.eca](proof/SchnorrSTMSGeneratedReduction.eca) · [SchnorrSTMSGeneratedTargets.eca](proof/SchnorrSTMSGeneratedTargets.eca) · [SchnorrSTMSGeneratedDDH.eca](proof/SchnorrSTMSGeneratedDDH.eca) · [SchnorrSTMSGeneratedPrediction.eca](proof/SchnorrSTMSGeneratedPrediction.eca) · [SchnorrSTMSGeneratedCanonicity.eca](proof/SchnorrSTMSGeneratedCanonicity.eca) | Bounded paper adversary, aggregate and prediction reductions, DDH and canonicity targets |
+| [SchnorrSTMSGeneratedChallenges.eca](proof/SchnorrSTMSGeneratedChallenges.eca) · [SchnorrSTMSGeneratedCore.eca](proof/SchnorrSTMSGeneratedCore.eca) · [SchnorrSTMSGeneratedFuel.eca](proof/SchnorrSTMSGeneratedFuel.eca) · [SchnorrSTMSGeneratedHandles.eca](proof/SchnorrSTMSGeneratedHandles.eca) · [SchnorrSTMSGeneratedSigning.eca](proof/SchnorrSTMSGeneratedSigning.eca) · [SchnorrSTMSGeneratedScheduler.eca](proof/SchnorrSTMSGeneratedScheduler.eca) · [SchnorrSTMSGeneratedLotteryCaps.eca](proof/SchnorrSTMSGeneratedLotteryCaps.eca) · [SchnorrSTMSGeneratedPredictionCounts.eca](proof/SchnorrSTMSGeneratedPredictionCounts.eca) | Challenge, key and signing limits of the reductions |
+| [SchnorrSTMSGeneratedModular.eca](proof/SchnorrSTMSGeneratedModular.eca) · [SchnorrSTMSGeneratedLottery.eca](proof/SchnorrSTMSGeneratedLottery.eca) · [SchnorrSTMSGeneratedFinal.eca](proof/SchnorrSTMSGeneratedFinal.eca) | Modular and lottery bounds for the sampled-group scheme; the final corollary. The execution equality is generated in `_build/` by `tools/instantiate_execution.py` |
 
 ## Modeling decisions
 
@@ -160,7 +279,6 @@ to verification keys and thresholds. Positions are one-based. The proofs
 treat the security parameters and budgets as explicit constants.
 [Construction](proof/STMSConstruction.eca)
 
-The component games include both operator-based and oracle-aware interfaces.
 In the oracle-aware modular theorem, VC setup, commitment, opening and
 verification may use the shared oracle. Randomized auxiliary data and openings
 are compatible with a deterministic commitment value. The paper-facing
