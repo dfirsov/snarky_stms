@@ -272,8 +272,8 @@ use the dated review above for current status.
 
 # EasyCrypt formalization review
 
-Reviewed against `papers/Snarky_STMS.pdf` on 2026-11-11. Paper page references
-below use printed page numbers, not PDF viewer page numbers.
+The 2026-11-11 review uses the printed page numbers of the archived manuscript.
+[Manuscript snapshot](https://github.com/dfirsov/snarky_stms/blob/457a2238561858efad35f2800c5c0f51f2ea7669/papers/Snarky_STMS.pdf)
 
 ## Assessment
 
